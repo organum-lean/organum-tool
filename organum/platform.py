@@ -1,0 +1,86 @@
+"""The thin layer around the platform's Lean program (Organum's `Organum.Platform`, compiled with core/Main.lean). It keeps the log on disk,
+fingerprints files, and asks the program before every action. It decides nothing itself."""
+import datetime, hashlib, json, os, re, shutil
+from pathlib import Path
+
+from .project import HERE, Problem, build, run
+
+CORE = HERE / "core"
+FILES = ("Main.lean", "lakefile.toml", "lean-toolchain")
+
+
+def program():
+    """The compiled Lean program; built on first use, once per version of its source."""
+    version = hashlib.sha256(b"".join((CORE / f).read_bytes() for f in FILES)).hexdigest()[:12]
+    home = Path.home() / ".organum" / f"platform-{version}"
+    exe = home / ".lake" / "build" / "bin" / ("organum-platform.exe" if os.name == "nt" else "organum-platform")
+    if not exe.is_file():
+        print("Building the platform (first use only) ...", flush=True)
+        home.mkdir(parents=True, exist_ok=True)
+        for f in FILES:
+            shutil.copy(CORE / f, home / f)
+        build(home)
+    return str(exe)
+
+
+def rules():
+    """The platform's Lean rules, as the program was built from them."""
+    return Path(program()).parents[3] / ".lake" / "packages" / "organum" / "Organum" / "Platform.lean"
+
+
+class Log:
+    def __init__(self, p):
+        self.p, self.path = p, p.root / ".organum" / "log.jsonl"
+        self.steps = [json.loads(l) for l in self.path.read_text(encoding="utf-8").splitlines() if l.strip()] if self.path.is_file() else []
+
+    def ask(self, action=None):
+        """What the platform says about the log, with `action` done if one is given."""
+        q = {"log": self.steps}
+        if action:
+            q["do"] = self.step(action)
+        out = run([program()], self.p.root, input=json.dumps(q))
+        try:
+            answer = json.loads(out.stdout)
+        except json.JSONDecodeError:
+            raise Problem("the platform program failed: " + (out.stderr or out.stdout).strip())
+        if "error" in answer:
+            raise Problem(f"not allowed: {answer['error']}")
+        return answer
+
+    def step(self, action):
+        now = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+        return {"who": self.p.submitter, "time": now, "did": action}
+
+    def do(self, action):
+        """Do it if the platform allows it, and keep it."""
+        answer = self.ask(action)
+        self.steps.append(self.step(action))
+        self.path.parent.mkdir(exist_ok=True)
+        with open(self.path, "a", encoding="utf-8", newline="\n") as f:
+            f.write(json.dumps(self.steps[-1], ensure_ascii=False) + "\n")
+        return answer
+
+    def entered(self):
+        return [s["did"]["record"]["id"] for s in self.steps if "record" in s["did"]]
+
+
+def fingerprint(text):
+    """A record's text without the day it was entered, hashed."""
+    return hashlib.sha256(re.sub(r'entered := "[\d-]*"', "", text).encode()).hexdigest()[:12]
+
+
+def files_hash(p):
+    """One hash of everything a check depends on in the project."""
+    fs = {*p.modules().values(), *(p.root / r["file"] for r in p.records), *(p.root / f for f in p.software),
+          *(p.root / f for f in ("organum.toml", "lakefile.toml", "lakefile.lean", "lean-toolchain"))}
+    lines = [f"{f.relative_to(p.root).as_posix()} {hashlib.sha256(f.read_bytes()).hexdigest()}\n" for f in fs if f.is_file()]
+    return hashlib.sha256("".join(sorted(lines)).encode()).hexdigest()[:16]
+
+
+def describe(s):
+    """One step in words."""
+    (kind, a), = s["did"].items()
+    if kind == "record": return f"recorded {a['id']}, from {a['origin']}"
+    if kind == "retract": return f"retracted {a['id']}: {a['reason']}"
+    if kind == "check": return f"checked {a['files'][:8]}: " + (f"passed, {len(a['claims'])} claims" if a["passed"] else "failed")
+    if kind == "push": return f"pushed {a['files'][:8]}"

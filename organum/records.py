@@ -1,0 +1,208 @@
+"""Data files as Organum records. One path for every kind of observation: a table (CSV, TSV, JSON or
+JSON lines), one row per observation, and a line in organum.toml saying where it came from. The Lean
+file is written from the table and never edited by hand, so `organum check` can write it again and compare."""
+import csv, datetime, hashlib, json, re
+from decimal import Decimal, InvalidOperation
+
+from .project import Problem, write
+
+ORIGINS = ("program", "instrument", "person", "paper")
+KEYWORDS = set("""abbrev at axiom by class def deriving do else end example extends for from fun have if import in
+inductive instance let macro match mut mutual namespace notation of open prefix private protected return section show
+structure syntax then theorem universe variable where while with Type Prop Sort true false""".split())
+MAX_BYTES = 90_000      # Organum takes files under 100 KB
+
+
+def table(path):
+    """The table's columns and its rows, each cell as text (None if empty)."""
+    kind = path.suffix.lower()
+    try:
+        text = path.read_text(encoding="utf-8-sig")
+    except UnicodeDecodeError:
+        raise Problem(f"{path.name}: not saved as UTF-8 (in Excel: Save as, CSV UTF-8)")
+    if kind in (".csv", ".tsv"):
+        rows = [r for r in csv.reader(text.splitlines(), delimiter="\t" if kind == ".tsv" else ",") if any(c.strip() for c in r)]
+        if not rows:
+            raise Problem(f"{path.name}: empty")
+        columns, rows = [c.strip() for c in rows[0]], rows[1:]
+        for i, r in enumerate(rows, 2):
+            if len(r) != len(columns):
+                raise Problem(f"{path.name}: row {i} has {len(r)} cells, the header has {len(columns)}")
+        return columns, [[c.strip() or None for c in r] for r in rows]
+    if kind in (".json", ".jsonl"):
+        try:
+            load = lambda s: json.loads(s, parse_float=str, parse_int=str)     # keep numbers as they were written
+            items = load(text) if kind == ".json" else [load(l) for l in text.splitlines() if l.strip()]
+        except json.JSONDecodeError as e:
+            raise Problem(f"{path.name}: {e}")
+        if not isinstance(items, list) or not items or not all(isinstance(x, dict) for x in items):
+            raise Problem(f"{path.name}: expected a list of objects")
+        columns = list(dict.fromkeys(k for x in items for k in x))
+        if any(isinstance(v, (dict, list)) for x in items for v in x.values()):
+            raise Problem(f"{path.name}: objects inside objects are not supported yet; make it a flat table")
+        cell = lambda v: None if v is None else ("true" if v else "false") if isinstance(v, bool) else str(v)
+        return columns, [[cell(x.get(c)) for c in columns] for x in items]
+    raise Problem(f"{path.name}: use .csv, .tsv, .json or .jsonl")
+
+
+def number(s):
+    """The decimal a cell writes, exactly; None if it is not a number."""
+    if not re.fullmatch(r"[-+]?(\d+\.?\d*|\.\d+)([eE][-+]?\d+)?", s) or re.match(r"[-+]?0\d", s):
+        return None                       # 007 is a name, not seven
+    try:
+        return Decimal(s)
+    except InvalidOperation:
+        return None
+
+
+def column_type(cells):
+    seen = [c for c in cells if c is not None]
+    if seen and all(c.lower() in ("true", "false") for c in seen):
+        return "Bool"
+    if seen and all(re.fullmatch(r"0|[1-9]\d*", c) for c in seen):
+        return "Nat"
+    if seen and all(re.fullmatch(r"-?(0|[1-9]\d*)", c) for c in seen):
+        return "Int"
+    if seen and all(number(c) is not None for c in seen):
+        return "Rat"
+    return "String"
+
+
+def literal(c, t, where):
+    if c is None:
+        return "none"
+    if t == "String":
+        return '"' + c.replace("\\", "\\\\").replace('"', '\\"').replace("\n", "\\n").replace("\t", "\\t") + '"'
+    if t == "Bool" and c.lower() in ("true", "false"):
+        return c.lower()
+    d = number(c) if t in ("Nat", "Int", "Rat") else None
+    if d is None or (t != "Rat" and d != d.to_integral_value()) or (t == "Nat" and d < 0):
+        raise Problem(f"{where}: {c!r} is not a {t}")
+    s = format(d if t == "Rat" else d.to_integral_value(), "f")
+    return f"({s})" if s.startswith("-") else s
+
+
+def field(column, taken):
+    f = re.sub(r"\W+", "_", column, flags=re.ASCII).strip("_") or "column"
+    f = f[0].lower() + f[1:]
+    if f[0].isdigit() or f in KEYWORDS:
+        f = "c_" + f
+    while f in taken:
+        f += "_"
+    taken.append(f)
+    return f
+
+
+def balanced(parts):
+    """The parts appended two by two, so that Lean never nests deeply."""
+    if len(parts) == 1:
+        return parts[0]
+    h = len(parts) // 2
+    return f"({balanced(parts[:h])} ++\n   {balanced(parts[h:])})"
+
+
+def capital(s): return s[0].upper() + s[1:]
+
+
+def comment(s): return re.sub(r"\s+", " ", s).replace("-/", "- /").replace("/-", "/ -")
+
+
+def lean_file(p, r):
+    return p.root / p.lean[0] / "Data" / f"{capital(r['name'])}.lean"
+
+
+def check_entry(r):
+    for k in ("name", "file", "about", "from"):
+        if not r.get(k):
+            raise Problem(f"organum.toml: a [[records]] entry has no `{k}`")
+    if not re.fullmatch(r"[a-z]\w*", r["name"], re.ASCII) or r["name"] in KEYWORDS:
+        raise Problem(f"organum.toml: record name {r['name']!r} must be a word starting with a small letter")
+    if r["from"] not in ORIGINS:
+        raise Problem(f"organum.toml: {r['name']}: `from` is one of {', '.join(ORIGINS)}, got {r['from']!r}")
+
+
+def lean_text(p, r, day):
+    """The Lean file of one record."""
+    check_entry(r)
+    path = p.root / r["file"]
+    if not path.is_file():
+        raise Problem(f"{r['name']}: no file {r['file']}")
+    columns, rows = table(path)
+    given = r.get("types", {})
+    if set(given) - set(columns):
+        raise Problem(f"{r['name']}: `types` names no such column: {', '.join(sorted(set(given) - set(columns)))}")
+    taken, fields = [], []
+    for j, c in enumerate(columns):
+        cells = [x[j] for x in rows]
+        fields.append((field(c, taken), given.get(c) or column_type(cells), None in cells, c))
+    row = capital(r["name"]) + "Row"
+    values = ["⟨" + ", ".join((f"some {literal(c, t, w)}" if opt and c is not None else literal(c, t, w))
+                              for c, (_, t, opt, col) in zip(x, fields) for w in [f"{r['file']}, row {i}, {col}"]) + "⟩"
+              for i, x in enumerate(rows, 2 if path.suffix.lower() in (".csv", ".tsv") else 1)]
+    chunks = [values[i:i + 100] for i in range(0, len(values), 100)] or [[]]
+    value = balanced(["[" + ",\n    ".join(c) + "]" for c in chunks])
+    width = max(len(f[0]) for f in fields)
+    lines = "\n".join(f"  {f:<{width}} : {f'Option {t}' if opt else t}" for f, t, opt, _ in fields)
+    digest = hashlib.sha256(path.read_bytes()).hexdigest()
+    route = r["from"] + (f": {comment(r['detail'])}" if r.get("detail") else "")
+    text = f"""import Organum.Core
+
+/-!
+# {comment(r['about'])}
+
+Written by `organum record` from `{r['file']}`; edit that file, not this one.
+-/
+
+namespace Organum.{p.name}
+
+/-- one row of `{r['name']}`: {', '.join(comment(c) for c in columns)}. -/
+structure {row} where
+{lines}
+  deriving Repr, DecidableEq
+
+/-- {comment(r['about'])} ({len(rows)} rows). Came from a {comment(route)}. -/
+def {r['name']} : Record (List {row}) :=
+  {{ value :=
+   {value},
+    intake := {{ source := "sha256:{digest}", entered := "{day}",
+                route := {literal(route, 'String', '')}, submitter := "{p.submitter}" }} }}
+
+end Organum.{p.name}
+"""
+    if len(text.encode()) > MAX_BYTES:
+        raise Problem(f"{r['name']}: {len(text.encode()) // 1000} KB as Lean, and Organum takes files under 100 KB. "
+                      "Split the table into several files, one [[records]] entry each.")
+    return text
+
+
+def day_of(path):
+    """The day a written record carries, so that writing it again changes nothing else."""
+    m = re.search(r'entered := "([\d-]+)"', path.read_text(encoding="utf-8")) if path.is_file() else None
+    return m[1] if m else None
+
+
+def refresh(p):
+    """Write every record whose data or description changed. Returns what was written."""
+    done = []
+    for r in p.records:
+        check_entry(r)
+        f, old = lean_file(p, r), None
+        if f.is_file():
+            old = f.read_text(encoding="utf-8")
+        if old is None or lean_text(p, r, day_of(f)) != old:
+            write(f, lean_text(p, r, datetime.date.today().isoformat()))
+            done.append(f.relative_to(p.root).as_posix())
+    return done
+
+
+def stale(p):
+    """Records whose Lean file is not what the data file gives now."""
+    bad = []
+    for r in p.records:
+        check_entry(r)
+        f = lean_file(p, r)
+        if not f.is_file():
+            bad.append(f"{r['name']}: not recorded yet")
+        elif lean_text(p, r, day_of(f)) != f.read_text(encoding="utf-8"):
+            bad.append(f"{r['name']}: {r['file']} or its description changed since it was recorded, or the Lean file was edited")
+    return bad

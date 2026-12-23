@@ -1,0 +1,21 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "organum"
+version = "0.0.1"
+description = "Work on Organum entries on your own machine: record data, check claims and software, pack for Organum"
+requires-python = ">=3.11"
+license = "Apache-2.0"
+
+[project.scripts]
+organum = "organum.cli:main"
+
+[tool.setuptools]
+packages = ["organum", "organum.core"]
+include-package-data = false
+
+[tool.setuptools.package-data]
+organum = ["*.lean"]
+"organum.core" = ["*.lean", "lakefile.toml", "lean-toolchain"]

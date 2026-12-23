@@ -1,0 +1,11 @@
+name = "organum-platform"
+defaultTargets = ["organum-platform"]
+
+[[require]]
+name = "organum"
+git = "https://github.com/organum-lean/Organum"
+rev = "daee2e80a8f85745beb200358861577a2ee4698b"   # the commit whose Organum/Platform.lean this tool runs
+
+[[lean_exe]]
+name = "organum-platform"
+root = "Main"
