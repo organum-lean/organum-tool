@@ -241,8 +241,8 @@ and it never sees Lean's answers. A record read by a plugin says so in its descr
 reader again and fails if the rows differ.
 
 A reader can still read a file wrongly, as a person can type it in wrongly, so look at the record it wrote. And any
-program on your machine could edit your files or this tool. That can make a local check worthless, but not a false
-proof acceptable to Organum, which checks proofs itself.
+program on your machine could edit your files or this tool. That can spoil a check on your
+machine, but it can't get a false proof into Organum, which checks every proof again itself.
 
 ## Not switched on yet
 
