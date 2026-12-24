@@ -10,7 +10,7 @@ ORGANUM = os.environ.get("ORGANUM_GIT", "https://github.com/organum-lean/Organum
 
 
 def flat(p, module):
-    """Results.Raw.Tasks0 in project Lewis2026 becomes Lewis2026ResultsRawTasks0."""
+    """Results.Raw.Spring in project Ponds becomes PondsResultsRawSpring."""
     parts = module.split(".")
     return "".join(x[0].upper() + x[1:] for x in (parts if parts[0] == p.name else [p.name, *parts]))
 

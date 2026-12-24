@@ -31,38 +31,8 @@ Claims, and the records each rests on:
   Ponds.mean_frogs: counts
 ```
 
-## One path for every observation
-
-An observation may come from a program, an instrument, a person or a paper. Each is a table
-(`.csv`, `.tsv`, `.json`, `.jsonl`), one row per observation, entered the same way:
-
-```
-organum record data/flow.csv --about "Flow readings, one per minute" --from instrument --detail "meter 2, calibrated 2026-11-03"
-```
-
-This writes a Lean record with a typed row, the hash of the file, and where it came from. After that
-nothing depends on where it came from. If the file changes, `organum check` fails until you run
-`organum record` again; if a record is wrong, `organum retract NAME --reason "..."` marks every claim
-that rests on it.
-
-## Software that follows its Lean definition
-
-```python
-from organum import follows
-
-@follows("mean", data="frogs")
-def mean(xs):
-    return sum(xs) / len(xs) if xs else 0.0
-```
-
-`organum check` runs the function and the definition on the recorded data and on 200 made-up inputs,
-small and awkward ones first, and fails with the smallest input it found where they differ. This is a
-test, not a proof: a difference that none of the inputs meets is not found. For a number you publish,
-state it as a theorem about the recorded data; then the kernel checks the number itself, whatever the
-software did.
-
-Types it can make inputs of: `Nat`, `Int`, `Rat`, `Bool`, `String`, lists, arrays, options, pairs,
-enumerations and structures of these. Functions with no link are listed, so you see what is not covered.
+**[The guide](GUIDE.md)** covers the rest: adding data and claims, linking software, correcting mistakes, pushing,
+and what isn't switched on yet.
 
 ## The platform is Lean
 
@@ -83,7 +53,3 @@ your own log before you push.
 The log is yours. It stays on your machine and out of Git. A push publishes your files and nothing from
 the log, unless you pick steps with `--show 3,5` or `--show all`. The one exception: if you retracted a
 record you publish, readers are told.
-
-## In CI
-
-`organum new` writes `.github/workflows/check.yml`, which runs `organum check` on every push.

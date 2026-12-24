@@ -1,6 +1,13 @@
 """The files of a new project: a small example, entered by hand, that already checks."""
 
-TOOL = "git+https://github.com/organum-lean/organum-tool@main"
+import importlib.metadata, json
+
+
+def tool():
+    """Where to install the tool from: the very version that is running, if pip got it from Git."""
+    try: commit = json.loads(importlib.metadata.distribution("organum").read_text("direct_url.json") or "{}").get("vcs_info", {}).get("commit_id")
+    except importlib.metadata.PackageNotFoundError: commit = None
+    return f"git+https://github.com/organum-lean/organum-tool@{commit or 'main'}"
 
 
 def template(name, submitter):
@@ -74,7 +81,7 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.13"
-      - run: pip install "{TOOL}"
+      - run: pip install "{tool()}"
       - run: organum check
 """,
     }
