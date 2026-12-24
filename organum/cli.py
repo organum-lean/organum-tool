@@ -13,7 +13,7 @@ import argparse, json, re, sys
 from pathlib import Path
 
 from . import records as rec, software
-from .platform import Log, describe, files_hash, fingerprint
+from .platform import Log, describe, files_hash, fingerprint, organum
 from .project import Problem, Project, build, find_lean, write
 from .push import prepare
 from .template import template
@@ -85,7 +85,7 @@ def check(a):
         if bad: raise Problem("\n".join(bad) + "\nrun `organum record`")
         if p.records: print(f"✓ data      {len(p.records)} records match their files")
         build(p.root)
-        index = p.index()
+        index = p.index(organum() / "scripts" / "Entries.lean")
         extra = [f"{e['name']} uses {', '.join(sorted(set(e['axioms']) - STANDARD))}" for e in index if set(e["axioms"]) - STANDARD]
         if extra: raise Problem("not proved from Lean's three axioms alone:\n" + "\n".join(extra))
         claims = [e for e in index if e["kind"] == "claim"]
@@ -101,7 +101,7 @@ def check(a):
         if e["name"] == f"Organum.{p.name}.{short}" and short in here: by_name[e["name"]] = here[short][0]; continue
         lines = mods[e["module"]].read_text(encoding="utf-8").splitlines()[e["lines"][0] - 1:e["lines"][1]]
         by_name[e["name"]] = short + "@" + fingerprint("\n".join(lines))
-        more.append((by_name[e["name"]], (e.get("origin") or {}).get("route") or "written in Lean"))
+        more.append((by_name[e["name"]], route if (route := e["intake"]["route"]) != "<not a literal>" else "written in Lean"))
     enter(p, log, more)
     results, loose = [], []
     if p.software:

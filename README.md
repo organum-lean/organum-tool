@@ -36,9 +36,15 @@ and what isn't switched on yet.
 
 ## The platform is Lean
 
-`Organum/Platform.lean`, an entry in [Organum](https://github.com/organum-lean/Organum), says what a user can
-do, when it is allowed, and what it makes public. The program every command asks is compiled from it, at the
-commit named in `organum/core/lakefile.toml`. Proved there:
+This repository holds only what is not in [Organum](https://github.com/organum-lean/Organum). The rest is used
+from there, at the commit named in `organum/core/lakefile.toml`:
+
+* `Organum/Platform.lean` says what a user can do, when it is allowed, and what it makes public. The program
+  every command asks is compiled from it. It is [proposed as an entry](https://github.com/organum-lean/Organum/pull/5).
+* `scripts/Entries.lean` reads what your files declare, and which records each claim rests on.
+* `scripts/check.py` is what `organum push` runs, from Organum's latest version.
+
+Proved in the platform's rules:
 
 * an action adds one step to the log and changes no earlier one;
 * nothing is published without a push, and what is public stays public;

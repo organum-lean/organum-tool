@@ -37,12 +37,21 @@ class Project:
                 out[".".join(f.relative_to(self.root).with_suffix("").parts)] = f
         return out
 
-    def index(self):
-        """One dict per declaration (see Index.lean). Build first."""
-        out = run(["lake", "env", "lean", "--run", str(HERE / "Index.lean"), *self.modules()], self.root)
+    def lean_json(self, script, *args):
+        """Run a Lean script on the built project; the JSON lines it prints."""
+        out = run(["lake", "env", "lean", "--run", str(script), *args], self.root)
         if out.returncode:
             raise Problem("could not read the built files:\n" + (out.stderr + out.stdout).strip())
         return [json.loads(l) for l in out.stdout.splitlines() if l.startswith("{")]
+
+    def index(self, entries):
+        """One dict per declaration, as Organum's own script `entries` reads them. Build first."""
+        index = [e for e in self.lean_json(entries, *self.modules()) if "name" in e]
+        out = [e["name"] for e in index if not e["name"].startswith("Organum.")]     # the script follows only these
+        if out:
+            raise Problem(f"put every declaration in the namespace Organum.{self.name}, or another one under Organum. Outside it:\n  "
+                          + "\n  ".join(out[:10]))
+        return index
 
 
 def find_lean():

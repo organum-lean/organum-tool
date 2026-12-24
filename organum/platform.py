@@ -23,9 +23,9 @@ def program():
     return str(exe)
 
 
-def rules():
-    """The platform's Lean rules, as the program was built from them."""
-    return Path(program()).parents[3] / ".lake" / "packages" / "organum" / "Organum" / "Platform.lean"
+def organum():
+    """The copy of Organum the program was built from: its rules, and its script that reads declarations."""
+    return Path(program()).parents[3] / ".lake" / "packages" / "organum"
 
 
 class Log:

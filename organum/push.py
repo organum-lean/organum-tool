@@ -3,7 +3,7 @@ copy of Organum, and runs Organum's own checks on it there. Nothing leaves the m
 import contextlib, datetime, importlib.util, io, os, re, shutil, stat, subprocess, sys
 from types import SimpleNamespace
 
-from .platform import rules
+from .platform import organum
 from .project import Problem, build, run, write
 
 ORGANUM = os.environ.get("ORGANUM_GIT", "https://github.com/organum-lean/Organum")
@@ -65,7 +65,7 @@ def prepare(p, steps_lean, number):
         write(box / "Organum" / f"{renamed[m]}.lean", entry(f.read_text(encoding="utf-8"), renamed[m], renamed, p, day))
     log = f"{p.name}Log{number}"
     if steps_lean and not (box / "Organum" / "Platform.lean").is_file():     # the platform's own words, until Organum has them
-        text = re.sub(r'entered := "[^"]*"', f'entered := "{day}"', rules().read_text(encoding="utf-8"))
+        text = re.sub(r'entered := "[^"]*"', f'entered := "{day}"', (organum() / "Organum" / "Platform.lean").read_text(encoding="utf-8"))
         write(box / "Organum" / "Platform.lean", re.sub(r'submitter := "[^"]*"', f'submitter := "{p.submitter}"', text))
         names["Organum/Platform.lean"] = "the platform's own rules"
     if steps_lean: write(box / "Organum" / f"{log}.lean", entry(f"""import Organum.Platform

@@ -87,7 +87,8 @@ theorem more_in_spring : mean frogs < mean springFrogs := by decide +kernel
 end Organum.Ponds
 ```
 
-Give every definition and theorem a `/-- description -/`. Organum requires one.
+Keep everything in a namespace under `Organum`, as here, and give every definition and theorem a
+`/-- description -/`. Organum requires both.
 
 `by decide +kernel` proves a statement that Lean can settle by computing. If the statement is false, Lean
 says that `decide` failed. Claims about more than fixed data need an ordinary Lean proof.
@@ -205,6 +206,7 @@ Add `.organum/` to `.gitignore`. Records you already wrote in Lean are found wit
 | `lake` not found | Install Lean, then open a new terminal |
 | `organum` is not recognised | Run `python -m pip install ...` as above, and check that Python's scripts folder is on your PATH |
 | no organum.toml here | Go to the project's folder |
+| put every declaration in the namespace ... | Wrap the file's contents in `namespace Organum.Ponds` ... `end Organum.Ponds` |
 | changed since it was recorded | Run `organum record` |
 | not saved as UTF-8 | In Excel: Save as, CSV UTF-8 |
 | `decide` failed | The claim is false, or too large for Lean to compute |

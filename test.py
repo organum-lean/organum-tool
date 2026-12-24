@@ -56,6 +56,11 @@ with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as d:
     expect("a claim with an extra axiom", tool("check", cwd=P), 1, "three axioms alone")
     edit(claims, "by native_decide", "by decide +kernel")
 
+    text = claims.read_text(encoding="utf-8")
+    claims.write_text(text + "\n/-- a claim outside. -/\ntheorem outside : 1 = 1 := rfl\n", encoding="utf-8", newline="\n")
+    expect("a claim outside Organum's names", tool("check", cwd=P), 1, "namespace Organum.Ponds", "outside")
+    claims.write_text(text, encoding="utf-8", newline="\n")
+
     # data
     edit(data, "north,4,0", "north,5,0")
     expect("data changed after it was recorded", tool("check", cwd=P), 1, "changed since it was recorded")

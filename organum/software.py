@@ -8,7 +8,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 from . import LINKED
-from .project import Problem, run
+from .project import HERE, Problem, run
 
 
 # ---------------------------------------------------------------- values of a type, in Python and in Lean
@@ -177,13 +177,15 @@ def inputs(l, args, recorded, seed):
 def compare(p, index):
     """One result per link: a dict with `ok`, `text` and, when they differ, `why`."""
     words = {e["name"]: e for e in index if e["kind"] == "word"}
+    full = [next((c for c in (l["lean"], f"Organum.{p.name}.{l['lean']}", f"Organum.{l['lean']}") if c in words), None) for l in LINKED]
+    linked = [n for n in full if n]
+    types = {t["name"]: t for t in p.lean_json(HERE / "Types.lean", *p.modules(), "--", *linked)} if linked else {}
     out = []
-    for n, l in enumerate(LINKED):
-        name = next((c for c in (l["lean"], f"Organum.{p.name}.{l['lean']}", f"Organum.{l['lean']}") if c in words), None)
+    for n, (l, name) in enumerate(zip(LINKED, full)):
         label = f"{l['file']}: {l['f'].__name__} and {l['lean']}"
         def fail(why): out.append({"ok": False, "text": label, "why": why})
         if name is None: fail(f"no Lean definition {l['lean']} in this project"); continue
-        w = words[name]
+        w = words[name] | types[name]
         if not w.get("args") or not all(map(supported, w["args"])) or not supported(w["result"]):
             bad = [shown(t) for t in [*w.get("args", []), w.get("result", {"t": "?", "show": "its type"})] if not supported(t)]
             fail("cannot make inputs of type " + (", ".join(bad) or "with implicit arguments") + "; link a definition over plain data"); continue
