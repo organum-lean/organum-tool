@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Tests the tool on a small project in a temporary folder: python3 test.py
+"""Tests the installed tool on a small project in a temporary folder: pip install . && python3 test.py
 Needs Lean and network access (it fetches Organum). Set ORGANUM_GIT to test against a local copy."""
 import json, re, subprocess, sys, tempfile
 from pathlib import Path
