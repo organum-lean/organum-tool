@@ -5,13 +5,17 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 
 
+OWN = {"new", "record", "retract", "remove", "check", "log", "push"}      # commands no plugin can replace
+
+
 class Problem(Exception):
     """Something the person has to fix; printed without a traceback."""
 
 
 class Project:
-    def __init__(self, root="."):
-        self.root = Path(root).resolve()
+    def __init__(self, root=None):
+        here = Path(root or ".").resolve()
+        self.root = next((d for d in ([here] if root else [here, *here.parents]) if (d / "organum.toml").is_file()), here)
         settings = self.root / "organum.toml"
         if not settings.is_file():
             raise Problem("no organum.toml here. Start a project with `organum new NAME`, or go to its folder.")
@@ -26,6 +30,12 @@ class Project:
         self.lean = t.get("lean", [self.name])          # the project's Lean libraries
         self.software = t.get("software", [])           # Python files that use `follows`
         self.records = t.get("records", [])
+        self.readers = {k.lower().lstrip("."): v for k, v in t.get("read", {}).items()}      # plugins, see plugins.py
+        self.commands = t.get("commands", {})
+        taken = OWN & set(self.commands)
+        if taken: raise Problem(f"organum.toml: `{min(taken)}` is the tool's own command; give yours another name")
+        self.links = t.get("follows", [])
+        self.last_check = self.root / ".organum" / "check.json"
 
     def modules(self):
         """Every Lean module of the project, by name."""

@@ -4,20 +4,30 @@ file is written from the table and never edited by hand, so `organum check` can 
 import csv, datetime, hashlib, json, re
 from decimal import Decimal, InvalidOperation
 
+from .plugins import output
 from .project import Problem, write
 
 ORIGINS = ("program", "instrument", "person", "paper")
 KEYWORDS = set("""abbrev at axiom by class def deriving do else end example extends for from fun have if import in
 inductive instance let macro match mut mutual namespace notation of open prefix private protected return section show
 structure syntax then theorem universe variable where while with Type Prop Sort true false""".split())
+FORMATS = (".csv", ".tsv", ".json", ".jsonl")
 MAX_BYTES = 90_000      # Organum takes files under 100 KB
 
 
-def table(path):
+def reader(p, path):
+    """The plugin that reads this kind of file, if the project names one."""
+    own = [k for k in p.readers if "." + k in FORMATS]
+    if own: raise Problem(f"organum.toml: the tool reads .{own[0]} itself; [read] is for other kinds of file")
+    return p.readers.get(path.suffix.lower().lstrip("."))
+
+
+def table(p, path):
     """The table's columns and its rows, each cell as text (None if empty)."""
-    kind = path.suffix.lower()
+    kind, plugin = path.suffix.lower(), reader(p, path)
     try:
-        text = path.read_text(encoding="utf-8-sig")
+        if plugin: kind, text = ".csv", output(p, plugin, str(path))
+        else: text = path.read_text(encoding="utf-8-sig")
     except UnicodeDecodeError:
         raise Problem(f"{path.name}: not saved as UTF-8 (in Excel: Save as, CSV UTF-8)")
     if kind in (".csv", ".tsv"):
@@ -42,7 +52,7 @@ def table(path):
             raise Problem(f"{path.name}: objects inside objects are not supported yet; make it a flat table")
         cell = lambda v: None if v is None else ("true" if v else "false") if isinstance(v, bool) else str(v)
         return columns, [[cell(x.get(c)) for c in columns] for x in items]
-    raise Problem(f"{path.name}: use .csv, .tsv, .json or .jsonl")
+    raise Problem(f"{path.name}: use .csv, .tsv, .json or .jsonl, or name a program that reads {kind or 'it'} under [read] in organum.toml")
 
 
 def number(s):
@@ -127,7 +137,7 @@ def lean_text(p, r, day):
     path = p.root / r["file"]
     if not path.is_file():
         raise Problem(f"{r['name']}: no file {r['file']}")
-    columns, rows = table(path)
+    columns, rows = table(p, path)
     given = r.get("types", {})
     if set(given) - set(columns):
         raise Problem(f"{r['name']}: `types` names no such column: {', '.join(sorted(set(given) - set(columns)))}")
@@ -145,6 +155,8 @@ def lean_text(p, r, day):
     lines = "\n".join(f"  {f:<{width}} : {f'Option {t}' if opt else t}" for f, t, opt, _ in fields)
     digest = hashlib.sha256(path.read_bytes()).hexdigest()
     route = r["from"] + (f": {comment(r['detail'])}" if r.get("detail") else "")
+    plugin = reader(p, path)
+    by = f" Read by the plugin `{comment(plugin)}`." if plugin else ""
     text = f"""import Organum.Core
 
 /-!
@@ -160,7 +172,7 @@ structure {row} where
 {lines}
   deriving Repr, DecidableEq
 
-/-- {comment(r['about'])} ({len(rows)} rows). Came from a {comment(route)}. -/
+/-- {comment(r['about'])} ({len(rows)} rows). Came from a {comment(route)}.{by} -/
 def {r['name']} : Record (List {row}) :=
   {{ value :=
    {value},
@@ -173,6 +185,24 @@ end Organum.{p.name}
         raise Problem(f"{r['name']}: {len(text.encode()) // 1000} KB as Lean, and Organum takes files under 100 KB. "
                       "Split the table into several files, one [[records]] entry each.")
     return text
+
+
+def remove(p, name):
+    """Take a record out of the project: its entry in organum.toml and its Lean file, not the data file."""
+    r = next((r for r in p.records if r.get("name") == name), None)
+    if not r: raise Problem(f"no record {name} in organum.toml")
+    f = lean_file(p, r)
+    mod = f"{p.lean[0]}.Data.{capital(name)}"
+    users = [u.relative_to(p.root).as_posix() for u in p.modules().values()
+             if re.search(rf"(?m)^import {re.escape(mod)}\s*$", u.read_text(encoding="utf-8"))]
+    if users: raise Problem(f"{name} is still used in {', '.join(users)}. Take out `import {mod}` and what needs it first.")
+    toml = p.root / "organum.toml"
+    parts = re.split(r"(?m)^(?=\[)", toml.read_text(encoding="utf-8"))
+    mine = [i for i, x in enumerate(parts) if x.startswith("[[records]]") and re.search(rf"""(?m)^name\s*=\s*["']{re.escape(name)}["']""", x)]
+    if len(mine) != 1: raise Problem(f"could not find the entry of {name} in organum.toml; take it out by hand")
+    write(toml, "".join(parts[:mine[0]] + parts[mine[0] + 1:]).rstrip() + "\n")
+    if f.is_file(): f.unlink()
+    return r["file"]
 
 
 def day_of(path):

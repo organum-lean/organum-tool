@@ -3,6 +3,7 @@ fingerprints files, and asks the program before every action. It decides nothing
 import datetime, hashlib, json, os, re, shutil
 from pathlib import Path
 
+from . import plugins
 from .project import HERE, Problem, build, run
 
 CORE = HERE / "core"
@@ -71,7 +72,7 @@ def fingerprint(text):
 
 def files_hash(p):
     """One hash of everything a check depends on in the project."""
-    fs = {*p.modules().values(), *(p.root / r["file"] for r in p.records), *(p.root / f for f in p.software),
+    fs = {*p.modules().values(), *(p.root / r["file"] for r in p.records), *(p.root / f for f in p.software), *plugins.files(p),
           *(p.root / f for f in ("organum.toml", "lakefile.toml", "lakefile.lean", "lean-toolchain"))}
     lines = [f"{f.relative_to(p.root).as_posix()} {hashlib.sha256(f.read_bytes()).hexdigest()}\n" for f in fs if f.is_file()]
     return hashlib.sha256("".join(sorted(lines)).encode()).hexdigest()[:16]

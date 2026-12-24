@@ -4,15 +4,19 @@
   organum record [FILE]    enter a data file as a record (no FILE: enter again every file that changed)
   organum retract NAME     say that a record is wrong
   organum check            check data, proofs and software, and list what each claim rests on
+  organum remove NAME      take a record out of the project
   organum log              what has been done here (private unless you publish it)
   organum push             put the project in Organum's form and run Organum's own checks on it
 
+A project can add its own commands, file readers and languages: see "Plugins" in the guide,
+https://github.com/organum-lean/organum-tool/blob/main/GUIDE.md
+
 Everything stays on your machine; sending to Organum is not open yet.
 """
-import argparse, json, re, sys
+import argparse, difflib, json, re, sys
 from pathlib import Path
 
-from . import records as rec, software
+from . import plugins, records as rec, software
 from .platform import Log, describe, files_hash, fingerprint, organum
 from .project import Problem, Project, build, find_lean, write
 from .push import prepare
@@ -21,11 +25,21 @@ from .template import template
 STANDARD = {"propext", "Classical.choice", "Quot.sound"}
 
 
+def ask(value, question, options=None):
+    """What was given, or the person's answer if there is someone at a terminal to ask."""
+    while not value and sys.stdin.isatty():
+        said = input(question + (f" ({', '.join(options)})" if options else "") + ": ").strip()
+        value = said if not options or said in options else None
+    return value
+
+
 def new(a):
     root = Path(a.name)
     if not re.fullmatch(r"[A-Z][A-Za-z0-9]*", a.name): raise Problem("the name must be one capitalised word, such as Ponds")
     if root.exists(): raise Problem(f"{a.name} exists already")
-    for f, text in template(a.name, a.submitter).items(): write(root / f, text)
+    who = ask(a.submitter, "Your GitHub login")
+    if not who: raise Problem("say who you are: --submitter <your GitHub login>")
+    for f, text in template(a.name, who).items(): write(root / f, text)
     p = Project(root)
     rec.refresh(p)
     enter(p, Log(p))
@@ -41,6 +55,10 @@ def record(a):
         name = name[0].lower() + name[1:]
         if any(r.get("name") == name for r in p.records):
             raise Problem(f"there is a record {name} already. If its file changed, run `organum record` alone.")
+        a.about = ask(a.about, "What is one row")
+        if not a.origin:
+            a.origin = ask(None, "What did it come from", rec.ORIGINS)
+            if a.origin and not a.detail: a.detail = input("Which one, and how (Enter to skip): ").strip()
         if not a.origin or not a.about: raise Problem("say what it is and what it came from: --about \"...\" --from " + "|".join(rec.ORIGINS))
         r = {"name": name, "file": file, "about": a.about, "from": a.origin, **({"detail": a.detail} if a.detail else {})}
         rec.lean_text(p, r, "2000-01-01")                 # refuse a table we cannot read before noting it
@@ -76,8 +94,14 @@ def retract(a):
         if i == found[-1]: print(f"  {claim} rests on it")
 
 
+def remove(a):
+    p = Project()
+    print(f"took {a.name} out of the project; {rec.remove(p, a.name)} is still there")
+
+
 def check(a):
     p = Project()
+    p.last_check.unlink(missing_ok=True)
     log, hashed = Log(p), files_hash(p)
     def failed(): log.do({"check": {"files": hashed, "passed": False, "records": [], "claims": []}})
     try:
@@ -104,7 +128,7 @@ def check(a):
         more.append((by_name[e["name"]], route if (route := e["intake"]["route"]) != "<not a literal>" else "written in Lean"))
     enter(p, log, more)
     results, loose = [], []
-    if p.software:
+    if p.software or p.links:
         try: loose = software.load(p); results = software.compare(p, index)
         except Problem: failed(); raise
         for r in results:
@@ -117,6 +141,10 @@ def check(a):
         print("\nClaims, and the records each rests on:")
         for c in claims: print(f"  {c['name'].removeprefix('Organum.')}: {', '.join(r.rsplit('.', 1)[-1] for r in c['records']) or 'none (mathematics only)'}")
     for claim, i in answer["flagged"]: print(f"! {claim} rests on {i}, which was retracted")
+    # for commands the project adds; the tool never reads it
+    write(p.last_check, json.dumps({"passed": ok, "claims": [{"name": c["name"], "records": c["records"], "words": c.get("words", [])} for c in claims],
+                                    "records": [{"name": n, "id": i} for n, i in by_name.items()],
+                                    "software": [{"text": r["text"], "agrees": r["ok"]} for r in results]}, indent=1, ensure_ascii=False) + "\n")
     return 0 if ok else 1
 
 
@@ -150,19 +178,34 @@ def push(a):
     print(f"They are in {box.relative_to(p.root).as_posix()}/Organum. Nothing was sent: contributions to Organum are not open yet.")
 
 
+def added(word, args, own):
+    """A command the project adds under [commands]. The tool's own commands come first, so none can be replaced."""
+    try: p = Project()
+    except Problem: p = None
+    if p and word in p.commands: return plugins.command(p, word, args)
+    known = [*own, *(p.commands if p else [])]
+    near = difflib.get_close_matches(word, known, 1)
+    raise Problem(f"no command {word}. " + (f"Did you mean `organum {near[0]}`?" if near else "There are: " + ", ".join(known)))
+
+
 def main():
     for s in (sys.stdout, sys.stderr): s.reconfigure(encoding="utf-8", errors="replace")
     find_lean()
     ap = argparse.ArgumentParser(prog="organum", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    sub = ap.add_subparsers(dest="command", required=True, metavar="COMMAND")
-    c = sub.add_parser("new"); c.add_argument("name"); c.add_argument("--submitter", required=True, help="your GitHub login"); c.set_defaults(run=new)
+    sub = ap.add_subparsers(dest="command", metavar="COMMAND")
+    c = sub.add_parser("new"); c.add_argument("name"); c.add_argument("--submitter", help="your GitHub login"); c.set_defaults(run=new)
     c = sub.add_parser("record"); c.add_argument("file", nargs="?"); c.set_defaults(run=record)
     c.add_argument("--name"); c.add_argument("--about", help="what one row is"); c.add_argument("--from", dest="origin", choices=rec.ORIGINS)
     c.add_argument("--detail", help="which program, instrument, person or paper, and how")
     c = sub.add_parser("retract"); c.add_argument("name"); c.add_argument("--reason", required=True); c.set_defaults(run=retract)
+    c = sub.add_parser("remove"); c.add_argument("name"); c.set_defaults(run=remove)
     c = sub.add_parser("check"); c.add_argument("--claims", action="store_true", help="list every claim, however many"); c.set_defaults(run=check)
     c = sub.add_parser("log"); c.set_defaults(run=show)
     c = sub.add_parser("push"); c.add_argument("--show", help="steps of your log to publish too: 3,5 or all"); c.set_defaults(run=push)
-    a = ap.parse_args()
-    try: sys.exit(a.run(a) or 0)
+    word = sys.argv[1] if len(sys.argv) > 1 else None
+    try:
+        if word is None: ap.print_help(); sys.exit(0)
+        if not word.startswith("-") and word not in sub.choices: sys.exit(added(word, sys.argv[2:], sub.choices))
+        a = ap.parse_args()
+        sys.exit(a.run(a) or 0)
     except Problem as e: print(f"✗ {e}", file=sys.stderr); sys.exit(1)

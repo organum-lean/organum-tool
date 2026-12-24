@@ -80,7 +80,61 @@ with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as d:
     lean = (P / "Ponds/Data/Meter.lean").read_text(encoding="utf-8")
     expect("its types", (0, lean), 0, "id       : String", "c_end    : Bool", "flow_L_s : Option Rat", '⟨"007", true, some (-1.5)⟩', '⟨"a \\"b\\"", false, none⟩')
 
+    # plugins: a reader, another program that follows a definition, a command
+    original = toml.read_text(encoding="utf-8")
+    write = lambda f, t: ((P / f).parent.mkdir(exist_ok=True), (P / f).write_text(t, encoding="utf-8", newline="\n"))
+    setting = lambda t: toml.write_text(original + t, encoding="utf-8", newline="\n")
+    write("data/toads.txt", "pond;toads\nnorth;2\n")
+    expect("a kind of file nothing reads", tool("record", "data/toads.txt", "--about", "Toads", "--from", "person", cwd=P), 1, "[read]")
+    write("tools/read.py", "import sys\nprint(open(sys.argv[1]).read().replace(';', ','))\n")
+    write("tools/mean.py", "import json, sys\nfor l in sys.stdin:\n    [x] = json.loads(l)\n    print(sum(x) / len(x) if x else 0)\n")
+    write("tools/count.py", "import json, os\nprint('claims:', len(json.load(open(os.environ['ORGANUM_CHECK']))['claims']))\n")
+    plugins = """
+[read]
+txt = "python tools/read.py"
+
+[commands]
+count = "python tools/count.py"
+
+[[follows]]
+lean = "mean"
+run = "python tools/mean.py"
+data = "frogs"
+"""
+    setting(plugins)
+    expect("a reader plugin", tool("record", "data/toads.txt", "--about", "Toads", "--from", "person", cwd=P), 0, "wrote")
+    lean = (P / "Ponds/Data/Toads.lean").read_text(encoding="utf-8")
+    expect("its record names the plugin", (0, lean), 0, '⟨"north", 2⟩', "Read by the plugin `python tools/read.py`")
+    expect("a program that follows a definition", tool("check", cwd=P), 0, "it and mean agree on 1 recorded and 200 made-up")
+    expect("a command, from a folder inside the project", tool("count", cwd=P / "data"), 0)
+    reader = P / "tools/read.py"
+    edit(reader, "';', ','))", "';', ',').replace('2', '3'))")
+    expect("a reader that changes the data", tool("check", cwd=P), 1, "changed since it was recorded")
+    edit(reader, ".replace('2', '3')", "")
+    expect("remove a record", tool("remove", "toads", cwd=P), 0, "data/toads.txt is still there")
+    expect("remove one in use", tool("remove", "counts", cwd=P), 1, "still used in Ponds/Claims.lean")
+    follow = P / "tools/mean.py"
+    for label, a, b, why in [("a program that gives a wrong answer", "else 0", "else 1", "Lean says"),
+                             ("a program that says it passed", "print(sum(x) / len(x) if x else 0)", "print('true')", "Lean says"),
+                             ("a program that leaves inputs out", "print(", "if x: print(", "one answer for each"),
+                             ("a program that stops early", "    [x] =", "    sys.exit(0)\n    [x] =", "one answer for each"),
+                             ("a program that fails", "import json, sys", "import json, sys, nothing_here", "nothing_here")]:
+        edit(follow, a, b)
+        expect(label, tool("check", cwd=P), 1, "✗ software", why)
+        edit(follow, b, a)
+    setting(plugins.replace("count =", "check ="))
+    expect("a plugin cannot replace a command", tool("check", cwd=P), 1, "the tool's own command")
+    setting(plugins.replace("txt =", "csv ="))
+    expect("a plugin cannot replace a format the tool reads", tool("check", cwd=P), 1, "the tool reads .csv itself")
+    setting(plugins)
+    expect("check with plugins", tool("check", cwd=P), 0)
+    edit(follow, "else 0", "else 0.0")
+    expect("push after a plugin changed", tool("push", cwd=P), 1, "files changed since the last check")
+    toml.write_text(original, encoding="utf-8", newline="\n")
+    expect("a mistyped command", tool("chek", cwd=P), 1, "Did you mean `organum check`")
+
     # push
+    expect("check without them", tool("check", cwd=P), 0)
     edit(claims, "/-- five frogs", "/-- about five frogs")
     expect("push of files changed since the check", tool("push", cwd=P), 1, "files changed since the last check")
     expect("check again", tool("check", cwd=P), 0)

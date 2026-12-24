@@ -50,8 +50,10 @@ is slower than later ones.
 | `Ponds/Claims.lean` | your definitions and claims. Add more files beside it as you like |
 | `analysis.py` | software that follows a Lean definition |
 
-Delete the example when you no longer need it: its file in `data/`, its `[[records]]` entry, its file in
-`Ponds/Data/`, and what uses it in `Claims.lean` and `analysis.py`.
+When you no longer need the example, delete what uses it in `Claims.lean` and `analysis.py`, then run
+`organum remove counts`. Do the same for any record you haven't published. Your data file stays where it is.
+
+Commands work from any folder inside the project.
 
 ## Add an observation
 
@@ -70,7 +72,7 @@ Then enter it, saying what a row is and where it came from:
 organum record data/spring.csv --about "Frogs heard in spring, one row per visit" --from person --detail "counted by ear"
 ```
 
-`--from` is `program`, `instrument`, `person` or `paper`. `--detail` says which one, and how. The tool chooses
+If you leave these out, the tool asks. `--from` is `program`, `instrument`, `person` or `paper`. `--detail` says which one, and how. The tool chooses
 each column's type, and an empty cell becomes `none`. To choose a type yourself, add a line such as
 `types = { pond = "String" }` to the record's entry in `organum.toml`, then run `organum record`. The types are
 `Nat`, `Int`, `Rat`, `Bool` and `String`.
@@ -180,6 +182,68 @@ would be published. **For now it stops there and sends nothing.** You can use it
 It publishes nothing from your log, the private list of what you did here. `organum log` shows that list. To
 publish some steps, pick them with `organum push --show 3,5`, or `--show all`.
 
+## Plugins
+
+A plugin is a small program, in any language, that you name in `organum.toml`. There are three kinds.
+
+```toml
+[read]                                      # read another kind of file
+xlsx = "python tools/read_xlsx.py"
+
+[commands]                                  # add a command: organum unused
+unused = "python tools/unused.py"
+
+[[follows]]                                 # check software in another language
+lean = "mean"
+run = "node tools/mean.js"
+data = "frogs"
+```
+
+**A reader** gets the file's path and prints the table as CSV. This one reads Excel files:
+
+```python
+import csv, sys, openpyxl
+sheet = openpyxl.load_workbook(sys.argv[1], data_only=True).active
+csv.writer(sys.stdout).writerows(sheet.iter_rows(values_only=True))
+```
+
+**A program that follows a definition** gets one input per line, as a JSON list of arguments, and prints one JSON
+answer per line. A structure is an object with its field names. `data`, `tol` and `cases` mean the same as
+for Python; `data` with several arguments is a list of lists. There is no `when` yet.
+
+```js
+const lines = require("fs").readFileSync(0, "utf8").trim().split("\n")
+for (const line of lines) {
+  const [xs] = JSON.parse(line)
+  console.log(JSON.stringify(xs.length ? xs.reduce((a, b) => a + b, 0) / xs.length : 0))
+}
+```
+
+**A command** runs in the project's folder with whatever you type after its name. `ORGANUM_CHECK` is the path
+of a file with the last finished check: its claims, the records each rests on, and the software results.
+
+```python
+import json, os
+last = json.load(open(os.environ["ORGANUM_CHECK"], encoding="utf-8"))
+used = {r for c in last["claims"] for r in c["records"]}
+print("Records no claim rests on:", [r["name"] for r in last["records"] if r["name"] not in used])
+```
+
+To share a plugin, share its file, or publish it as a program people can install and name it the same way. `python`
+means the Python the tool runs on. A project's GitHub check needs whatever its plugins need, so install that
+in `.github/workflows/check.yml` too. A plugin runs on your machine with your rights, so read one before you use it.
+
+### What a plugin can't do
+
+It hands text to the tool and decides nothing. Lean still checks every proof, the tool still compares every answer, and
+Organum's rules still say what may be pushed. A plugin can't replace one of the tool's own commands or file formats,
+and it never sees Lean's answers. A record read by a plugin says so in its description, and the check runs the
+reader again and fails if the rows differ.
+
+A reader can still read a file wrongly, as a person can type it in wrongly, so look at the record it wrote. And any
+program on your machine could edit your files or this tool. That can make a local check worthless, but not a false
+proof acceptable to Organum, which checks proofs itself.
+
 ## Not switched on yet
 
 * Sending to Organum. Contributions are not open yet.
@@ -222,5 +286,6 @@ Add `.organum/` to `.gitignore`. Records you already wrote in Lean are found wit
 | put every declaration in the namespace ... | Wrap the file's contents in `namespace Organum.Ponds` ... `end Organum.Ponds` |
 | changed since it was recorded | Run `organum record` |
 | not saved as UTF-8 | In Excel: Save as, CSV UTF-8 |
+| printed ... it must print one answer for each | The program skipped an input or printed something extra |
 | `decide` failed | The claim is false, or too large for Lean to compute |
 | cannot make inputs of type ... | Link a definition over plain data instead |

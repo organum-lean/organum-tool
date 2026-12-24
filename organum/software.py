@@ -1,4 +1,4 @@
-"""Runs each Python function linked with `follows` and its Lean definition on the same inputs.
+"""Runs each function linked with `follows` and its Lean definition on the same inputs.
 
 This is a test, not a proof: it shows that the two agree on the inputs tried. The inputs are the recorded
 data the link names, the small and awkward cases (empty lists, zeros, ties), then seeded made-up ones."""
@@ -7,7 +7,7 @@ from fractions import Fraction
 from pathlib import Path
 from types import SimpleNamespace
 
-from . import LINKED
+from . import LINKED, plugins
 from .project import HERE, Problem, run
 
 
@@ -143,6 +143,11 @@ def load(p):
                       if isinstance(n, ast.FunctionDef) and n.name not in linked]
     finally:
         os.chdir(here)
+    for l in p.links:                                 # software in another language, named in organum.toml
+        if not l.get("lean") or not l.get("run"): raise Problem("organum.toml: a [[follows]] entry needs `lean` and `run`")
+        data = [l["data"]] if isinstance(l.get("data"), str) else l.get("data", [])
+        LINKED.append({"lean": l["lean"], "run": l["run"], "data": [tuple(x) if isinstance(x, list) else x for x in data], "when": None,
+                       "tol": l.get("tol", 1e-9), "cases": l.get("cases", 200), "exact": False})
     return loose
 
 
@@ -182,7 +187,7 @@ def compare(p, index):
     types = {t["name"]: t for t in p.lean_json(HERE / "Types.lean", *p.modules(), "--", *linked)} if linked else {}
     out = []
     for n, (l, name) in enumerate(zip(LINKED, full)):
-        label = f"{l['file']}: {l['f'].__name__} and {l['lean']}"
+        label = f"{l['run']}: it and {l['lean']}" if "run" in l else f"{l['file']}: {l['f'].__name__} and {l['lean']}"
         def fail(why): out.append({"ok": False, "text": label, "why": why})
         if name is None: fail(f"no Lean definition {l['lean']} in this project"); continue
         w = words[name] | types[name]
@@ -206,11 +211,12 @@ def compare(p, index):
             given = lambda i, rec, x: f"{name} " + " ".join(f"({e})" for e in exprs[i]) if rec else call(x)
             lean = lean_run(p, [f"#eval IO.println (\"@@{i} \" ++ {write_result} ({'decide (' if prop else ''}{given(i, rec, x)}{')' if prop else ''}))"
                                 for i, (rec, x) in enumerate(tried)], [w["module"], *([] if not exprs else [m for m in p.modules() if m != w["module"]])])
+            theirs = plugins.answers(p, l["run"], [[hand(v, False) for v in x] for _, x in tried]) if "run" in l else None
         except Problem as e: fail(str(e)); continue
         wrong = None
         for i, (rec, x) in enumerate(tried):
             want, given_py = read(lean[i], result), [hand(v, l["exact"]) for v in x]
-            try: py = l["f"](*given_py)
+            try: py = theirs[i] if theirs else l["f"](*given_py)
             except Exception as e: py = e
             if isinstance(py, Exception) or not same(py, want, result, l["tol"]):
                 if wrong is None or len(repr(x)) < len(repr(wrong[1])): wrong = (rec and exprs[i], x, py, want)
@@ -218,7 +224,7 @@ def compare(p, index):
             rec, x, py, want = wrong
             what = " ".join(rec) if rec else ", ".join(short(hand(v, l["exact"])) for v in x)
             says = f"raises {type(py).__name__}: {py}" if isinstance(py, Exception) else f"gives {short(py)}"
-            fail(f"on {what}, Python {says}, Lean says {short(hand(want, l['exact']))}")
+            fail(f"on {what}, {'it' if theirs else 'Python'} {says}, Lean says {short(hand(want, l['exact']))}")
         else:
             some = " (`when` lets few through)" if made < l["cases"] else ""
             out.append({"ok": True, "text": label, "tried": f"{len(recorded)} recorded and {made} made-up inputs{some}"})
