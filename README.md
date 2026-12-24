@@ -8,7 +8,8 @@ not open yet, so `organum push` only prepares and checks the files.
 pip install "git+https://github.com/organum-lean/organum-tool"
 ```
 
-It needs [Lean](https://lean-lang.org/install/), Git and Python 3.11 or later. The first command also
+It needs [Lean](https://lean-lang.org/install/), Git and Python 3.11 or later
+([older Python](GUIDE.md#install)). The first command also
 compiles the platform's Lean program, once.
 
 ## Try it

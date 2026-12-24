@@ -19,6 +19,18 @@ organum --help
 
 To update, run the first line again with `--upgrade --force-reinstall`.
 
+**If your Python is older than 3.11** (`python3 --version` tells you), or you don't want to touch it, use
+[uv](https://docs.astral.sh/uv/getting-started/installation/) in place of `pip`. It gets its own copy of Python and
+leaves your system's alone:
+
+```
+uv tool install --python 3.11 "git+https://github.com/organum-lean/organum-tool"
+```
+
+If it then says that its folder is not on your PATH, run `uv tool update-shell` and open a new terminal.
+Installed this way, the tool doesn't see the Python packages you have. If your linked software needs some, name
+them: add `--with numpy`, for example, once per package. To update, run `uv tool upgrade organum`.
+
 ## Start a project
 
 ```
@@ -205,6 +217,7 @@ Add `.organum/` to `.gitignore`. Records you already wrote in Lean are found wit
 | --- | --- |
 | `lake` not found | Install Lean, then open a new terminal |
 | `organum` is not recognised | Run `python -m pip install ...` as above, and check that Python's scripts folder is on your PATH |
+| could not be loaded: No module named ... | Install that package where the tool is: with `pip`, or `--with` if you used uv |
 | no organum.toml here | Go to the project's folder |
 | put every declaration in the namespace ... | Wrap the file's contents in `namespace Organum.Ponds` ... `end Organum.Ponds` |
 | changed since it was recorded | Run `organum record` |
