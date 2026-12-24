@@ -20,5 +20,6 @@ jobs:
         with:
           auto-config: false
           build: false
+          lake-package-directory: organum/core      # only to install the Lean version named there
       - run: pip install .
       - run: python test.py
