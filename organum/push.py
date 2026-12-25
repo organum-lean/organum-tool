@@ -118,13 +118,16 @@ def name_records(box, names, log):
         for e in es:                                      # a file's entries come after those of the files it imports
             f = check.path_of(e) if "name" in e else None
             if f not in texts or e["kind"] != "record": continue
-            new, old = check.record_name(e), check.short(e)
-            if old == new: continue
-            given.append(f"* `{old}@...` in the log is `{e['name'].removesuffix(old)}{new}`")
-            for g, t in texts.items():
-                texts[g] = re.sub(rf"(?<![\w.'])((?:\w+\.)*){old}(?![\w'@])",
-                                  lambda m: m[1] + new if not m[1] or e["name"].endswith("." + m[1] + old) else m[0], t)
-            for g, t in texts.items(): write(g, t)
+            if check.short(e) == check.record_name(e): continue
+            first = e["name"]
+            for _ in range(2):      # the text may hold the old name inside other words, so hash it again once that name is gone
+                new, old = check.record_name(e), check.short(e)
+                for g, t in texts.items():
+                    texts[g] = re.sub(rf"(?<![\w.'])((?:\w+\.)*){old}(?![\w'@])",
+                                      lambda m: m[1] + new if not m[1] or e["name"].endswith("." + m[1] + old) else m[0], t)
+                for g, t in texts.items(): write(g, t)
+                e["name"] = e["name"].removesuffix(old) + new
+            given.append(f"* `{first.rsplit('.', 1)[-1]}@...` in the log is `{e['name']}`")
         if given and log in texts: write(log, texts[log] + "\n/-! The names of the records here:\n\n" + "\n".join(given) + "\n-/\n")
     finally:
         os.chdir(here)

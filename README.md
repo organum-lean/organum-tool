@@ -32,7 +32,7 @@ Claims, and the records each rests on:
   Ponds.mean_frogs: counts
 ```
 
-**[The guide](GUIDE.md)** covers the rest: adding data and claims, linking software, correcting mistakes, pushing,
+**[The guide](GUIDE.md)** covers the rest: starting a paper from its claims, adding data and claims, linking software, correcting mistakes, pushing,
 and what isn't switched on yet.
 
 ## The platform is Lean

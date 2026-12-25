@@ -131,6 +131,54 @@ def check_entry(r):
         raise Problem(f"organum.toml: {r['name']}: `from` is one of {', '.join(ORIGINS)}, got {r['from']!r}")
 
 
+def originals(p, r):
+    """The files a table was made from, as the project keeps them."""
+    named = r.get("originals", [])
+    out = {f for g in ([named] if isinstance(named, str) else named) for f in found(p, r, g)}
+    return sorted(out, key=lambda f: f.relative_to(p.root).as_posix())
+
+
+def found(p, r, pattern):
+    try: fs = [f for f in p.root.glob(pattern) if f.is_file()]
+    except (NotImplementedError, ValueError): raise Problem(f"{r['name']}: `originals` are paths inside the project, such as \"data/originals/*.json\"")
+    if not fs: raise Problem(f"{r['name']}: no original file {pattern}")
+    return fs
+
+
+def made(p, r):
+    """The table as the record's program makes it from the originals; None if no program is named."""
+    if not r.get("made_by"): return None
+    if not r.get("originals"): raise Problem(f"{r['name']}: say which files `{r['made_by']}` reads: originals = \"data/originals/*.json\"")
+    text = output(p, r["made_by"], input="".join(f.relative_to(p.root).as_posix() + "\n" for f in originals(p, r)))
+    return "\n".join(l for l in text.splitlines() if l.strip()) + "\n"
+
+
+def same_table(p, r):
+    """Whether the table is still what the originals give."""
+    text, f = made(p, r), p.root / r["file"]
+    return text is None or (f.is_file() and f.read_text(encoding="utf-8") == text)
+
+
+def kept_from(p, r):
+    """One sentence on the originals, with one fingerprint for all of them."""
+    fs = originals(p, r)
+    if not fs: return ""
+    all_ = "".join(f"{f.relative_to(p.root).as_posix()} {hashlib.sha256(f.read_bytes()).hexdigest()}\n" for f in fs)
+    by = f" by `{comment(r['made_by'])}`" if r.get("made_by") else ""
+    return f" Made{by} from {len(fs)} original file{'s' * (len(fs) > 1)}, sha256:{hashlib.sha256(all_.encode()).hexdigest()}."
+
+
+def shaped(p, r, fields):
+    """For a record whose rows have a type written before the data: the import, and a function that fills it by column name."""
+    shape = r["shape"]
+    homes = [m for m, f in p.modules().items() if re.search(rf"(?m)^\s*structure\s+{re.escape(shape.rsplit('.', 1)[-1])}\b", f.read_text(encoding="utf-8"))]
+    if len(homes) != 1: raise Problem(f"{r['name']}: the shape {shape} must be a `structure` in one Lean file of the project; found in {', '.join(homes) or 'none'}")
+    args = " ".join(f"({f} : {f'Option {t}' if opt else t})" for f, t, opt, _ in fields)
+    return f"import {homes[0]}\n", f"""/-- one row of `{r['name']}`, each column put in the field of its name. -/
+def rowOf{capital(r['name'])} {args} : {shape} :=
+  {{ {', '.join(f'{f} := {f}' for f, *_ in fields)} }}"""
+
+
 def lean_text(p, r, day):
     """The Lean file of one record."""
     check_entry(r)
@@ -146,8 +194,11 @@ def lean_text(p, r, day):
         cells = [x[j] for x in rows]
         fields.append((field(c, taken), given.get(c) or column_type(cells), None in cells, c))
     row = capital(r["name"]) + "Row"
-    values = ["⟨" + ", ".join((f"some {literal(c, t, w)}" if opt and c is not None else literal(c, t, w))
-                              for c, (_, t, opt, col) in zip(x, fields) for w in [f"{r['file']}, row {i}, {col}"]) + "⟩"
+    shape = r.get("shape")
+    start, between, end = (f"rowOf{capital(r['name'])} ", " ", "") if shape else ("⟨", ", ", "⟩")
+    arg = lambda x: f"({x})" if shape and " " in x and x[0] not in '("' else x
+    values = [start + between.join(arg(f"some {literal(c, t, w)}" if opt and c is not None else literal(c, t, w))
+                                   for c, (_, t, opt, col) in zip(x, fields) for w in [f"{r['file']}, row {i}, {col}"]) + end
               for i, x in enumerate(rows, 2 if path.suffix.lower() in (".csv", ".tsv") else 1)]
     chunks = [values[i:i + 100] for i in range(0, len(values), 100)] or [[]]
     value = balanced(["[" + ",\n    ".join(c) + "]" for c in chunks])
@@ -157,8 +208,12 @@ def lean_text(p, r, day):
     route = r["from"] + (f": {comment(r['detail'])}" if r.get("detail") else "")
     plugin = reader(p, path)
     by = f" Read by the plugin `{comment(plugin)}`." if plugin else ""
+    extra, rows_as = shaped(p, r, fields) if shape else ("", f"""/-- one row of `{r['name']}`: {', '.join(comment(c) for c in columns)}. -/
+structure {row} where
+{lines}
+  deriving Repr, DecidableEq""")
     text = f"""import Organum.Core
-
+{extra}
 /-!
 # {comment(r['about'])}
 
@@ -167,13 +222,10 @@ Written by `organum record` from `{r['file']}`; edit that file, not this one.
 
 namespace Organum.{p.name}
 
-/-- one row of `{r['name']}`: {', '.join(comment(c) for c in columns)}. -/
-structure {row} where
-{lines}
-  deriving Repr, DecidableEq
+{rows_as}
 
-/-- {comment(r['about'])} ({len(rows)} rows). Came from a {comment(route)}.{by} -/
-def {r['name']} : Record (List {row}) :=
+/-- {comment(r['about'])} ({len(rows)} rows). Came from a {comment(route)}.{by}{kept_from(p, r)} -/
+def {r['name']} : Record (List {shape or row}) :=
   {{ value :=
    {value},
     intake := {{ source := "sha256:{digest}", entered := "{day}",
@@ -217,6 +269,9 @@ def refresh(p):
     for r in p.records:
         check_entry(r)
         f, old = lean_file(p, r), None
+        if not same_table(p, r):
+            write(p.root / r["file"], made(p, r))
+            done.append(r["file"])
         if f.is_file():
             old = f.read_text(encoding="utf-8")
         if old is None or lean_text(p, r, day_of(f)) != old:
@@ -233,6 +288,8 @@ def stale(p):
         f = lean_file(p, r)
         if not f.is_file():
             bad.append(f"{r['name']}: not recorded yet")
+        elif not same_table(p, r):
+            bad.append(f"{r['name']}: {r['file']} is not what `{r['made_by']}` makes from the original files")
         elif lean_text(p, r, day_of(f)) != f.read_text(encoding="utf-8"):
-            bad.append(f"{r['name']}: {r['file']} or its description changed since it was recorded, or the Lean file was edited")
+            bad.append(f"{r['name']}: {r['file']}, its original files or its description changed since it was recorded, or the Lean file was edited")
     return bad

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Tests the installed tool on a small project in a temporary folder: pip install . && python3 test.py
 Needs Lean and network access (it fetches Organum). Set ORGANUM_GIT to test against a local copy."""
-import json, re, subprocess, sys, tempfile
+import json, os, re, subprocess, sys, tempfile
 from pathlib import Path
 
 fails = 0
@@ -150,6 +150,169 @@ data = "frogs"
     lines = saved.read_text(encoding="utf-8").splitlines()
     saved.write_text("\n".join(l for l in lines if '"record"' not in l) + "\n", encoding="utf-8")
     expect("a log no user could have made", tool("log", cwd=P), 1, "not one this platform could have made")
+
+    # a paper: claims first, then a test, then its text
+    expect("another project", tool("new", "Rain", "--submitter", "Tester", cwd=d), 0, "Started")
+    R = Path(d) / "Rain"
+    toml, stated = R / "organum.toml", R / "Rain/Stated.lean"
+    write = lambda f, t: ((R / f).parent.mkdir(parents=True, exist_ok=True), (R / f).write_text(t, encoding="utf-8", newline="\n"))
+    git = lambda *a: subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@example.com", *a], cwd=R, check=True, capture_output=True)
+    git("init", "-q"); git("add", "."); git("commit", "-qm", "start")
+    write("Rain/Stated.lean", """import Organum.Core
+
+/-! What the paper claims, before any result. -/
+
+namespace Organum.Rain
+
+/-- one visit to a pond. -/
+structure Visit where
+  pond : String
+  wet : Bool
+  frogs : Rat
+  note : Option String
+  deriving Repr, DecidableEq
+
+/-- frogs heard over some visits. -/
+def heard (l : List Visit) : Rat := (l.map (·.frogs)).sum
+
+/-- more frogs are heard on wet days. -/
+def WetHelps (l : List Visit) : Prop := heard (l.filter (fun v => !v.wet)) < heard (l.filter (·.wet))
+instance (l : List Visit) : Decidable (WetHelps l) := by unfold WetHelps; infer_instance
+
+/-- as many visits on wet days as on dry ones. -/
+def Fair (l : List Visit) : Prop := (l.filter (·.wet)).length = (l.filter (fun v => !v.wet)).length
+instance (l : List Visit) : Decidable (Fair l) := by unfold Fair; infer_instance
+
+/-- k visits were made. -/
+def Visits (l : List Visit) (k : Nat) : Prop := l.length = k
+
+/-- frogs follow the rain. -/
+def Follows (l : List Visit) : Prop := WetHelps l ∧ l ≠ []
+instance (l : List Visit) : Decidable (Follows l) := by unfold Follows; infer_instance
+
+theorem can_hold : WetHelps [⟨"n", true, 2, none⟩, ⟨"n", false, 1, none⟩] := by decide +kernel
+
+end Organum.Rain
+""")
+    base = toml.read_text(encoding="utf-8")
+    entries = """
+[[claims]]
+name = "Follows"
+role = "main"
+test = "both tests below"
+
+[[claims]]
+name = "WetHelps"
+supports = "Follows"
+sample = "Fair"
+test = "two visits to each pond, one wet and one dry"
+
+[[claims]]
+name = "Visits"
+supports = "Follows"
+because = "a claim on no visits would be empty"
+leaves_out = "how long each visit was"
+test = "count the rows"
+reports = true
+
+[[claims]]
+name = "hope"
+role = "future"
+words = "Toads would follow the rain too."
+"""
+    toml.write_text(base + entries, encoding="utf-8", newline="\n")
+    expect("the claims, as a tree", tool("claims", cwd=R), 0, "Main claim", "WetHelps: more frogs are heard", "not shown to be able to fail; draft; no answer yet",
+           "argued to carry Follows: NO REASON GIVEN", "only reports; draft", "For the future, not supported here", "argued in words, not checked")
+    expect("a claim no result could refute", tool("freeze", "WetHelps", "--results", "unseen", cwd=R), 1, "made-up results: one where it fails")
+    edit(stated, "\nend Organum.Rain", """
+/-- it can fail, and an empty sample is no support. -/
+theorem can_fail : ¬ WetHelps [⟨"n", true, 1, none⟩, ⟨"n", false, 1, none⟩] ∧ ¬ WetHelps [] := by decide +kernel
+
+/-- the first test carries the main claim. -/
+theorem carries (l : List Visit) (h : WetHelps l) (some_visit : l ≠ []) : Follows l := ⟨h, some_visit⟩
+
+end Organum.Rain""")
+    expect("freeze needs to know who saw the results", tool("freeze", "WetHelps", cwd=R), 1, "--results unseen")
+    expect("freeze", tool("freeze", "WetHelps", "--results", "unseen", cwd=R), 0, "tester/rain/WetHelps, version 1", "Commit that file")
+    expect("freeze a report", tool("freeze", "Visits", "--results", "unseen", cwd=R), 0, "version 1")
+    expect("words can't be frozen", tool("freeze", "hope", "--results", "unseen", cwd=R), 1, "argued in words")
+    expect("freeze twice", tool("freeze", "WetHelps", "--results", "unseen", cwd=R), 1, "has not changed")
+    edit(stated, "theorem can_hold", "/-- it can hold. -/\ntheorem can_hold")
+    edit(stated, "/-- k visits were made. -/", "/-- k visits were made in all. -/")
+    expect("only the changed claim is reported", tool("claims", cwd=R), 0, "WetHelps: more frogs are heard on wet days.\n      can fail; version 1", "proved to carry Follows, assuming l ≠ [] (Rain.carries)", "CHANGED since version 1")
+    expect("a frozen claim that changed", tool("check", cwd=R), 1, "Visits changed since version 1 was frozen")
+    expect("a new version needs a reason", tool("freeze", "Visits", "--results", "unseen", cwd=R), 1, "why it changed")
+    expect("version 2", tool("freeze", "Visits", "--results", "unseen", "--note", "says what is counted", cwd=R), 0, "version 2")
+    git("add", "."); git("commit", "-qm", "frozen")
+    kept = R / "claims/WetHelps.v1.json"
+    original = kept.read_text(encoding="utf-8")
+    kept.write_text(original.replace("unseen", "seen"), encoding="utf-8", newline="\n")
+    expect("a frozen version that was edited", tool("claims", cwd=R), 1, "edited after it was frozen")
+    kept.write_text(original, encoding="utf-8", newline="\n")
+
+    # the test: original files, a program that makes the table, rows of the shape the claim named
+    for i, (pond, wet, frogs) in enumerate([("north", "true", 5), ("north", "false", 2), ("south", "true", 4), ("south", "false", 3)]):
+        write(f"data/originals/{i}.txt", f"{frogs} {wet} {pond}\n")
+    write("tools/table.py", "import sys\nprint('frogs,pond,wet,note')\nfor f in sys.stdin:\n    n, wet, pond = open(f.strip()).read().split()\n    print(f'{n},{pond},{wet},')\n")
+    say = ("record", "data/visits.csv", "--about", "Visits", "--from", "person", "--shape", "Visit", "--made-by", "python tools/table.py")
+    expect("a program with no original files", tool(*say, cwd=R), 1, "which files")
+    expect("a table made from its originals", tool(*say, "--originals", "data/originals/*.txt", cwd=R), 0, "wrote Rain/Data/Visits.lean")
+    lean = (R / "Rain/Data/Visits.lean").read_text(encoding="utf-8")
+    expect("its record", (0, lean), 0, "import Rain.Stated", "Record (List Visit)", 'rowOfVisits 5 "north" true none', "from 4 original files, sha256:")
+    write("Rain/Results.lean", """import Rain.Data.Visits
+
+/-! The answers. -/
+
+namespace Organum.Rain
+
+/-- more frogs were heard on wet days. -/
+theorem wet : WetHelps visits.value := by decide +kernel
+/-- the visits were balanced. -/
+theorem fair : Fair visits.value := by decide +kernel
+/-- four visits were made. -/
+theorem visits_made : Visits visits.value 4 := by unfold Visits; decide +kernel
+/-- frogs heard on all visits. -/
+theorem total : heard visits.value = 14 := by decide +kernel
+/-- change on the way down. -/
+theorem change : heard visits.value - 16.5 = -2.5 := by decide +kernel
+
+end Organum.Rain
+""")
+    write("paper/main.tex", "We heard 14 frogs, and\nmore on wet days. It changed by $-2.5$, a fall of 2.5.\n")
+    write("paper/sentences.txt", "# the sentences\nWe heard {total} frogs\n[wet, fair] more on wet days\nchanged by $-{change}$, a fall of {|change|}\n")
+    paper = '\n[paper]\ntext = ["paper/*.tex"]\nsentences = "paper/sentences.txt"\n'
+    toml.write_text(toml.read_text(encoding="utf-8") + paper, encoding="utf-8", newline="\n")
+    expect("the answered paper checks", tool("check", cwd=R), 0, "3 sentences say", "before its results; HOLDS on visits", "reported 4 on visits")
+    git("add", "."); git("commit", "-qm", "results")
+    expect("the page", tool("page", cwd=R), 0, "page.html")
+    page = (R / ".organum/page.html").read_text(encoding="utf-8")
+    expect("it says", (0, page), 0, "tester/rain/wet", "Rests on the records visits.", "In Git since", "not pushed yet", "It said: k visits were made.", "Leaves out: how long", "Words these claims define", "We heard 14 frogs")
+    edit(R / "paper/main.tex", "14", "15")
+    expect("a wrong number in the paper", tool("check", cwd=R), 1, "sentences.txt, line 2: the paper does not say: We heard 14 frogs")
+    expect("no page after a failed check", tool("page", cwd=R), 1, "run `organum check`")
+    edit(R / "paper/main.tex", "15", "14")
+    edit(R / "Rain/Results.lean", "= 14", "= 15")
+    expect("a false number, in words", tool("check", cwd=R), 1, "total is false (Rain/Results.lean, line 14)", "heard visits.value is 14")
+    edit(R / "Rain/Results.lean", "= 15", "= 14")
+    edit(R / "data/visits.csv", "5,north", "6,north")
+    expect("a table edited by hand", tool("check", cwd=R), 1, "is not what `python tools/table.py` makes")
+    expect("record makes it again", tool("record", cwd=R), 0, "wrote data/visits.csv")
+    write("data/originals/1.txt", "7 false north\n")
+    expect("an original that changed", tool("check", cwd=R), 1, "is not what")
+    write("data/originals/1.txt", "2 false north\n")
+    write("data/originals/3.txt", "3 true south\n")
+    tool("record", cwd=R)
+    edit(R / "Rain/Results.lean", "theorem fair : Fair", "theorem fair : ¬ Fair")
+    expect("a sample that does not fit", tool("claims", cwd=R), 0, "its sample was not shown to fit")
+    edit(stated, "heard on wet days. -/", "heard on wet days in spring. -/")
+    expect("an answered claim can't be frozen as unseen", tool("freeze", "WetHelps", "--results", "unseen", "--note", "spring", cwd=R), 1, "its results were seen")
+    expect("it can as seen", tool("freeze", "WetHelps", "--results", "seen", "--note", "spring only", cwd=R), 0, "version 2")
+    expect("and says so", tool("claims", cwd=R), 0, "AFTER its results were seen")
+    write("data/originals/3.txt", "3 false south\n")
+    tool("record", cwd=R)
+    edit(R / "Rain/Results.lean", "theorem fair : ¬ Fair", "theorem fair : Fair")
+    expect("check it all again", tool("check", cwd=R), 0)
+    expect("push passes Organum's checks, and points to the page", tool("push", cwd=R), 0, "Organum's checks pass", "Read this first: .organum/page.html")
 
 print("all passed" if not fails else f"{fails} failed")
 sys.exit(bool(fails))

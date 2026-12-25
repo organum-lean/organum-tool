@@ -3,7 +3,10 @@
   organum new NAME         start a project in a new folder, with a small example
   organum record [FILE]    enter a data file as a record (no FILE: enter again every file that changed)
   organum retract NAME     say that a record is wrong
-  organum check            check data, proofs and software, and list what each claim rests on
+  organum claims           the claims of the paper, how each is tested and where it stands
+  organum freeze CLAIM     save a claim as it is, just before its test runs
+  organum check            check data, proofs, software and the paper's sentences
+  organum page             the last check as one page to read: what is claimed, and what it rests on
   organum remove NAME      take a record out of the project
   organum log              what has been done here (private unless you publish it)
   organum push             put the project in Organum's form and run Organum's own checks on it
@@ -16,7 +19,7 @@ Everything stays on your machine; sending to Organum is not open yet.
 import argparse, difflib, json, re, sys
 from pathlib import Path
 
-from . import plugins, records as rec, software
+from . import claims as cl, page as pg, plugins, records as rec, sentences, software, why
 from .platform import Log, describe, files_hash, fingerprint, organum
 from .project import Problem, Project, build, find_lean, write
 from .push import prepare
@@ -60,7 +63,12 @@ def record(a):
             a.origin = ask(None, "What did it come from", rec.ORIGINS)
             if a.origin and not a.detail: a.detail = input("Which one, and how (Enter to skip): ").strip()
         if not a.origin or not a.about: raise Problem("say what it is and what it came from: --about \"...\" --from " + "|".join(rec.ORIGINS))
-        r = {"name": name, "file": file, "about": a.about, "from": a.origin, **({"detail": a.detail} if a.detail else {})}
+        r = {"name": name, "file": file, "about": a.about, "from": a.origin,
+             **{k: v for k, v in (("detail", a.detail), ("originals", a.originals), ("made_by", a.made_by), ("shape", a.shape)) if v}}
+        if a.made_by:
+            if Path(a.file).is_file() and not rec.same_table(p, r):
+                raise Problem(f"{file} is there already, and is not what `{a.made_by}` makes from the original files. Move it away to have it written")
+            write(p.root / file, rec.made(p, r))
         rec.lean_text(p, r, "2000-01-01")                 # refuse a table we cannot read before noting it
         toml = p.root / "organum.toml"
         write(toml, toml.read_text(encoding="utf-8").rstrip() + "\n\n[[records]]\n" + "".join(f"{k} = {json.dumps(v, ensure_ascii=False)}\n" for k, v in r.items()))
@@ -108,12 +116,19 @@ def check(a):
         bad = rec.stale(p)
         if bad: raise Problem("\n".join(bad) + "\nrun `organum record`")
         if p.records: print(f"✓ data      {len(p.records)} records match their files")
-        build(p.root)
+        build(p.root, why.explain)
         index = p.index(organum() / "scripts" / "Entries.lean")
         extra = [f"{e['name']} uses {', '.join(sorted(set(e['axioms']) - STANDARD))}" for e in index if set(e["axioms"]) - STANDARD]
         if extra: raise Problem("not proved from Lean's three axioms alone:\n" + "\n".join(extra))
         claims = [e for e in index if e["kind"] == "claim"]
         print(f"✓ proofs    {len(claims)} claims hold")
+        told, stated = cl.read(p, index)
+        late = [f"{s['name']} changed since version {s['versions'][-1]['version']} was frozen. Change it back, or save it as a new version: "
+                f"organum freeze {s['name']} --results seen|unseen --note \"why it changed\"" for s in stated if s["changed"]]
+        if late: raise Problem("\n".join(late))
+        said, wrong = sentences.compare(p, told)
+        if wrong: raise Problem("the paper and its claims differ:\n" + "\n".join("  " + w for w in wrong))
+        if p.paper: print(f"✓ paper     {len(said)} sentences say what their claims say")
     except Problem:
         failed(); raise
     # every record gets an id: from its data file, or from its text if it was written in Lean
@@ -140,12 +155,49 @@ def check(a):
     if a.claims or len(claims) <= 12:
         print("\nClaims, and the records each rests on:")
         for c in claims: print(f"  {c['name'].removeprefix('Organum.')}: {', '.join(r.rsplit('.', 1)[-1] for r in c['records']) or 'none (mathematics only)'}")
+    if stated: print("\n" + cl.tree(stated))
     for claim, i in answer["flagged"]: print(f"! {claim} rests on {i}, which was retracted")
     # for commands the project adds; the tool never reads it
-    write(p.last_check, json.dumps({"passed": ok, "claims": [{"name": c["name"], "records": c["records"], "words": c.get("words", [])} for c in claims],
-                                    "records": [{"name": n, "id": i} for n, i in by_name.items()],
-                                    "software": [{"text": r["text"], "agrees": r["ok"]} for r in results]}, indent=1, ensure_ascii=False) + "\n")
+    lines = {e["name"]: "\n".join(mods[e["module"]].read_text(encoding="utf-8").splitlines()[e["lines"][0] - 1:e["lines"][1]]) for e in index
+             if e["kind"] == "word" and e["lines"]}
+    write(p.last_check, json.dumps({
+        "passed": ok, "files": hashed,
+        "claims": [{"name": c["name"], "records": c["records"], "words": c.get("words", []), **{k: told.get(c["name"], {}).get(k, "") for k in ("doc", "says")}} for c in claims],
+        "records": [{"name": n, "id": i, "doc": told.get(n, {}).get("doc", "")} for n, i in by_name.items()],
+        "words": [{"name": n, "doc": told.get(n, {}).get("doc", ""), "lean": t} for n, t in lines.items()],
+        "stated": stated, "sentences": said, "retracted": sorted({i for _, i in answer["flagged"]}),
+        "software": [{"text": r["text"], "agrees": r["ok"]} for r in results]}, indent=1, ensure_ascii=False) + "\n")
     return 0 if ok else 1
+
+
+def built(p):
+    """The project's declarations and claims, whatever the last check said."""
+    build(p.root, why.explain)
+    index = p.index(organum() / "scripts" / "Entries.lean")
+    return index, cl.read(p, index)[1]
+
+
+def claims(a):
+    p = Project()
+    if not p.claims: raise Problem("no [[claims]] in organum.toml yet. Start with the main claim; the guide shows how, under \"Start from your claims\"")
+    print(cl.tree(built(p)[1]))
+
+
+def freeze(a):
+    p = Project()
+    if a.claim not in cl.entries(p): raise Problem(f"no claim {a.claim} in organum.toml. There are: {', '.join(cl.entries(p)) or 'none'}")
+    index, stated = built(p)
+    s = next(s for s in stated if s["name"] == a.claim)
+    results = ask(a.results, "Has anyone seen its results", ("unseen", "seen"))
+    if not results: raise Problem("say whether anyone has seen its results: --results unseen, or --results seen")
+    f = cl.freeze(p, index, s, results, a.note).relative_to(p.root).as_posix()
+    print(f"froze {p.label(s['lean'])}, version {len(s['versions']) + 1}, as {f}\n"
+          "Commit that file and push it before the test runs. Until then only this machine says when it was frozen.")
+
+
+def page(a):
+    p = Project()
+    print(f"wrote {pg.make(p, files_hash(p)).relative_to(p.root).as_posix()}")
 
 
 def show(a):
@@ -175,6 +227,7 @@ def push(a):
     if len(names) > 12: print(f"  and {len(names) - 12} more")
     if shown: print("with these steps of your log:\n" + "\n".join(f"  {i:4} {describe(log.steps[i])}" for i in shown))
     else: print("and nothing from your log. `organum log` lists its steps; pick any to add with --show 3,5.")
+    print(f"Read this first: {pg.make(p, files_hash(p)).relative_to(p.root).as_posix()}")
     print(f"They are in {box.relative_to(p.root).as_posix()}/Organum. Nothing was sent: contributions to Organum are not open yet.")
 
 
@@ -197,6 +250,14 @@ def main():
     c = sub.add_parser("record"); c.add_argument("file", nargs="?"); c.set_defaults(run=record)
     c.add_argument("--name"); c.add_argument("--about", help="what one row is"); c.add_argument("--from", dest="origin", choices=rec.ORIGINS)
     c.add_argument("--detail", help="which program, instrument, person or paper, and how")
+    c.add_argument("--originals", action="append", help="the files the table was made from, such as \"data/originals/*.json\"; may be repeated")
+    c.add_argument("--made-by", help="the program that makes the table: it gets their paths, one per line, and prints CSV")
+    c.add_argument("--shape", help="the Lean structure its rows have, if a claim was written before the data")
+    c = sub.add_parser("claims"); c.set_defaults(run=claims)
+    c = sub.add_parser("freeze"); c.add_argument("claim"); c.set_defaults(run=freeze)
+    c.add_argument("--results", choices=("unseen", "seen"), help="whether anyone has seen the results of its test")
+    c.add_argument("--note", help="why it changed, or where its test's rules were fixed")
+    c = sub.add_parser("page"); c.set_defaults(run=page)
     c = sub.add_parser("retract"); c.add_argument("name"); c.add_argument("--reason", required=True); c.set_defaults(run=retract)
     c = sub.add_parser("remove"); c.add_argument("name"); c.set_defaults(run=remove)
     c = sub.add_parser("check"); c.add_argument("--claims", action="store_true", help="list every claim, however many"); c.set_defaults(run=check)

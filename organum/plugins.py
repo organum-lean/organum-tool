@@ -17,7 +17,7 @@ def words(line):
 
 def lines(p):
     """Every plugin the project names."""
-    return [*p.readers.values(), *p.commands.values(), *(l.get("run") for l in p.links)]
+    return [*p.readers.values(), *p.commands.values(), *(l.get("run") for l in p.links), *(r["made_by"] for r in p.records if r.get("made_by"))]
 
 
 def files(p):

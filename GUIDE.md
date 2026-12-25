@@ -55,6 +55,84 @@ When you no longer need the example, delete what uses it in `Claims.lean` and `a
 
 Commands work from any folder inside the project.
 
+## Start from your claims
+
+For a paper, write what it will claim before you have results. That tells you which tests to run and what each
+result would mean. Work down from the main claim to something simpler you can test, then to the tests:
+
+```toml
+[[claims]]
+name = "Follows"                 # a definition in your Lean files
+role = "main"
+
+[[claims]]
+name = "WetHelps"
+supports = "Follows"             # the claim above it
+because = "ponds near us stand for ponds in general"
+leaves_out = "other seasons"
+sample = "Fair"                  # what the sample must look like, also a definition
+test = "two visits to each pond, one wet and one dry"
+
+[[claims]]
+name = "toads"
+role = "future"
+words = "Toads would follow the rain too."
+```
+
+In Lean, a claim is a definition that takes the results, so you can write it before they exist. Two made-up results
+show that the test can go either way:
+
+```lean
+/-- more frogs are heard on wet days. -/
+def WetHelps (l : List Visit) : Prop := heard (l.filter (fun v => !v.wet)) < heard (l.filter (·.wet))
+instance (l : List Visit) : Decidable (WetHelps l) := by unfold WetHelps; infer_instance
+
+/-- it can hold. -/
+theorem can_hold : WetHelps [⟨"n", true, 2⟩, ⟨"n", false, 1⟩] := by decide +kernel
+/-- it can fail. -/
+theorem can_fail : ¬ WetHelps [⟨"n", true, 1⟩, ⟨"n", false, 1⟩] := by decide +kernel
+```
+
+| Field | Meaning |
+| --- | --- |
+| `role` | `main`, `part` (the default), `side` for a claim beside the main one, or `future` for what you don't support here |
+| `supports` | the claim it carries |
+| `because` | why it carries that claim, where Lean doesn't prove it |
+| `leaves_out` | what this simpler claim drops |
+| `test` | how the results will be got. Needed before you freeze |
+| `sample` | a Lean definition the results must also meet, so that a bad sample isn't read as a failed claim |
+| `reports = true` | it only reports a level. Any result would satisfy it, so it can't fail |
+| `words` | what Lean can't state. It is shown as argued, not checked |
+
+`organum claims` shows them as a tree. The tool reads from Lean what each entry can't settle by itself: whether a claim
+can fail, what answers it, and which steps up are proved. A step counts as proved when a theorem concludes the
+upper claim from the lower one, and anything else that theorem needs is shown as an assumption.
+
+**Edit freely until the test runs. Then freeze it:**
+
+```
+organum freeze WetHelps --results unseen
+```
+
+This saves the claim and everything it is defined from in `claims/WetHelps.v1.json`. Commit and push that file before
+the test runs: until then, only your machine says when it was frozen. If the results are already known, say
+`--results seen`, and point to where the rules were fixed with `--note`.
+
+After that, `organum check` fails if the claim changes. To change it, freeze it again with `--note "why"`. The old
+version stays, and the page shows both.
+
+**To answer it,** enter the results and prove the claim, or its negation, about them. A record can take the
+row type you wrote before the data: add `--shape Visit`, and each column goes to the field of the same name.
+
+```lean
+/-- more frogs were heard on wet days. -/
+theorem wet : WetHelps visits.value := by decide +kernel
+/-- the sample was balanced. -/
+theorem fair : Fair visits.value := by decide +kernel
+```
+
+The tool can't know whether someone had seen the results. It takes your word, except where an answer already exists.
+
 ## Add an observation
 
 It may come from a program, an instrument, a person or a paper. The steps are the same. Save it as a table with
@@ -76,6 +154,17 @@ If you leave these out, the tool asks. `--from` is `program`, `instrument`, `per
 each column's type, and an empty cell becomes `none`. To choose a type yourself, add a line such as
 `types = { pond = "String" }` to the record's entry in `organum.toml`, then run `organum record`. The types are
 `Nat`, `Int`, `Rat`, `Bool` and `String`.
+
+**If a program made the table from other files,** such as saved replies, keep those files and name the program:
+
+```
+organum record data/replies.csv --about "One reply" --from program --originals "data/originals/*.json" --made-by "python tools/read_replies.py"
+```
+
+The program gets the files' paths, one per line, and prints the table as CSV. The tool writes the table, and every
+check makes it again and compares. If no program made it, name the files with `--originals` alone. The record then
+holds their fingerprint, but nothing compares them with the table. Keep originals under `data/`, where Git leaves
+their bytes alone.
 
 **Every row you enter becomes public if you push, and Organum's entries are permanent.** Leave out names and
 anything else that should stay private.
@@ -104,8 +193,8 @@ end Organum.Ponds
 Keep everything in a namespace under `Organum`, as here, and give every definition and theorem a
 `/-- description -/`. Organum requires both.
 
-`by decide +kernel` proves a statement that Lean can settle by computing. If the statement is false, Lean
-says that `decide` failed. Claims about more than fixed data need an ordinary Lean proof.
+`by decide +kernel` proves a statement that Lean can settle by computing. If the statement is false, the tool
+says so, with the value Lean gets. Claims about more than fixed data need an ordinary Lean proof.
 
 ## Link your software
 
@@ -135,6 +224,29 @@ The inputs can be numbers, text, `Bool`, lists, arrays, options, pairs, enumerat
 This is a test, not a proof: a difference that none of the inputs meets is missed. For a number you publish,
 state the number itself as a theorem about the recorded data. Then it is right whatever the software did.
 
+## Tie your paper to its claims
+
+Name the paper's files and a list of its sentences:
+
+```toml
+[paper]
+text = ["paper/**/*.tex"]
+sentences = "paper/sentences.txt"
+```
+
+In the list, each line is a piece of the paper's own text, with every proved number replaced by its theorem:
+
+```
+We heard {total} frogs
+[wet, fair] more on wet days
+```
+
+`{total}` is the number the theorem `total` states, such as the 14 in `heard visits.value = 14`. `{counts.2}` is the second number of
+a list, and `{|change|}` leaves out a minus sign. `[wet, fair]` ties a sentence to claims without a number. A line
+starting with `! ` is a difference you know about. `organum check` fails if the paper says anything else.
+
+A sentence you don't list isn't checked. Nor does the tool check that a sentence in brackets means what its claims say.
+
 ## Check
 
 ```
@@ -153,6 +265,14 @@ Claims, and the records each rests on:
 
 Run it as often as you like. A new project also runs it on GitHub at every push, with the version of the tool
 that made the project. That version is in `.github/workflows/check.yml`; change it there when you want a newer one.
+
+## Read the page
+
+`organum page` turns the last check into one page, `.organum/page.html`. It shows each claim in plain words, how it was
+tested, what it rests on, and the words it defines for itself. Read those closely: a proof can be right about
+a word that doesn't mean what you think. `organum push` writes the page too.
+
+Names on it look like `yourlogin/ponds/mean_frogs`: the person, the project, the claim. This form may still change.
 
 ## Correct a mistake
 
@@ -247,7 +367,7 @@ machine, but it can't get a false proof into Organum, which checks every proof a
 ## Not switched on yet
 
 * Sending to Organum. Contributions are not open yet.
-* A store for the original data files. A record holds the rows and the file's hash, so keep the files yourself.
+* A shared store for original files. They stay in your project, so keep them there.
 * Keeping where data came from in Organum's own field. Organum takes only `manual` there from a person, so a push
   keeps your `--from` and `--detail` as a comment beside it.
 * A web form, for people who don't use a terminal.
@@ -284,8 +404,10 @@ Add `.organum/` to `.gitignore`. Records you already wrote in Lean are found wit
 | could not be loaded: No module named ... | Install that package where the tool is: with `pip`, or `--with` if you used uv |
 | no organum.toml here | Go to the project's folder |
 | put every declaration in the namespace ... | Wrap the file's contents in `namespace Organum.Ponds` ... `end Organum.Ponds` |
-| changed since it was recorded | Run `organum record` |
+| changed since it was recorded, or is not what ... makes | Run `organum record` |
 | not saved as UTF-8 | In Excel: Save as, CSV UTF-8 |
 | printed ... it must print one answer for each | The program skipped an input or printed something extra |
-| `decide` failed | The claim is false, or too large for Lean to compute |
+| is false ... It says ... but | The claim is false. Below it is the value Lean gets |
+| changed since version 1 was frozen | Change the claim back, or freeze it again with `--note` |
+| the paper does not say | The sentence and the paper differ, often in a number |
 | cannot make inputs of type ... | Link a definition over plain data instead |

@@ -5,7 +5,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 
 
-OWN = {"new", "record", "retract", "remove", "check", "log", "push"}      # commands no plugin can replace
+OWN = {"new", "record", "retract", "remove", "check", "log", "push", "claims", "freeze", "page"}      # commands no plugin can replace
 
 
 class Problem(Exception):
@@ -35,6 +35,8 @@ class Project:
         taken = OWN & set(self.commands)
         if taken: raise Problem(f"organum.toml: `{min(taken)}` is the tool's own command; give yours another name")
         self.links = t.get("follows", [])
+        self.claims = t.get("claims", [])               # what the paper claims, see claims.py
+        self.paper = t.get("paper", {})                 # its text and sentences, see sentences.py
         self.last_check = self.root / ".organum" / "check.json"
 
     def modules(self):
@@ -47,10 +49,18 @@ class Project:
                 out[".".join(f.relative_to(self.root).with_suffix("").parts)] = f
         return out
 
+    def paper_files(self):
+        """The paper's text and the list of its sentences."""
+        text, listed = self.paper.get("text", []), self.paper.get("sentences")
+        fs = {f for g in ([text] if isinstance(text, str) else text) for f in self.root.glob(g) if f.is_file()}
+        return sorted(fs | ({self.root / listed} if listed else set()))
+
     def lean_json(self, script, *args):
         """Run a Lean script on the built project; the JSON lines it prints."""
         out = run(["lake", "env", "lean", "--run", str(script), *args], self.root)
         if out.returncode:
+            if m := re.search(r"unknown module prefix '(\w+)'", out.stderr):
+                raise Problem(f"`lake build` leaves out {m[1]}: add \"{m[1]}\" to defaultTargets in lakefile.toml")
             raise Problem("could not read the built files:\n" + (out.stderr + out.stdout).strip())
         return [json.loads(l) for l in out.stdout.splitlines() if l.startswith("{")]
 
@@ -62,6 +72,11 @@ class Project:
             raise Problem(f"put every declaration in the namespace Organum.{self.name}, or another one under Organum. Outside it:\n  "
                           + "\n  ".join(out[:10]))
         return index
+
+
+    def label(self, declaration):
+        """A name as people see it outside the project: person/project/name."""
+        return f"{self.submitter.lower()}/{self.name.lower()}/{declaration.removeprefix('Organum.').removeprefix(self.name + '.')}"
 
 
 def find_lean():
@@ -78,13 +93,16 @@ def run(cmd, cwd, **kw):
         raise Problem(f"`{cmd[0]}` not found. " + ("Install Lean: https://lean-lang.org/install/" if cmd[0] == "lake" else ""))
 
 
-def build(cwd):
-    """`lake build`, showing only what went wrong."""
+def build(cwd, explain=None):
+    """`lake build`, showing only what went wrong; `explain` may say it in words."""
     out = run(["lake", "build"], cwd)
     if out.returncode:
         text = (out.stdout + out.stderr).splitlines()
+        said, all_of_it = explain(cwd, "\n".join(text)) if explain else ([], False)
+        if said: said = ["Lean does not accept these claims:", *said]
+        if all_of_it: raise Problem("\n".join(said))
         first = next((i for i, l in enumerate(text) if re.search(r"^(✖|error)", l)), 0)
-        raise Problem("Lean does not accept the project:\n" + "\n".join(text[first:first + 40]))
+        raise Problem("\n".join([*said, "Lean does not accept the project:"]) + "\n" + "\n".join(text[first:first + 40]))
 
 
 def write(path, text):
