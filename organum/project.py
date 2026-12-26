@@ -5,13 +5,17 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 
 
+OWN = {"new", "record", "retract", "remove", "check", "log", "push", "claims", "freeze", "page", "certify", "answer", "compare"}      # commands no plugin can replace
+
+
 class Problem(Exception):
     """Something the person has to fix; printed without a traceback."""
 
 
 class Project:
-    def __init__(self, root="."):
-        self.root = Path(root).resolve()
+    def __init__(self, root=None):
+        here = Path(root or ".").resolve()
+        self.root = next((d for d in ([here] if root else [here, *here.parents]) if (d / "organum.toml").is_file()), here)
         settings = self.root / "organum.toml"
         if not settings.is_file():
             raise Problem("no organum.toml here. Start a project with `organum new NAME`, or go to its folder.")
@@ -26,6 +30,16 @@ class Project:
         self.lean = t.get("lean", [self.name])          # the project's Lean libraries
         self.software = t.get("software", [])           # Python files that use `follows`
         self.records = t.get("records", [])
+        self.readers = {k.lower().lstrip("."): v for k, v in t.get("read", {}).items()}      # plugins, see plugins.py
+        self.commands = t.get("commands", {})
+        taken = OWN & set(self.commands)
+        if taken: raise Problem(f"organum.toml: `{min(taken)}` is the tool's own command; give yours another name")
+        self.links = t.get("follows", [])
+        self.claims = t.get("claims", [])               # what the paper claims, see claims.py
+        self.paper = t.get("paper", {})                 # its text and sentences, see sentences.py
+        self.before = t.get("before", {})               # answers put to use, see before.py
+        if not isinstance(self.before, dict) or set(self.before) - {"certify"}: raise Problem("organum.toml: the only moment under [before] is `certify`")
+        self.last_check = self.root / ".organum" / "check.json"
 
     def modules(self):
         """Every Lean module of the project, by name."""
@@ -37,10 +51,18 @@ class Project:
                 out[".".join(f.relative_to(self.root).with_suffix("").parts)] = f
         return out
 
+    def paper_files(self):
+        """The paper's text and the list of its sentences."""
+        text, listed = self.paper.get("text", []), self.paper.get("sentences")
+        fs = {f for g in ([text] if isinstance(text, str) else text) for f in self.root.glob(g) if f.is_file()}
+        return sorted(fs | ({self.root / listed} if listed else set()))
+
     def lean_json(self, script, *args):
         """Run a Lean script on the built project; the JSON lines it prints."""
         out = run(["lake", "env", "lean", "--run", str(script), *args], self.root)
         if out.returncode:
+            if m := re.search(r"unknown module prefix '(\w+)'", out.stderr):
+                raise Problem(f"`lake build` leaves out {m[1]}: add \"{m[1]}\" to defaultTargets in lakefile.toml")
             raise Problem("could not read the built files:\n" + (out.stderr + out.stdout).strip())
         return [json.loads(l) for l in out.stdout.splitlines() if l.startswith("{")]
 
@@ -52,6 +74,11 @@ class Project:
             raise Problem(f"put every declaration in the namespace Organum.{self.name}, or another one under Organum. Outside it:\n  "
                           + "\n  ".join(out[:10]))
         return index
+
+
+    def label(self, declaration):
+        """A name as people see it outside the project: person/project/name."""
+        return f"{self.submitter.lower()}/{self.name.lower()}/{declaration.removeprefix('Organum.').removeprefix(self.name + '.')}"
 
 
 def find_lean():
@@ -68,13 +95,18 @@ def run(cmd, cwd, **kw):
         raise Problem(f"`{cmd[0]}` not found. " + ("Install Lean: https://lean-lang.org/install/" if cmd[0] == "lake" else ""))
 
 
-def build(cwd):
-    """`lake build`, showing only what went wrong."""
+def build(cwd, explain=None, instead=None):
+    """`lake build`, showing only what went wrong; `explain` may say it in words. What `instead` says, if it says anything,
+    takes the place of all that."""
     out = run(["lake", "build"], cwd)
     if out.returncode:
         text = (out.stdout + out.stderr).splitlines()
+        if instead and (told := instead("\n".join(text))): raise Problem(told)
+        said, all_of_it = explain(cwd, "\n".join(text)) if explain else ([], False)
+        if said: said = ["Lean does not accept these claims:", *said]
+        if all_of_it: raise Problem("\n".join(said))
         first = next((i for i, l in enumerate(text) if re.search(r"^(✖|error)", l)), 0)
-        raise Problem("Lean does not accept the project:\n" + "\n".join(text[first:first + 40]))
+        raise Problem("\n".join([*said, "Lean does not accept the project:"]) + "\n" + "\n".join(text[first:first + 40]))
 
 
 def write(path, text):

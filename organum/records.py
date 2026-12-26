@@ -4,20 +4,30 @@ file is written from the table and never edited by hand, so `organum check` can 
 import csv, datetime, hashlib, json, re
 from decimal import Decimal, InvalidOperation
 
+from .plugins import output
 from .project import Problem, write
 
 ORIGINS = ("program", "instrument", "person", "paper")
 KEYWORDS = set("""abbrev at axiom by class def deriving do else end example extends for from fun have if import in
 inductive instance let macro match mut mutual namespace notation of open prefix private protected return section show
 structure syntax then theorem universe variable where while with Type Prop Sort true false""".split())
+FORMATS = (".csv", ".tsv", ".json", ".jsonl")
 MAX_BYTES = 90_000      # Organum takes files under 100 KB
 
 
-def table(path):
+def reader(p, path):
+    """The plugin that reads this kind of file, if the project names one."""
+    own = [k for k in p.readers if "." + k in FORMATS]
+    if own: raise Problem(f"organum.toml: the tool reads .{own[0]} itself; [read] is for other kinds of file")
+    return p.readers.get(path.suffix.lower().lstrip("."))
+
+
+def table(p, path):
     """The table's columns and its rows, each cell as text (None if empty)."""
-    kind = path.suffix.lower()
+    kind, plugin = path.suffix.lower(), reader(p, path)
     try:
-        text = path.read_text(encoding="utf-8-sig")
+        if plugin: kind, text = ".csv", output(p, plugin, str(path))
+        else: text = path.read_text(encoding="utf-8-sig")
     except UnicodeDecodeError:
         raise Problem(f"{path.name}: not saved as UTF-8 (in Excel: Save as, CSV UTF-8)")
     if kind in (".csv", ".tsv"):
@@ -42,7 +52,7 @@ def table(path):
             raise Problem(f"{path.name}: objects inside objects are not supported yet; make it a flat table")
         cell = lambda v: None if v is None else ("true" if v else "false") if isinstance(v, bool) else str(v)
         return columns, [[cell(x.get(c)) for c in columns] for x in items]
-    raise Problem(f"{path.name}: use .csv, .tsv, .json or .jsonl")
+    raise Problem(f"{path.name}: use .csv, .tsv, .json or .jsonl, or name a program that reads {kind or 'it'} under [read] in organum.toml")
 
 
 def number(s):
@@ -121,13 +131,61 @@ def check_entry(r):
         raise Problem(f"organum.toml: {r['name']}: `from` is one of {', '.join(ORIGINS)}, got {r['from']!r}")
 
 
+def originals(p, r):
+    """The files a table was made from, as the project keeps them."""
+    named = r.get("originals", [])
+    out = {f for g in ([named] if isinstance(named, str) else named) for f in found(p, r, g)}
+    return sorted(out, key=lambda f: f.relative_to(p.root).as_posix())
+
+
+def found(p, r, pattern):
+    try: fs = [f for f in p.root.glob(pattern) if f.is_file()]
+    except (NotImplementedError, ValueError): raise Problem(f"{r['name']}: `originals` are paths inside the project, such as \"data/originals/*.json\"")
+    if not fs: raise Problem(f"{r['name']}: no original file {pattern}")
+    return fs
+
+
+def made(p, r):
+    """The table as the record's program makes it from the originals; None if no program is named."""
+    if not r.get("made_by"): return None
+    if not r.get("originals"): raise Problem(f"{r['name']}: say which files `{r['made_by']}` reads: originals = \"data/originals/*.json\"")
+    text = output(p, r["made_by"], input="".join(f.relative_to(p.root).as_posix() + "\n" for f in originals(p, r)))
+    return "\n".join(l for l in text.splitlines() if l.strip()) + "\n"
+
+
+def same_table(p, r):
+    """Whether the table is still what the originals give."""
+    text, f = made(p, r), p.root / r["file"]
+    return text is None or (f.is_file() and f.read_text(encoding="utf-8") == text)
+
+
+def kept_from(p, r):
+    """One sentence on the originals, with one fingerprint for all of them."""
+    fs = originals(p, r)
+    if not fs: return ""
+    all_ = "".join(f"{f.relative_to(p.root).as_posix()} {hashlib.sha256(f.read_bytes()).hexdigest()}\n" for f in fs)
+    by = f" by `{comment(r['made_by'])}`" if r.get("made_by") else ""
+    return f" Made{by} from {len(fs)} original file{'s' * (len(fs) > 1)}, sha256:{hashlib.sha256(all_.encode()).hexdigest()}."
+
+
+def shaped(p, r, fields):
+    """For a record whose rows have a type written before the data: the import, and a function that fills it by column name."""
+    shape = r["shape"]
+    homes = [m for m, f in p.modules().items() if re.search(rf"(?m)^\s*structure\s+{re.escape(shape.rsplit('.', 1)[-1])}\b", f.read_text(encoding="utf-8"))]
+    if len(homes) != 1: raise Problem(f"{r['name']}: the shape {shape} must be a `structure` in one Lean file of the project; found in {', '.join(homes) or 'none'}")
+    args = " ".join(f"({f} : {f'Option {t}' if opt else t})" for f, t, opt, _ in fields)
+    return f"import {homes[0]}\n", f"""/-- one row of `{r['name']}`, each column put in the field of its name. -/
+def rowOf{capital(r['name'])} {args} : {shape} :=
+  {{ {', '.join(f'{f} := {f}' for f, *_ in fields)} }}"""
+
+
 def lean_text(p, r, day):
     """The Lean file of one record."""
     check_entry(r)
     path = p.root / r["file"]
     if not path.is_file():
         raise Problem(f"{r['name']}: no file {r['file']}")
-    columns, rows = table(path)
+    columns, rows = table(p, path)
     given = r.get("types", {})
     if set(given) - set(columns):
         raise Problem(f"{r['name']}: `types` names no such column: {', '.join(sorted(set(given) - set(columns)))}")
@@ -136,8 +194,11 @@ def lean_text(p, r, day):
         cells = [x[j] for x in rows]
         fields.append((field(c, taken), given.get(c) or column_type(cells), None in cells, c))
     row = capital(r["name"]) + "Row"
-    values = ["⟨" + ", ".join((f"some {literal(c, t, w)}" if opt and c is not None else literal(c, t, w))
-                              for c, (_, t, opt, col) in zip(x, fields) for w in [f"{r['file']}, row {i}, {col}"]) + "⟩"
+    shape = r.get("shape")
+    start, between, end = (f"rowOf{capital(r['name'])} ", " ", "") if shape else ("⟨", ", ", "⟩")
+    arg = lambda x: f"({x})" if shape and " " in x and x[0] not in '("' else x
+    values = [start + between.join(arg(f"some {literal(c, t, w)}" if opt and c is not None else literal(c, t, w))
+                                   for c, (_, t, opt, col) in zip(x, fields) for w in [f"{r['file']}, row {i}, {col}"]) + end
               for i, x in enumerate(rows, 2 if path.suffix.lower() in (".csv", ".tsv") else 1)]
     chunks = [values[i:i + 100] for i in range(0, len(values), 100)] or [[]]
     value = balanced(["[" + ",\n    ".join(c) + "]" for c in chunks])
@@ -145,8 +206,14 @@ def lean_text(p, r, day):
     lines = "\n".join(f"  {f:<{width}} : {f'Option {t}' if opt else t}" for f, t, opt, _ in fields)
     digest = hashlib.sha256(path.read_bytes()).hexdigest()
     route = r["from"] + (f": {comment(r['detail'])}" if r.get("detail") else "")
+    plugin = reader(p, path)
+    by = f" Read by the plugin `{comment(plugin)}`." if plugin else ""
+    extra, rows_as = shaped(p, r, fields) if shape else ("", f"""/-- one row of `{r['name']}`: {', '.join(comment(c) for c in columns)}. -/
+structure {row} where
+{lines}
+  deriving Repr, DecidableEq""")
     text = f"""import Organum.Core
-
+{extra}
 /-!
 # {comment(r['about'])}
 
@@ -155,13 +222,10 @@ Written by `organum record` from `{r['file']}`; edit that file, not this one.
 
 namespace Organum.{p.name}
 
-/-- one row of `{r['name']}`: {', '.join(comment(c) for c in columns)}. -/
-structure {row} where
-{lines}
-  deriving Repr, DecidableEq
+{rows_as}
 
-/-- {comment(r['about'])} ({len(rows)} rows). Came from a {comment(route)}. -/
-def {r['name']} : Record (List {row}) :=
+/-- {comment(r['about'])} ({len(rows)} rows). Came from a {comment(route)}.{by}{kept_from(p, r)} -/
+def {r['name']} : Record (List {shape or row}) :=
   {{ value :=
    {value},
     intake := {{ source := "sha256:{digest}", entered := "{day}",
@@ -173,6 +237,24 @@ end Organum.{p.name}
         raise Problem(f"{r['name']}: {len(text.encode()) // 1000} KB as Lean, and Organum takes files under 100 KB. "
                       "Split the table into several files, one [[records]] entry each.")
     return text
+
+
+def remove(p, name):
+    """Take a record out of the project: its entry in organum.toml and its Lean file, not the data file."""
+    r = next((r for r in p.records if r.get("name") == name), None)
+    if not r: raise Problem(f"no record {name} in organum.toml")
+    f = lean_file(p, r)
+    mod = f"{p.lean[0]}.Data.{capital(name)}"
+    users = [u.relative_to(p.root).as_posix() for u in p.modules().values()
+             if re.search(rf"(?m)^import {re.escape(mod)}\s*$", u.read_text(encoding="utf-8"))]
+    if users: raise Problem(f"{name} is still used in {', '.join(users)}. Take out `import {mod}` and what needs it first.")
+    toml = p.root / "organum.toml"
+    parts = re.split(r"(?m)^(?=\[)", toml.read_text(encoding="utf-8"))
+    mine = [i for i, x in enumerate(parts) if x.startswith("[[records]]") and re.search(rf"""(?m)^name\s*=\s*["']{re.escape(name)}["']""", x)]
+    if len(mine) != 1: raise Problem(f"could not find the entry of {name} in organum.toml; take it out by hand")
+    write(toml, "".join(parts[:mine[0]] + parts[mine[0] + 1:]).rstrip() + "\n")
+    if f.is_file(): f.unlink()
+    return r["file"]
 
 
 def day_of(path):
@@ -187,6 +269,9 @@ def refresh(p):
     for r in p.records:
         check_entry(r)
         f, old = lean_file(p, r), None
+        if not same_table(p, r):
+            write(p.root / r["file"], made(p, r))
+            done.append(r["file"])
         if f.is_file():
             old = f.read_text(encoding="utf-8")
         if old is None or lean_text(p, r, day_of(f)) != old:
@@ -203,6 +288,32 @@ def stale(p):
         f = lean_file(p, r)
         if not f.is_file():
             bad.append(f"{r['name']}: not recorded yet")
+        elif not same_table(p, r):
+            bad.append(f"{r['name']}: {r['file']} is not what `{r['made_by']}` makes from the original files")
         elif lean_text(p, r, day_of(f)) != f.read_text(encoding="utf-8"):
-            bad.append(f"{r['name']}: {r['file']} or its description changed since it was recorded, or the Lean file was edited")
+            bad.append(f"{r['name']}: {r['file']}, its original files or its description changed since it was recorded, or the Lean file was edited")
     return bad
+
+
+# ---------------------------------------------------------------- what people said about records, kept in the project for its readers
+
+def note(p, folder, record, what):
+    """Keep one note about one version of a record."""
+    f = p.root / folder / f"{record.replace('@', '-')}.json"
+    write(f, json.dumps(what, indent=1, ensure_ascii=False) + "\n")
+    return f
+
+
+def notes(p, folder):
+    """The notes in a folder, by the version of the record each is about."""
+    out = {}
+    for f in sorted((p.root / folder).glob("*.json")):
+        try: n = json.loads(f.read_text(encoding="utf-8")); out[n["record"]] = n
+        except (json.JSONDecodeError, KeyError, TypeError): raise Problem(f"{folder}/{f.name} is not one the tool wrote")
+    return out
+
+
+def compared_by(n): return f"{n['rows']} rows compared with {n['source']}, {'by an AI, not a person: ' if n['ai'] else 'by '}{n['by']}, {n['when'][:10]}".replace("all rows", "every row", 1)
+
+
+def retracted_as(n): return f"{n['record']}: {n['reason']} ({n['by']}, {n['when'][:10]})"

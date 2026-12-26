@@ -2,30 +2,50 @@
 
   organum new NAME         start a project in a new folder, with a small example
   organum record [FILE]    enter a data file as a record (no FILE: enter again every file that changed)
-  organum retract NAME     say that a record is wrong
-  organum check            check data, proofs and software, and list what each claim rests on
+  organum compare NAME     say that you compared a record with its source
+  organum retract NAME     say that a record is wrong, where readers of the project see it
+  organum claims           the claims of the paper, how each is tested and where it stands
+  organum freeze CLAIM     save a claim as it is, just before its test runs
+  organum check            check data, proofs, challenges, software and the paper's sentences
+  organum certify NAME     say that a challenge's Lean asks for what its words say
+  organum answer NAME FILE check somebody's answer to a challenge, and keep it if it is right
+  organum page             the last check as one page to read: what is claimed, and what it rests on
+  organum remove NAME      take a record out of the project
   organum log              what has been done here (private unless you publish it)
   organum push             put the project in Organum's form and run Organum's own checks on it
 
+A project can add its own commands, file readers and languages: see "Plugins" in the guide,
+https://github.com/organum-lean/organum-tool/blob/main/GUIDE.md
+
 Everything stays on your machine; sending to Organum is not open yet.
 """
-import argparse, json, re, sys
+import argparse, datetime, difflib, json, re, sys
 from pathlib import Path
 
-from . import records as rec, software
+from . import again, before as bef, challenges as chal, claims as cl, page as pg, plugins, records as rec, sentences, software, why
 from .platform import Log, describe, files_hash, fingerprint, organum
 from .project import Problem, Project, build, find_lean, write
 from .push import prepare
 from .template import template
 
-STANDARD = {"propext", "Classical.choice", "Quot.sound"}
+STANDARD = chal.STANDARD
+
+
+def ask(value, question, options=None):
+    """What was given, or the person's answer if there is someone at a terminal to ask."""
+    while not value and sys.stdin.isatty():
+        said = input(question + (f" ({', '.join(options)})" if options else "") + ": ").strip()
+        value = said if not options or said in options else None
+    return value
 
 
 def new(a):
     root = Path(a.name)
     if not re.fullmatch(r"[A-Z][A-Za-z0-9]*", a.name): raise Problem("the name must be one capitalised word, such as Ponds")
     if root.exists(): raise Problem(f"{a.name} exists already")
-    for f, text in template(a.name, a.submitter).items(): write(root / f, text)
+    who = ask(a.submitter, "Your GitHub login")
+    if not who: raise Problem("say who you are: --submitter <your GitHub login>")
+    for f, text in template(a.name, who).items(): write(root / f, text)
     p = Project(root)
     rec.refresh(p)
     enter(p, Log(p))
@@ -41,8 +61,17 @@ def record(a):
         name = name[0].lower() + name[1:]
         if any(r.get("name") == name for r in p.records):
             raise Problem(f"there is a record {name} already. If its file changed, run `organum record` alone.")
+        a.about = ask(a.about, "What is one row")
+        if not a.origin:
+            a.origin = ask(None, "What did it come from", rec.ORIGINS)
+            if a.origin and not a.detail: a.detail = input("Which one, and how (Enter to skip): ").strip()
         if not a.origin or not a.about: raise Problem("say what it is and what it came from: --about \"...\" --from " + "|".join(rec.ORIGINS))
-        r = {"name": name, "file": file, "about": a.about, "from": a.origin, **({"detail": a.detail} if a.detail else {})}
+        r = {"name": name, "file": file, "about": a.about, "from": a.origin,
+             **{k: v for k, v in (("detail", a.detail), ("originals", a.originals), ("made_by", a.made_by), ("shape", a.shape)) if v}}
+        if a.made_by:
+            if Path(a.file).is_file() and not rec.same_table(p, r):
+                raise Problem(f"{file} is there already, and is not what `{a.made_by}` makes from the original files. Move it away to have it written")
+            write(p.root / file, rec.made(p, r))
         rec.lean_text(p, r, "2000-01-01")                 # refuse a table we cannot read before noting it
         toml = p.root / "organum.toml"
         write(toml, toml.read_text(encoding="utf-8").rstrip() + "\n\n[[records]]\n" + "".join(f"{k} = {json.dumps(v, ensure_ascii=False)}\n" for k, v in r.items()))
@@ -65,36 +94,10 @@ def enter(p, log, more=()):
         if i not in known: log.do({"record": {"id": i, "origin": origin}}); known.add(i)
 
 
-def retract(a):
-    p = Project()
-    log = Log(p)
-    found = [i for i in log.entered() if i == a.name or i.split("@")[0] == a.name]
-    if not found: raise Problem(f"no record {a.name}")
-    answer = log.do({"retract": {"id": found[-1], "reason": a.reason}})
-    print(f"retracted {found[-1]}")
-    for claim, i in answer["flagged"]:
-        if i == found[-1]: print(f"  {claim} rests on it")
-
-
-def check(a):
-    p = Project()
-    log, hashed = Log(p), files_hash(p)
-    def failed(): log.do({"check": {"files": hashed, "passed": False, "records": [], "claims": []}})
-    try:
-        bad = rec.stale(p)
-        if bad: raise Problem("\n".join(bad) + "\nrun `organum record`")
-        if p.records: print(f"✓ data      {len(p.records)} records match their files")
-        build(p.root)
-        index = p.index(organum() / "scripts" / "Entries.lean")
-        extra = [f"{e['name']} uses {', '.join(sorted(set(e['axioms']) - STANDARD))}" for e in index if set(e["axioms"]) - STANDARD]
-        if extra: raise Problem("not proved from Lean's three axioms alone:\n" + "\n".join(extra))
-        claims = [e for e in index if e["kind"] == "claim"]
-        print(f"✓ proofs    {len(claims)} claims hold")
-    except Problem:
-        failed(); raise
-    # every record gets an id: from its data file, or from its text if it was written in Lean
-    here, by_name, more = ids(p), {}, []
-    mods = p.modules()
+def record_ids(p, index):
+    """The id of every record of the project, by its Lean name, and the origin of those written in Lean: a record's id
+    comes from its data file, or from its text if it was written in Lean."""
+    here, by_name, more, mods = ids(p), {}, [], p.modules()
     for e in index:
         if e["kind"] != "record": continue
         short = e["name"].rsplit(".", 1)[-1]
@@ -102,9 +105,88 @@ def check(a):
         lines = mods[e["module"]].read_text(encoding="utf-8").splitlines()[e["lines"][0] - 1:e["lines"][1]]
         by_name[e["name"]] = short + "@" + fingerprint("\n".join(lines))
         more.append((by_name[e["name"]], route if (route := e["intake"]["route"]) != "<not a literal>" else "written in Lean"))
+    return by_name, more
+
+
+def retract(a):
+    p = Project()
+    log = Log(p)
+    found = [i for i in log.entered() if i == a.name or i.split("@")[0] == a.name]
+    if not found: raise Problem(f"no record {a.name}")
+    if (now := ids(p).get(a.name, ("",))[0]) in found: found.append(now)      # a file put back as it was has an older id
+    answer = log.do({"retract": {"id": found[-1], "reason": a.reason}})
+    f = rec.note(p, "retractions", found[-1], {"record": found[-1], "reason": a.reason, "by": p.submitter, "when": log.steps[-1]["time"],
+                                               "claims": [c for c, i in answer["flagged"] if i == found[-1]]})
+    print(f"retracted {found[-1]}")
+    for claim, i in answer["flagged"]:
+        if i == found[-1]: print(f"  {claim} rests on it")
+    print(f"  kept in {f.relative_to(p.root).as_posix()}. Commit it, and whoever reads the project sees it")
+
+
+def compare(a):
+    """Keep that somebody compared a record with its source."""
+    p = Project()
+    if a.ai is not None and not a.ai.strip(): raise Problem("name the AI: --ai NAME")
+    if bad := rec.stale(p): raise Problem("\n".join(bad) + "\nrun `organum record`")
+    known = {k: v[0] for k, v in ids(p).items()}
+    if a.name not in known: known = {n.rsplit(".", 1)[-1]: i for n, i in ((again.last(p) or {}).get("records", {})).items()} | known       # written in Lean
+    if a.name not in known: raise Problem(f"no record {a.name}. There are: {', '.join(known) or 'none'}")
+    if not a.ai and not sys.stdin.isatty(): raise Problem("run this in a terminal and answer yourself. An AI must say that it is one, with --ai NAME, and readers will see it")
+    source = ask(a.source, "What did you compare it with")
+    rows = ask(a.rows, "Which rows (all, or for example: 20 of 719, picked at random)")
+    if not source or not rows: raise Problem("say what it was compared with, and which rows: --source \"table 2 of the paper\" --rows all")
+    if not a.ai:
+        said = input(f'Does {a.name} say what the source says, in those rows? Type "yes": ')
+        if said.strip().lower() != "yes": raise Problem(f"not kept. Correct the data file, run `organum record`, and compare again")
+    now = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    f = rec.note(p, "compared", known[a.name], {"record": known[a.name], "source": source, "rows": rows, "by": a.ai or p.submitter, "ai": bool(a.ai), "when": now})
+    print(f"✓ {a.name}: {rec.compared_by(json.loads(f.read_text(encoding='utf-8')))}\n  kept in {f.relative_to(p.root).as_posix()}; commit it with the record")
+
+def remove(a):
+    p = Project()
+    print(f"took {a.name} out of the project; {rec.remove(p, a.name)} is still there")
+
+
+def check(a):
+    p = Project()
+    p.last_check.unlink(missing_ok=True)
+    log, hashed = Log(p), files_hash(p)
+    def failed(): log.do({"check": {"files": hashed, "passed": False, "records": [], "claims": []}})
+    try:
+        bad = rec.stale(p)
+        if bad: raise Problem("\n".join(bad) + "\nrun `organum record`")
+        if p.records: print(f"✓ data      {len(p.records)} records match their files")
+        entries = organum() / "scripts" / "Entries.lean"
+        build(p.root, why.explain, lambda out: again.report(p, out, entries, lambda index: record_ids(p, index)[0]))
+        index = p.index(entries)
+        extra = [f"{e['name']} uses {', '.join(sorted(set(e['axioms']) - STANDARD))}" for e in index if set(e["axioms"]) - STANDARD]
+        if extra: raise Problem("not proved from Lean's three axioms alone:\n" + "\n".join(extra))
+        claims = [e for e in index if e["kind"] == "claim"]
+        print(f"✓ proofs    {len(claims)} claims hold")
+        told, stated = cl.read(p, index, chal.saved(p))
+        by_name, more = record_ids(p, index)
+        before = again.last(p)
+        if before and (line := again.held(before, by_name, claims)): print(line)
+        asked = chal.state(p, told, by_name)
+        late = [f"{s['name']} changed since it was {s['certified']}. Change it back, or read it again: organum certify {s['name'].removeprefix('Organum.')}"
+                for s in asked if not s["same"]]
+        if late: raise Problem("\n".join(late))
+        late = [f"{s['name']} changed since version {s['versions'][-1]['version']} was frozen. Change it back, or save it as a new version: "
+                f"organum freeze {s['name']} --results seen|unseen --note \"why it changed\"" for s in stated if s["changed"]]
+        if late: raise Problem("\n".join(late))
+        said, wrong = sentences.compare(p, told)
+        if wrong: raise Problem("the paper and its claims differ:\n" + "\n".join("  " + w for w in wrong))
+        if p.paper: print(f"✓ paper     {len(said)} sentences say what their claims say")
+    except Problem:
+        failed(); raise
     enter(p, log, more)
+    again.keep(p, by_name, claims)
+    told_of = rec.notes(p, "retractions")                       # what others who hold the project said is wrong
+    for i, note in told_of.items():
+        if i in log.entered() and i not in log.ask()["retracted"]: log.do({"retract": {"id": i, "reason": note["reason"]}})
+    seen = {n: rec.compared_by(c) for n, i in by_name.items() if (c := rec.notes(p, "compared").get(i))}
     results, loose = [], []
-    if p.software:
+    if p.software or p.links:
         try: loose = software.load(p); results = software.compare(p, index)
         except Problem: failed(); raise
         for r in results:
@@ -115,9 +197,127 @@ def check(a):
                                "claims": [[c["name"], [by_name[r] for r in c["records"] if r in by_name]] for c in claims]}})
     if a.claims or len(claims) <= 12:
         print("\nClaims, and the records each rests on:")
-        for c in claims: print(f"  {c['name'].removeprefix('Organum.')}: {', '.join(r.rsplit('.', 1)[-1] for r in c['records']) or 'none (mathematics only)'}")
+        for c in claims: print(f"  {c['name'].removeprefix('Organum.')}: {', '.join(r.rsplit('.', 1)[-1] for r in c['records']) or 'no record'}")
+    loose_figures = cl.typed(told, claims, stated)
+    if loose_figures:
+        print(f"\n! {again.count(len(loose_figures), 'claim has', 'claims have')} figures or text but no record: {again.names(loose_figures, 6)}. That's fine for mathematics and made-up examples.\n"
+              "  Figures you measured or read somewhere belong in a record, so that readers see where they came from.")
+    if seen:
+        print("\nRecords compared with their source:\n" + "\n".join(f"  {n.rsplit('.', 1)[-1]}: {c}" for n, c in seen.items()))
+        if rest := [n.rsplit(".", 1)[-1] for n in by_name if n not in seen]: print(f"  not yet: {again.names(rest)}")
+    if told_of: print("\nRetracted:\n" + "\n".join(f"  {rec.retracted_as(t)}" for t in told_of.values()))
+    if asked: print("\nChallenges:\n" + "\n".join(chal.lines(asked)))
+    if p.before: print("\nAnswers put to use:\n" + "\n".join(bef.used(p, asked)))
+    if stated: print("\n" + cl.tree(stated))
     for claim, i in answer["flagged"]: print(f"! {claim} rests on {i}, which was retracted")
+    # for commands the project adds; the tool never reads it
+    mods = p.modules()
+    lines = {e["name"]: "\n".join(mods[e["module"]].read_text(encoding="utf-8").splitlines()[e["lines"][0] - 1:e["lines"][1]]) for e in index
+             if e["kind"] == "word" and e["lines"]}
+    write(p.last_check, json.dumps({
+        "passed": ok, "files": hashed,
+        "claims": [{"name": c["name"], "records": c["records"], "words": c.get("words", []), "typed": c["name"] in loose_figures, **{k: told.get(c["name"], {}).get(k, "") for k in ("doc", "says")}} for c in claims],
+        "records": [{"name": n, "id": i, "doc": told.get(n, {}).get("doc", ""), "compared": seen.get(n, "")} for n, i in by_name.items()],
+        "words": [{"name": n, "doc": told.get(n, {}).get("doc", ""), "lean": t} for n, t in lines.items()],
+        "stated": stated, "challenges": asked, "sentences": said, "retracted": sorted({i for _, i in answer["flagged"]}), "retractions": [rec.retracted_as(t) for t in told_of.values()],
+        "software": [{"text": r["text"], "agrees": r["ok"]} for r in results]}, indent=1, ensure_ascii=False) + "\n")
     return 0 if ok else 1
+
+
+def built(p):
+    """The project's declarations and claims, whatever the last check said."""
+    build(p.root, why.explain)
+    index = p.index(organum() / "scripts" / "Entries.lean")
+    return index, cl.read(p, index)[1]
+
+
+def claims(a):
+    p = Project()
+    if not p.claims: raise Problem("no [[claims]] in organum.toml yet. Start with the main claim; the guide shows how, under \"Start from your claims\"")
+    print(cl.tree(built(p)[1]))
+
+
+def freeze(a):
+    p = Project()
+    if a.claim not in cl.entries(p): raise Problem(f"no claim {a.claim} in organum.toml. There are: {', '.join(cl.entries(p)) or 'none'}")
+    index, stated = built(p)
+    s = next(s for s in stated if s["name"] == a.claim)
+    results = ask(a.results, "Has anyone seen its results", ("unseen", "seen"))
+    if not results: raise Problem("say whether anyone has seen its results: --results unseen, or --results seen")
+    f = cl.freeze(p, index, s, results, a.note).relative_to(p.root).as_posix()
+    print(f"froze {p.label(s['lean'])}, version {len(s['versions']) + 1}, as {f}\n"
+          "Commit that file and push it before the test runs. Until then only this machine says when it was frozen.")
+
+
+def certify(a):
+    p = Project()
+    if a.ai is not None and not a.ai.strip(): raise Problem("name the AI: --ai NAME")
+    earlier = None
+    if a.earlier:
+        try: day = datetime.date.fromisoformat(a.earlier)
+        except ValueError: raise Problem("--earlier takes a day, such as 2026-12-25")
+        if day > datetime.datetime.now(datetime.timezone.utc).date(): raise Problem(f"{a.earlier} has not come yet")
+        if not a.evidence: raise Problem("say where a reader can see that it was certified then: --evidence \"commit 1a2b3c4\"")
+        if not (a.by or p.submitter): raise Problem("say who certified it: --by NAME")
+        earlier = a.by or p.submitter, day.isoformat(), a.evidence
+    elif a.by or a.evidence: raise Problem("--by and --evidence are for a challenge that was certified before: say when, with --earlier DAY")
+    build(p.root, why.explain)
+    index = p.index(organum() / "scripts" / "Entries.lean")
+    full = chal.find(index, a.challenge)["name"]
+    kept = [n for n in chal.saved(p) if any(e["name"] == n for e in index)] if p.before else []
+    told = cl.tell(p, {full, *kept})
+    by_name = record_ids(p, index)[0]
+    helped = list(bef.lines(bef.run(p, "certify", chal.state(p, told, by_name, all_here=False)))) if p.before else []
+    c, f = chal.certify(p, index, chal.about(told, full), by_name, a.ai, earlier, helped)
+    print(f"✓ {chal.certifier(c)}\n  kept in {f.relative_to(p.root).as_posix()}; commit it with the challenge")
+
+
+def answer(a):
+    p = Project()
+    file = Path(a.file).resolve()
+    if not file.is_file(): raise Problem(f"no file {a.file}")
+    if file in p.modules().values(): raise Problem(f"{a.file} is already part of the project, so `organum check` checks it. Give a file from outside its Lean folders")
+    stem = rec.capital(re.sub(r"\W+", "_", a.name or file.stem).strip("_"))
+    if not re.fullmatch(r"[A-Z]\w*", stem): raise Problem("name the answer with one word that starts with a letter: --name NAME")
+    place = p.root / p.lean[0] / "Answers" / f"{stem}.lean"
+    if place.exists(): raise Problem(f"there is an answer named {stem} already. Give this one another name: --name NAME")
+    if bad := rec.stale(p): raise Problem("\n".join(bad) + "\nrun `organum record`")
+    build(p.root, why.explain)
+    index = p.index(organum() / "scripts" / "Entries.lean")
+    entry, kept = chal.find(index, a.challenge), chal.saved(p)
+    full, short = entry["name"], entry["name"].removeprefix("Organum.").removeprefix(p.name + ".")
+    if full not in kept: raise Problem(f"nobody has certified {short} yet, so an answer to it would mean nothing: organum certify {short}")
+    told = cl.tell(p, [full])
+    by_name, _ = record_ids(p, index)
+    ch = chal.about(told, full)
+    if ch["fingerprint"] != kept[full]["fingerprint"]: raise Problem(f"{short} changed since it was {chal.certifier(kept[full])}. Certify it again first")
+    try: text = file.read_text(encoding="utf-8-sig")
+    except UnicodeDecodeError: raise Problem(f"{a.file} is not saved as UTF-8")
+    r, whole, seal = chal.judge(p, file, text, entry["module"], full, stem)
+    gone = {*Log(p).ask()["retracted"], *rec.notes(p, "retractions")}
+    if r["ok"] and (old := sorted({n.rsplit(".", 1)[-1] for x in r["answers"] for n in x["records"] if by_name.get(n) in gone})):
+        r = {"ok": False, "why": f"it rests on {', '.join(old)}, which was retracted"}
+    if seal is False: print("! compiled without a sealed-off space, which this computer doesn't offer. That matters only for a file from someone you don't trust.")
+    if not r["ok"]:
+        print(f"✗ refused: {r['why']}")
+        return 1
+    write(place, chal.described(whole, r["answers"], short))
+    try: build(p.root)
+    except Problem:
+        place.unlink(); raise
+    for x in r["answers"]:
+        print(f"✓ accepted: {chal.said(p, x['says'])}")
+        if x["defined"]: print(f"  ! the answer itself defines {', '.join(n.rsplit('.', 1)[-1] for n in x['defined'])}. Read what that means")
+        print(f"  rests on: {', '.join(n.rsplit('.', 1)[-1] for n in x['records']) or 'no record'}")
+        if not ch["records"] and x["about"]: print("  measured: this is true of what was recorded there. It isn't proved for other cases")
+        elif not ch["records"]: print("  ! If the challenge is about results, this shows nothing about them: no source is kept for its data")
+    if chal.doubt(kept[full]): print(f"  ! the challenge was {chal.certifier(kept[full])}")
+    print(f"  kept as {place.relative_to(p.root).as_posix()}")
+
+
+def page(a):
+    p = Project()
+    print(f"wrote {pg.make(p, files_hash(p)).relative_to(p.root).as_posix()}")
 
 
 def show(a):
@@ -138,7 +338,9 @@ def push(a):
     shown = sorted((picked | told) - public)
     answer = log.ask({"push": {"files": files_hash(p), "records": used, "shown": shown}})      # nothing is kept
     print("Preparing a push and running Organum's own checks on it ...", flush=True)
-    box, names, errors = prepare(p, answer["lean"] if shown else "", n)
+    where = {r["id"]: r["name"] for r in (json.loads(p.last_check.read_text(encoding="utf-8"))["records"] if p.last_check.is_file() else [])}
+    wrong = [(where[v["id"]], v["reason"]) for i, (k, v) in enumerate(acts) if i in told and v["id"] in where]
+    box, names, errors = prepare(p, answer["lean"] if shown else "", n, wrong)
     if errors:
         print(f"✗ Organum would refuse it ({len(errors)} problems):\n" + "\n".join("  " + e for e in errors[:30]))
         return 1
@@ -147,22 +349,55 @@ def push(a):
     if len(names) > 12: print(f"  and {len(names) - 12} more")
     if shown: print("with these steps of your log:\n" + "\n".join(f"  {i:4} {describe(log.steps[i])}" for i in shown))
     else: print("and nothing from your log. `organum log` lists its steps; pick any to add with --show 3,5.")
+    print(f"Read this first: {pg.make(p, files_hash(p)).relative_to(p.root).as_posix()}")
     print(f"They are in {box.relative_to(p.root).as_posix()}/Organum. Nothing was sent: contributions to Organum are not open yet.")
+
+
+def added(word, args, own):
+    """A command the project adds under [commands]. The tool's own commands come first, so none can be replaced."""
+    try: p = Project()
+    except Problem: p = None
+    if p and word in p.commands: return plugins.command(p, word, args)
+    known = [*own, *(p.commands if p else [])]
+    near = difflib.get_close_matches(word, known, 1)
+    raise Problem(f"no command {word}. " + (f"Did you mean `organum {near[0]}`?" if near else "There are: " + ", ".join(known)))
 
 
 def main():
     for s in (sys.stdout, sys.stderr): s.reconfigure(encoding="utf-8", errors="replace")
     find_lean()
     ap = argparse.ArgumentParser(prog="organum", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    sub = ap.add_subparsers(dest="command", required=True, metavar="COMMAND")
-    c = sub.add_parser("new"); c.add_argument("name"); c.add_argument("--submitter", required=True, help="your GitHub login"); c.set_defaults(run=new)
+    sub = ap.add_subparsers(dest="command", metavar="COMMAND")
+    c = sub.add_parser("new"); c.add_argument("name"); c.add_argument("--submitter", help="your GitHub login"); c.set_defaults(run=new)
     c = sub.add_parser("record"); c.add_argument("file", nargs="?"); c.set_defaults(run=record)
     c.add_argument("--name"); c.add_argument("--about", help="what one row is"); c.add_argument("--from", dest="origin", choices=rec.ORIGINS)
     c.add_argument("--detail", help="which program, instrument, person or paper, and how")
+    c.add_argument("--originals", action="append", help="the files the table was made from, such as \"data/originals/*.json\"; may be repeated")
+    c.add_argument("--made-by", help="the program that makes the table: it gets their paths, one per line, and prints CSV")
+    c.add_argument("--shape", help="the Lean structure its rows have, if a claim was written before the data")
+    c = sub.add_parser("claims"); c.set_defaults(run=claims)
+    c = sub.add_parser("freeze"); c.add_argument("claim"); c.set_defaults(run=freeze)
+    c.add_argument("--results", choices=("unseen", "seen"), help="whether anyone has seen the results of its test")
+    c.add_argument("--note", help="why it changed, or where its test's rules were fixed")
+    c = sub.add_parser("certify"); c.add_argument("challenge"); c.set_defaults(run=certify)
+    c.add_argument("--ai", metavar="NAME", help="an AI is certifying, not a person; the challenge will show it")
+    c.add_argument("--earlier", metavar="DAY", help="it was certified before, on this day (2026-12-25); it keeps that day")
+    c.add_argument("--by", help="with --earlier: who certified it, if not you"); c.add_argument("--evidence", help="with --earlier: where that can be seen, such as a commit")
+    c = sub.add_parser("answer"); c.add_argument("challenge"); c.add_argument("file"); c.set_defaults(run=answer)
+    c.add_argument("--name", help="what to call the answer in the project; by default, the name of its file")
+    c = sub.add_parser("page"); c.set_defaults(run=page)
     c = sub.add_parser("retract"); c.add_argument("name"); c.add_argument("--reason", required=True); c.set_defaults(run=retract)
+    c = sub.add_parser("compare"); c.add_argument("name"); c.set_defaults(run=compare)
+    c.add_argument("--source", help="what you compared it with"); c.add_argument("--rows", help="which rows: all, or for example \"20 of 719, picked at random\"")
+    c.add_argument("--ai", metavar="NAME", help="an AI compared it, not a person; readers will see it")
+    c = sub.add_parser("remove"); c.add_argument("name"); c.set_defaults(run=remove)
     c = sub.add_parser("check"); c.add_argument("--claims", action="store_true", help="list every claim, however many"); c.set_defaults(run=check)
     c = sub.add_parser("log"); c.set_defaults(run=show)
     c = sub.add_parser("push"); c.add_argument("--show", help="steps of your log to publish too: 3,5 or all"); c.set_defaults(run=push)
-    a = ap.parse_args()
-    try: sys.exit(a.run(a) or 0)
+    word = sys.argv[1] if len(sys.argv) > 1 else None
+    try:
+        if word is None: ap.print_help(); sys.exit(0)
+        if not word.startswith("-") and word not in sub.choices: sys.exit(added(word, sys.argv[2:], sub.choices))
+        a = ap.parse_args()
+        sys.exit(a.run(a) or 0)
     except Problem as e: print(f"✗ {e}", file=sys.stderr); sys.exit(1)

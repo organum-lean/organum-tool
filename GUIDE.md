@@ -19,6 +19,18 @@ organum --help
 
 To update, run the first line again with `--upgrade --force-reinstall`.
 
+**If your Python is older than 3.11** (`python3 --version` tells you), or you don't want to touch it, use
+[uv](https://docs.astral.sh/uv/getting-started/installation/) in place of `pip`. It gets its own copy of Python and
+leaves your system's alone:
+
+```
+uv tool install --python 3.11 "git+https://github.com/organum-lean/organum-tool"
+```
+
+If it then says that its folder is not on your PATH, run `uv tool update-shell` and open a new terminal.
+Installed this way, the tool doesn't see the Python packages you have. If your linked software needs some, name
+them: add `--with numpy`, for example, once per package. To update, run `uv tool upgrade organum`.
+
 ## Start a project
 
 ```
@@ -38,8 +50,106 @@ is slower than later ones.
 | `Ponds/Claims.lean` | your definitions and claims. Add more files beside it as you like |
 | `analysis.py` | software that follows a Lean definition |
 
-Delete the example when you no longer need it: its file in `data/`, its `[[records]]` entry, its file in
-`Ponds/Data/`, and what uses it in `Claims.lean` and `analysis.py`.
+When you no longer need the example, delete what uses it in `Claims.lean` and `analysis.py`, then run
+`organum remove counts`. Do the same for any record you haven't published. Your data file stays where it is.
+
+Commands work from any folder inside the project.
+
+## The words used here
+
+They mean the same in the paper, in Organum and in the tool.
+
+| Word | Meaning |
+| --- | --- |
+| record | an observation, with where it came from |
+| claim | a statement with a proof that Lean accepts |
+| certificate | the records and axioms a claim rests on. `organum check` lists the records, and fails on any axiom beyond Lean's three |
+| challenge | what somebody asks for, stated in Lean about records |
+| certified | the person who asks has read the Lean and says that it asks for what they want |
+| answer | something given for a challenge, with a proof that it meets it |
+| accepted | Lean's kernel checked that proof against the certified challenge |
+| retracted | somebody said that the record is wrong, and why. Nothing is deleted |
+| entry | anything that goes into Organum: a definition, a record, a claim |
+
+## Start from your claims
+
+For a paper, write what it will claim before you have results. That tells you which tests to run and what each
+result would mean. Work down from the main claim to something simpler you can test, then to the tests:
+
+```toml
+[[claims]]
+name = "Follows"                 # a definition in your Lean files
+role = "main"
+
+[[claims]]
+name = "WetHelps"
+supports = "Follows"             # the claim above it
+because = "ponds near us stand for ponds in general"
+leaves_out = "other seasons"
+sample = "Fair"                  # what the sample must look like, also a definition
+test = "two visits to each pond, one wet and one dry"
+
+[[claims]]
+name = "toads"
+role = "future"
+words = "Toads would follow the rain too."
+```
+
+In Lean, a claim is a definition that takes the results, so you can write it before they exist. Two made-up results
+show that the test can go either way:
+
+```lean
+/-- more frogs are heard on wet days. -/
+def WetHelps (l : List Visit) : Prop := heard (l.filter (fun v => !v.wet)) < heard (l.filter (·.wet))
+instance (l : List Visit) : Decidable (WetHelps l) := by unfold WetHelps; infer_instance
+
+/-- it can hold. -/
+theorem can_hold : WetHelps [⟨"n", true, 2⟩, ⟨"n", false, 1⟩] := by decide +kernel
+/-- it can fail. -/
+theorem can_fail : ¬ WetHelps [⟨"n", true, 1⟩, ⟨"n", false, 1⟩] := by decide +kernel
+```
+
+| Field | Meaning |
+| --- | --- |
+| `role` | `main`, `part` (the default), `side` for a claim beside the main one, or `future` for what you don't support here |
+| `supports` | the claim it carries |
+| `because` | why it carries that claim, where Lean doesn't prove it |
+| `leaves_out` | what this simpler claim drops |
+| `test` | how the results will be got. Needed before you freeze |
+| `sample` | a Lean definition the results must also meet, so that a bad sample isn't read as a failed claim |
+| `reports = true` | it only reports a level. Any result would satisfy it, so it can't fail |
+| `words` | what Lean can't state. It is shown as argued, not checked |
+
+A claim that takes no results holds in general: a proof settles it, and it needs no test.
+
+`organum claims` shows them as a tree. The tool reads from Lean what each entry can't settle by itself: whether a claim
+can fail, what answers it, and which steps up are proved. A step counts as proved when a theorem concludes the
+upper claim from the lower one, and anything else that theorem needs is shown as an assumption.
+
+**Edit freely until the test runs. Then freeze it:**
+
+```
+organum freeze WetHelps --results unseen
+```
+
+This saves the claim and everything it is defined from in `claims/WetHelps.v1.json`. Commit and push that file before
+the test runs: until then, only your machine says when it was frozen. If the results are already known, say
+`--results seen`, and point to where the rules were fixed with `--note`.
+
+After that, `organum check` fails if the claim changes. To change it, freeze it again with `--note "why"`. The old
+version stays, and the page shows both.
+
+**To answer it,** enter the results and prove the claim, or its negation, about them. A record can take the
+row type you wrote before the data: add `--shape Visit`, and each column goes to the field of the same name.
+
+```lean
+/-- more frogs were heard on wet days. -/
+theorem wet : WetHelps visits.value := by decide +kernel
+/-- the sample was balanced. -/
+theorem fair : Fair visits.value := by decide +kernel
+```
+
+The tool can't know whether someone had seen the results. It takes your word, except where an answer already exists.
 
 ## Add an observation
 
@@ -58,10 +168,32 @@ Then enter it, saying what a row is and where it came from:
 organum record data/spring.csv --about "Frogs heard in spring, one row per visit" --from person --detail "counted by ear"
 ```
 
-`--from` is `program`, `instrument`, `person` or `paper`. `--detail` says which one, and how. The tool chooses
+If you leave these out, the tool asks. `--from` is `program`, `instrument`, `person` or `paper`. `--detail` says which one, and how. The tool chooses
 each column's type, and an empty cell becomes `none`. To choose a type yourself, add a line such as
 `types = { pond = "String" }` to the record's entry in `organum.toml`, then run `organum record`. The types are
 `Nat`, `Int`, `Rat`, `Bool` and `String`.
+
+**If a program made the table from other files,** such as saved replies, keep those files and name the program:
+
+```
+organum record data/replies.csv --about "One reply" --from program --originals "data/originals/*.json" --made-by "python tools/read_replies.py"
+```
+
+The program gets the files' paths, one per line, and prints the table as CSV. The tool writes the table, and every
+check makes it again and compares. If no program made it, name the files with `--originals` alone. The record then
+holds their fingerprint, but nothing compares them with the table. Keep originals under `data/`, where Git leaves
+their bytes alone.
+
+**Say that you compared it with its source.** Lean can't know whether a record says what its source says. If you
+looked, or checked a sample, keep that:
+
+```
+organum compare spring --source "my notebook, May 3" --rows all
+```
+
+The tool asks you to confirm, and keeps it in `compared/`. The check and the page then show who compared what. An AI
+gives its name with `--ai NAME`. When the record changes, the new version counts as not compared yet. This is
+optional: a record nobody compared works just the same, and the page says so.
 
 **Every row you enter becomes public if you push, and Organum's entries are permanent.** Leave out names and
 anything else that should stay private.
@@ -90,8 +222,143 @@ end Organum.Ponds
 Keep everything in a namespace under `Organum`, as here, and give every definition and theorem a
 `/-- description -/`. Organum requires both.
 
-`by decide +kernel` proves a statement that Lean can settle by computing. If the statement is false, Lean
-says that `decide` failed. Claims about more than fixed data need an ordinary Lean proof.
+`by decide +kernel` proves a statement that Lean can settle by computing. If the statement is false, the tool
+says so, with the value Lean gets.
+
+**Take figures from records, not from memory.** If a claim has figures or text typed in and names no record, the check
+lists it. That's fine for mathematics and made-up examples. A figure you measured or read somewhere belongs in a
+record, or nobody can see where it came from. The tool doesn't notice a typed figure in a claim that also names a record.
+
+Claims about more than fixed data need an ordinary Lean proof.
+
+## Ask for something, and check the answers
+
+A **challenge** says exactly what you want, in Lean, with plain words above it. It names the records it is about:
+
+```lean
+/-- Name a pond where at least 4 frogs were heard at every visit. -/
+def LivelyPond (pond : String) : Prop :=
+  let visits := counts.value.filter (·.pond == pond)
+  visits ≠ [] ∧ ∀ v ∈ visits, 4 ≤ v.frogs
+```
+
+**Certify it.** Lean can't know what you meant, so you say that the Lean asks for what the words say:
+
+```
+organum certify LivelyPond
+```
+
+The tool shows the words, the Lean, every word of yours it is made of and the records, then asks you. It keeps your
+answer in `challenges/LivelyPond.json`. Commit that file with the challenge. If the words or the Lean change later,
+`organum check` fails until you certify it again. Correcting a record doesn't undo it, since what you ask for stays the same;
+the check says that the data was corrected.
+
+**Anyone can answer it,** a person or an AI, with a small Lean file:
+
+```lean
+theorem answer : LivelyPond "north" := by unfold LivelyPond; decide +kernel
+```
+
+```
+organum answer LivelyPond north.lean
+```
+
+```
+✓ accepted: LivelyPond "north"
+  rests on: counts
+  kept as Ponds/Answers/North.lean
+```
+
+The file is compiled apart from your project. Then Lean's kernel says whether it proves the challenge as you certified
+it. An answer that is accepted becomes part of the project, and later work can use it. A refused one leaves
+nothing behind.
+
+**A score is not a proof about new cases.** Some challenges can only be measured, such as "make at most 80 mistakes on 50
+new requests". Then the results are a record, and the challenge takes them as an input. An answer proves the score *on that record*:
+
+```lean
+theorem answer : Understands 80 tries.value := by unfold Understands; decide +kernel
+```
+
+The tool calls it **measured**, here, in the check and on the page. It is true of what was recorded, and it says
+nothing certain about other cases. Say in the record's description which method was tried, with its version, and how the
+cases were chosen. Lean can't check those. An answer whose data is typed in is marked as resting on no record.
+
+**Only a person certifies.** The command wants somebody typing in a terminal. An AI that certifies gives its name with
+`--ai NAME`, and the check, the page and every answer then say that no person did. The tool can't tell when
+an AI pretends to be you.
+
+**If you certified it before,** for example by locking a commit, keep the real day:
+
+```
+organum certify LivelyPond --earlier 2026-12-25 --evidence "commit 1a2b3c4"
+```
+
+It then shows both days: when it was certified, and when it was entered here. Add `--by NAME` if somebody else did.
+
+**Files from people you don't trust.** On Linux with [bubblewrap](https://github.com/containers/bubblewrap) installed
+(`sudo apt install bubblewrap`), the file is compiled in a sealed-off space, without network and unable to write
+anywhere else. Windows and macOS have no such thing here, and the tool says so each time. The proof is checked just the
+same, so for your own files it makes no difference.
+
+## Put an answer to use
+
+An answer can be something that does a job for you, not only a value. The challenge says what it must do, so any method will do,
+as long as it comes with a proof. This one asks about whatever people missed before:
+
+```lean
+/-- somebody says that an accepted answer wasn't what they wanted. -/
+structure Report where
+  challenge : String
+  missing : String
+
+/-- Whatever was missing in at least two reports is asked about, and nothing else is. -/
+def AsksAgain (ask : List Report → List String) : Prop :=
+  ∀ reports m, m ∈ ask reports ↔ 2 ≤ (reports.map (·.missing)).count m
+```
+
+Certify it. Then an answer is a function with its proof, accepted by `organum answer AsksAgain ask.lean`:
+
+```lean
+/-- whatever was missing twice. -/
+def ask (reports : List Report) : List String :=
+  let missing := reports.map (·.missing)
+  missing.eraseDups.filter (2 ≤ missing.count ·)
+
+/-- it asks what it should. -/
+theorem answer : AsksAgain ask := by
+  intro reports m
+  simp only [ask, List.mem_filter, List.mem_eraseDups, decide_eq_true_eq]
+  exact ⟨(·.2), fun h => ⟨List.count_pos_iff.mp (by omega), h⟩⟩
+```
+
+The reports themselves are an ordinary record: `organum record data/reports.csv --shape Report`. Say in `organum.toml` when the
+answer runs, and on which data:
+
+```toml
+[before]
+certify = "ask reports.value"          # or a list of these
+```
+
+From then on, `organum certify` shows what it says, after the words and the Lean and before the question:
+
+```
+Before you answer:
+  ask: visits in the rain
+```
+
+To use another method, get another answer accepted and name it here instead. For now, `certify` is the only moment, and
+the answer must give a list of texts.
+
+**It can't weaken a check.** It runs only while a theorem says that it meets a challenge that is still certified as it
+stands. What it says is text for you to read, and it never counts as a yes or as a proof. One that can't run is named, and
+certifying goes on without it. `organum check` lists what runs, and what it was proved to do.
+
+The proof covers what the challenge says and no more. If the challenge doesn't ask for useful questions, the
+questions may be useless.
+
+**A program that asks an AI can't be put to use here,** since nothing proves what it will do. It can have a measured score, as above. You can run it as a
+[command](#plugins), and its results count for nothing until Lean has checked them.
 
 ## Link your software
 
@@ -121,6 +388,29 @@ The inputs can be numbers, text, `Bool`, lists, arrays, options, pairs, enumerat
 This is a test, not a proof: a difference that none of the inputs meets is missed. For a number you publish,
 state the number itself as a theorem about the recorded data. Then it is right whatever the software did.
 
+## Tie your paper to its claims
+
+Name the paper's files and a list of its sentences:
+
+```toml
+[paper]
+text = ["paper/**/*.tex"]
+sentences = "paper/sentences.txt"
+```
+
+In the list, each line is a piece of the paper's own text, with every proved number replaced by its theorem:
+
+```
+We heard {total} frogs
+[wet, fair] more on wet days
+```
+
+`{total}` is the number the theorem `total` states, such as the 14 in `heard visits.value = 14`. `{counts.2}` is the second number of
+a list, and `{|change|}` leaves out a minus sign. `[wet, fair]` ties a sentence to claims without a number. A line
+starting with `! ` is a difference you know about. `organum check` fails if the paper says anything else.
+
+A sentence you don't list isn't checked. Nor does the tool check that a sentence in brackets means what its claims say.
+
 ## Check
 
 ```
@@ -140,10 +430,34 @@ Claims, and the records each rests on:
 Run it as often as you like. A new project also runs it on GitHub at every push, with the version of the tool
 that made the project. That version is in `.github/workflows/check.yml`; change it there when you want a newer one.
 
+## Read the page
+
+`organum page` turns the last check into one page, `.organum/page.html`. It shows each claim in plain words, how it was
+tested, what it rests on, and the words it defines for itself. Read those closely: a proof can be right about
+a word that doesn't mean what you think. `organum push` writes the page too.
+
+Names on it look like `yourlogin/ponds/mean_frogs`: the person, the project, the claim. This form may still change.
+
 ## Correct a mistake
 
 **The data file was wrong.** Fix it and run `organum record`, with nothing after it. Until you do, `organum check`
-fails. Then check again, since a claim may no longer hold.
+fails. Then check again. Lean goes through every claim that rests on the record, and the check says which still hold, which
+are false now, and which need a new proof:
+
+```
+✗ counts was corrected. Of the 4 claims resting on it:
+  ✓ 2 still hold: Ponds.visits, Ponds.Answers.North.answer
+  ✗ 1 is false now:
+    Ponds.mean_frogs (Ponds/Claims.lean, line 14) says:
+        mean frogs = 5
+      but
+        mean frogs is 21/4
+  ? 1 needs a new proof:
+    Ponds.not_four (Ponds/Claims.lean, line 22). It is true when run. It was proved from something that no longer holds
+```
+
+Change what a false claim says, or take it out. "False" and "true when run" come from running the statement, and
+Lean checks the new proof as always. When Lean can't run a statement, the claim is listed as needing a new proof.
 
 **You want it on record that the old data was wrong.** Before you enter the fix:
 
@@ -151,8 +465,12 @@ fails. Then check again, since a claim may no longer hold.
 organum retract spring --reason "south was 8, not 9"
 ```
 
-This names every claim that rests on the record. If you never published the record, you don't need this. If you
-retract a record and publish it anyway, readers see the retraction.
+This names every claim that rests on the record, and keeps the retraction in `retractions/`. Commit that file, and
+whoever reads the project sees what was wrong and why, also after you enter the fix. No answer to a challenge is
+accepted while it rests on a retracted record. If you push a retracted record, the retraction goes with it in Organum's
+own form, so every certificate that lists the record shows it.
+
+If nobody else has seen the record, you don't need this: just enter the fix.
 
 ## Push
 
@@ -168,10 +486,72 @@ would be published. **For now it stops there and sends nothing.** You can use it
 It publishes nothing from your log, the private list of what you did here. `organum log` shows that list. To
 publish some steps, pick them with `organum push --show 3,5`, or `--show all`.
 
+## Plugins
+
+A plugin is a small program, in any language, that you name in `organum.toml`. There are three kinds.
+
+```toml
+[read]                                      # read another kind of file
+xlsx = "python tools/read_xlsx.py"
+
+[commands]                                  # add a command: organum unused
+unused = "python tools/unused.py"
+
+[[follows]]                                 # check software in another language
+lean = "mean"
+run = "node tools/mean.js"
+data = "frogs"
+```
+
+**A reader** gets the file's path and prints the table as CSV. This one reads Excel files:
+
+```python
+import csv, sys, openpyxl
+sheet = openpyxl.load_workbook(sys.argv[1], data_only=True).active
+csv.writer(sys.stdout).writerows(sheet.iter_rows(values_only=True))
+```
+
+**A program that follows a definition** gets one input per line, as a JSON list of arguments, and prints one JSON
+answer per line. A structure is an object with its field names. `data`, `tol` and `cases` mean the same as
+for Python; `data` with several arguments is a list of lists. There is no `when` yet.
+
+```js
+const lines = require("fs").readFileSync(0, "utf8").trim().split("\n")
+for (const line of lines) {
+  const [xs] = JSON.parse(line)
+  console.log(JSON.stringify(xs.length ? xs.reduce((a, b) => a + b, 0) / xs.length : 0))
+}
+```
+
+**A command** runs in the project's folder with whatever you type after its name. `ORGANUM_CHECK` is the path
+of a file with the last finished check: its claims, the records each rests on, and the software results.
+
+```python
+import json, os
+last = json.load(open(os.environ["ORGANUM_CHECK"], encoding="utf-8"))
+used = {r for c in last["claims"] for r in c["records"]}
+print("Records no claim rests on:", [r["name"] for r in last["records"] if r["name"] not in used])
+```
+
+To share a plugin, share its file, or publish it as a program people can install and name it the same way. `python`
+means the Python the tool runs on. A project's GitHub check needs whatever its plugins need, so install that
+in `.github/workflows/check.yml` too. A plugin runs on your machine with your rights, so read one before you use it.
+
+### What a plugin can't do
+
+It hands text to the tool and decides nothing. Lean still checks every proof, the tool still compares every answer, and
+Organum's rules still say what may be pushed. A plugin can't replace one of the tool's own commands or file formats,
+and it never sees Lean's answers. A record read by a plugin says so in its description, and the check runs the
+reader again and fails if the rows differ.
+
+A reader can still read a file wrongly, as a person can type it in wrongly, so look at the record it wrote. And any
+program on your machine could edit your files or this tool. That can spoil a check on your
+machine, but it can't get a false proof into Organum, which checks every proof again itself.
+
 ## Not switched on yet
 
 * Sending to Organum. Contributions are not open yet.
-* A store for the original data files. A record holds the rows and the file's hash, so keep the files yourself.
+* A shared store for original files. They stay in your project, so keep them there.
 * Keeping where data came from in Organum's own field. Organum takes only `manual` there from a person, so a push
   keeps your `--from` and `--detail` as a comment beside it.
 * A web form, for people who don't use a terminal.
@@ -205,9 +585,15 @@ Add `.organum/` to `.gitignore`. Records you already wrote in Lean are found wit
 | --- | --- |
 | `lake` not found | Install Lean, then open a new terminal |
 | `organum` is not recognised | Run `python -m pip install ...` as above, and check that Python's scripts folder is on your PATH |
+| could not be loaded: No module named ... | Install that package where the tool is: with `pip`, or `--with` if you used uv |
 | no organum.toml here | Go to the project's folder |
 | put every declaration in the namespace ... | Wrap the file's contents in `namespace Organum.Ponds` ... `end Organum.Ponds` |
-| changed since it was recorded | Run `organum record` |
+| changed since it was recorded, or is not what ... makes | Run `organum record` |
 | not saved as UTF-8 | In Excel: Save as, CSV UTF-8 |
-| `decide` failed | The claim is false, or too large for Lean to compute |
+| printed ... it must print one answer for each | The program skipped an input or printed something extra |
+| is false ... It says ... but | The claim is false. Below it is the value Lean gets |
+| was not run: no theorem says ... | Get the method accepted as an answer first, or certify its challenge again if that changed |
+| changed since it was certified | Change the challenge back, or read it again and run `organum certify` |
+| changed since version 1 was frozen | Change the claim back, or freeze it again with `--note` |
+| the paper does not say | The sentence and the paper differ, often in a number |
 | cannot make inputs of type ... | Link a definition over plain data instead |

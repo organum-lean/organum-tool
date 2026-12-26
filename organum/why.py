@@ -1,0 +1,62 @@
+"""Says in words why Lean refused a claim. Lean's own message for a false number is about its internals, so the failed
+`decide` is replaced by a tactic that runs the statement and reports whether it is false and what its sides are."""
+import json, re, tempfile
+from pathlib import Path
+
+from .project import HERE, run
+
+FAILED = re.compile(r"^error: (.+?\.lean):(\d+):(\d+): (.*)$")
+
+
+def explain(root, output, lean=None):
+    """(what is false, in words; whether that covers every error Lean gave). `lean` runs Lean on a file in another way."""
+    errors = [m for l in output.splitlines() if (m := FAILED.match(l))]
+    spots = {}
+    for m in errors: spots.setdefault(m[1], []).append((int(m[2]), int(m[3])))
+    said, covered = [], 0
+    for file, places in spots.items():
+        path = Path(root) / file
+        if not path.is_file(): continue
+        lines, found = path.read_text(encoding="utf-8").splitlines(), []
+        for n, c in sorted(set(places), reverse=True):           # from the end, so that earlier places stay put
+            line = lines[n - 1] if n <= len(lines) else ""
+            if re.match(r"decide\b", line[c:]):
+                lines[n - 1] = line[:c] + re.sub(r"^decide(\s*\+\w+)*", "organum_why", line[c:])
+                found.append(n)
+        if not found: continue
+        covered += sum(n in found for n, _ in places)
+        answers = ask(root, lines, lean)
+        for n in sorted(found):
+            name = next((m[1] for l in reversed(lines[:n]) if (m := re.search(r"\b(?:theorem|lemma|example)\s+([^\s:({\[]+)", l))), "a claim")
+            said.append(words(name, f"{file}, line {n}", answers.get(n)))
+    return said, bool(errors) and covered == len(errors)
+
+
+def ask(root, lines, lean=None):
+    """What the tactic reports, by line of the file."""
+    after = max((i for i, l in enumerate(lines, 1) if re.match(r"(public )?(meta )?import\s", l)), default=0)
+    extra = ["import Lean", *(HERE / "Why.lean").read_text(encoding="utf-8").splitlines()]
+    text = "\n".join([extra[0], *lines[:after], *extra[1:], *lines[after:]]) + "\n"
+    with tempfile.TemporaryDirectory() as d:
+        f = Path(d) / "Why.lean"
+        f.write_text(text, encoding="utf-8", newline="\n")
+        out = (lean(f, "--json") if lean else run(["lake", "env", "lean", "--json", str(f)], root)).stdout
+    got = {}
+    for l in out.splitlines():
+        if "ORGANUM_WHY " not in l: continue
+        m = json.loads(l)
+        got[m["pos"]["line"] - len(extra)] = json.loads(m["data"].split("ORGANUM_WHY ", 1)[1])
+    return got
+
+
+def short(s, n=300):
+    s = re.sub(r"\s+", " ", s)
+    return s if len(s) <= n else s[:n] + " ..."
+
+
+def words(name, place, a):
+    if a is None: return f"{name} ({place}): `decide` cannot settle this. Lean must be able to compute it."
+    sides = "".join(f"\n    {short(e)} is {short(v)}" for e, v in a["sides"])
+    if a["truth"] == "false": return f"{name} is false ({place}). It says:\n    {short(a['says'])}" + (f"\n  but{sides}" if sides else "")
+    if a["truth"] == "true": return f"{name} is true when run, but too large for Lean to prove by `decide` ({place}). Split it into smaller claims, or prove it another way."
+    return f"{name} ({place}): `decide` cannot compute this:\n    {short(a['says'])}{sides}"

@@ -1,11 +1,12 @@
 """Puts a checked project into Organum's own form (one flat file per module, records named by hash) in a
 copy of Organum, and runs Organum's own checks on it there. Nothing leaves the machine."""
-import contextlib, datetime, importlib.util, io, os, re, shutil, stat, subprocess, sys
+import contextlib, datetime, importlib.util, io, json, os, re, shutil, stat, subprocess, sys
 from types import SimpleNamespace
 
 from .platform import organum
 from .project import Problem, build, run, write
 
+REASON = "reason-given-for-retraction-"
 ORGANUM = os.environ.get("ORGANUM_GIT", "https://github.com/organum-lean/Organum")
 
 
@@ -48,8 +49,8 @@ def gate(box, *args, **env):
         ([out.stderr.strip()] if out.returncode else [])
 
 
-def prepare(p, steps_lean, number):
-    """Returns (folder, files, errors)."""
+def prepare(p, steps_lean, number, wrong=()):
+    """Returns (folder, files, errors). `wrong` are the records in it that were retracted, each with the reason."""
     box = p.root / ".organum" / "outbox"
     if box.exists(): shutil.rmtree(box, onexc=forced) if sys.version_info >= (3, 12) else shutil.rmtree(box, onerror=forced)
     box.parent.mkdir(exist_ok=True)
@@ -83,6 +84,17 @@ end Organum.{p.name}
 """, log, {}, p, day))
     if steps_lean: names[f"Organum/{log}.lean"] = "the steps you picked"
 
+    if wrong:       # in Organum's own form, so that every certificate that lists the record shows it
+        here = f"{p.name}Retractions{number}"
+        home = {n: next(m for m, f in mods.items() if re.search(rf"(?m)^def {re.escape(n.rsplit('.', 1)[-1])}\s*:", f.read_text(encoding="utf-8"))) for n, _ in wrong}
+        body = "\n".join(f"""/-- a record that turned out wrong. -/
+def retraction{number}_{i} : Retraction :=
+  {{ record := "{n.removeprefix('Organum.')}", reason := "{REASON}{i}" }}
+""" for i, (n, _) in enumerate(wrong, 1))
+        write(box / "Organum" / f"{here}.lean", entry("\n".join(["import Organum.Core", *(f"import {m}" for m in sorted(set(home.values())))])
+              + f"\n\nnamespace Organum.{p.name}\n\n{body}\nend Organum.{p.name}\n", here, renamed, p, day))
+        names[f"Organum/{here}.lean"] = "what you retracted"
+
     def local(errors):
         out = []
         for e in errors:
@@ -94,6 +106,9 @@ end Organum.{p.name}
     if errors: return box, names, local(errors)
     build(box)
     name_records(box, names, f"Organum/{log}.lean")
+    if wrong:       # only now, since a reason may hold the name of a record as an ordinary word
+        f = box / "Organum" / f"{here}.lean"
+        write(f, re.sub(rf'"{REASON}(\d+)"', lambda m: json.dumps(wrong[int(m[1]) - 1][1], ensure_ascii=False), f.read_text(encoding="utf-8")))
     build(box)
     git(box, "add", "-A")
     git(box, "-c", f"user.name={p.submitter}", "-c", f"user.email={p.submitter}@users.noreply.github.com", "commit", "-qm", f"Add {p.name}")
@@ -118,13 +133,16 @@ def name_records(box, names, log):
         for e in es:                                      # a file's entries come after those of the files it imports
             f = check.path_of(e) if "name" in e else None
             if f not in texts or e["kind"] != "record": continue
-            new, old = check.record_name(e), check.short(e)
-            if old == new: continue
-            given.append(f"* `{old}@...` in the log is `{e['name'].removesuffix(old)}{new}`")
-            for g, t in texts.items():
-                texts[g] = re.sub(rf"(?<![\w.'])((?:\w+\.)*){old}(?![\w'@])",
-                                  lambda m: m[1] + new if not m[1] or e["name"].endswith("." + m[1] + old) else m[0], t)
-            for g, t in texts.items(): write(g, t)
+            if check.short(e) == check.record_name(e): continue
+            first = e["name"]
+            for _ in range(2):      # the text may hold the old name inside other words, so hash it again once that name is gone
+                new, old = check.record_name(e), check.short(e)
+                for g, t in texts.items():
+                    texts[g] = re.sub(rf"(?<![\w.'])((?:\w+\.)*){old}(?![\w'@])",
+                                      lambda m: m[1] + new if not m[1] or e["name"].endswith("." + m[1] + old) else m[0], t)
+                for g, t in texts.items(): write(g, t)
+                e["name"] = e["name"].removesuffix(old) + new
+            given.append(f"* `{first.rsplit('.', 1)[-1]}@...` in the log is `{e['name']}`")
         if given and log in texts: write(log, texts[log] + "\n/-! The names of the records here:\n\n" + "\n".join(given) + "\n-/\n")
     finally:
         os.chdir(here)
