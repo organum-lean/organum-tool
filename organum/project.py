@@ -26,7 +26,7 @@ class Project:
         self.name = t.get("name", "")
         if not re.fullmatch(r"[A-Z]\w*", self.name):
             raise Problem("organum.toml: `name` must be a capitalised word, such as \"Ponds\"")
-        self.submitter = t.get("submitter", "")         # the tag every record carries, such as github:110793315
+        self.submitter = t.get("submitter", "")         # the tag every record carries, such as 4827105936
         self.who = t.get("called") or self.submitter    # the name people read; it proves nothing
         self.known = {**t.get("people", {}), self.submitter: self.who} if self.who != self.submitter else dict(t.get("people", {}))      # names for tags, for reading
         self.lean = t.get("lean", [self.name])          # the project's Lean libraries

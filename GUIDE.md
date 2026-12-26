@@ -34,12 +34,13 @@ them: add `--with numpy`, for example, once per package. To update, run `uv tool
 ## Start a project
 
 ```
-organum new Ponds --submitter <your GitHub name>
+organum new Ponds --called "Your name"
 cd Ponds
 organum check
 ```
 
-The name is one capitalised word. The first run downloads Organum and compiles the platform's program, so it
+The project's name is one capitalised word. Your own name is what people read beside your work; the first time, the tool also draws you a
+random number, which every record you enter carries ([why](#choose-whose-records-count)). The first run downloads Organum and compiles the platform's program, so it
 is slower than later ones.
 
 | File | What it is |
@@ -50,8 +51,9 @@ is slower than later ones.
 | `Ponds/Claims.lean` | your definitions and claims. Add more files beside it as you like |
 | `analysis.py` | software that follows a Lean definition |
 
-When you no longer need the example, delete what uses it in `Claims.lean` and `analysis.py`, then run
-`organum remove counts`. Do the same for any record you haven't published. Your data file stays where it is.
+When you no longer need the example, run `organum remove --example`. It takes out the frogs and leaves everything you wrote yourself.
+`organum push` asks for this, so that the example never travels with your work. To take out a record of your own that you haven't published,
+delete what uses it, then run `organum remove NAME`. Your data file stays where it is.
 
 Commands work from any folder inside the project.
 
@@ -341,12 +343,12 @@ same, so for your own files it makes no difference.
 
 ## Choose whose records count
 
-Nobody decides for everybody which records can be trusted. Every record carries the **tag** of who entered it, such as `github:110793315`, and
+Nobody decides for everybody which records can be trusted. Every record carries the **tag** of who entered it, a number such as `4827105936`, and
 you say in your challenge whose records an answer may rest on. Put a list beside the challenge, with its name and `_people`:
 
 ```lean
 /-- the people of our lab. -/
-def lab : List String := ["github:110793315", "github:583231"]
+def lab : List String := ["4827105936", "7310462958"]
 
 /-- whose records may show it. -/
 def LivelyPond_people : List String := lab
@@ -360,18 +362,20 @@ add `LivelyPond_sources : List String := ["clinicaltrials.gov"]`. With both, a r
 * An AI that needs somebody else's records asks you. If you agree, it adds the tag, and you certify the challenge again.
 
 ```
-✗ refused: it rests on trials, entered by github:333, whose records the challenge doesn't allow
+✗ refused: it rests on trials, entered by 7310462958 (Ben), whose records the challenge doesn't allow
 ```
 
-**A tag is a number, not a name,** because names change and can then belong to somebody else. `organum who octocat` finds a tag, and `organum who github:583231` the name it has now.
-To see names beside tags, list them in `organum.toml`. They are only for reading:
+**A tag is a number, not a name.** The tool draws it at random the first time you start a project, and keeps it on your computer. It says nothing about you: your name
+and your accounts are not in your records, so they can change, and nobody else can take over your number by taking your old name. `organum who` shows yours. Give it to people who want to use your
+records, and on another computer run `organum who 4827105936 --called Ann` once to keep the same number. A lab or a company can have a number of its own: `organum new Ponds --submitter NUMBER --called "Our lab"`.
+To see names beside other people's numbers, list them in `organum.toml`. They are only for reading:
 
 ```toml
 [people]
-"github:583231" = "octocat"
+"7310462958" = "Ben"
 ```
 
-**What a tag proves.** For a record in Organum, Organum's check confirmed that the tag is the account that sent it. For one in your own project, it is you. A record from anywhere else has
+**What a tag proves.** For a record in your own project, the tag is you. For one in Organum, Organum's check confirms who sent it. A record from anywhere else has
 no confirmed tag, whatever it says, so a challenge with a list refuses it. A tag says who entered a record, not whether it is true.
 A public source counts only if this tool or Organum fetched the record from there. Today `organum push` keeps the source of what you fetched only as a comment, so for records that people pushed to Organum, limit the people instead.
 
@@ -700,7 +704,7 @@ Then add an `organum.toml` beside it, naming your Lean libraries and any Python 
 
 ```toml
 name = "Ponds"
-submitter = "github:<your number>"      # `organum who YOUR_NAME` finds it
+submitter = "<your number>"      # `organum who` shows it
 called = "<your name>"
 lean = ["Ponds", "Results"]
 software = ["analysis.py"]

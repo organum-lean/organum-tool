@@ -3,7 +3,6 @@ copy of Organum, and runs Organum's own checks on it there. Nothing leaves the m
 import contextlib, datetime, importlib.util, io, json, os, re, shutil, stat, subprocess, sys
 from types import SimpleNamespace
 
-from . import trust
 from .platform import organum
 from .project import Problem, build, run, write
 
@@ -25,12 +24,11 @@ def entry(text, name, renamed, p, day):
     # Organum takes only the route `manual` from a person; where the data came from is kept beside it
     text = re.sub(r'route := "((?:[^"\\]|\\.)*)"', lambda m: m[0] if m[1] == "manual" else
                   'route := "manual" /- ' + m[1].replace("-/", "- /").replace("/-", "/ -") + " -/", text)
-    text = text.replace(f'submitter := "{p.submitter}"', f'submitter := "{p.signs}"')
     return text.rstrip() + f"""
 
 /-- how this file came in. -/
 def Organum.{name}_intake : Organum.Intake :=
-  {{ source := "none", entered := "{day}", route := "manual", submitter := "{p.signs}" }}
+  {{ source := "none", entered := "{day}", route := "manual", submitter := "{p.submitter}" }}
 """
 
 
@@ -58,9 +56,6 @@ def prepare(p, steps_lean, number, wrong=()):
     box.parent.mkdir(exist_ok=True)
     git(p.root, "clone", "-q", "--depth", "1", ORGANUM, str(box))
     base = git(box, "rev-parse", "HEAD")
-    by_number = "PR_AUTHOR_ID" in (box / "scripts" / "check.py").read_text(encoding="utf-8")
-    if by_number and not trust.GITHUB.fullmatch(p.submitter): raise Problem("organum.toml: `submitter` must be your GitHub account's tag, since Organum is on GitHub now. `organum who YOUR_NAME` finds it. Then run `organum record` and `organum check`")
-    p.signs = p.submitter if by_number else p.who      # Organum's check still went by names before it went by numbers
     git(box, "switch", "-qc", f"{p.name.lower()}-{number}")
     day = datetime.datetime.now(datetime.timezone.utc).date().isoformat()
     mods = p.modules()
@@ -72,7 +67,7 @@ def prepare(p, steps_lean, number, wrong=()):
     log = f"{p.name}Log{number}"
     if steps_lean and not (box / "Organum" / "Platform.lean").is_file():     # the platform's own words, until Organum has them
         text = re.sub(r'entered := "[^"]*"', f'entered := "{day}"', (organum() / "Organum" / "Platform.lean").read_text(encoding="utf-8"))
-        write(box / "Organum" / "Platform.lean", re.sub(r'submitter := "[^"]*"', f'submitter := "{p.signs}"', text))
+        write(box / "Organum" / "Platform.lean", re.sub(r'submitter := "[^"]*"', f'submitter := "{p.submitter}"', text))
         names["Organum/Platform.lean"] = "the platform's own rules"
     if steps_lean: write(box / "Organum" / f"{log}.lean", entry(f"""import Organum.Platform
 
@@ -116,8 +111,8 @@ def retraction{number}_{i} : Retraction :=
         write(f, re.sub(rf'"{REASON}(\d+)"', lambda m: json.dumps(wrong[int(m[1]) - 1][1], ensure_ascii=False), f.read_text(encoding="utf-8")))
     build(box)
     git(box, "add", "-A")
-    git(box, "-c", f"user.name={p.who}", "-c", f"user.email={p.who}@users.noreply.github.com", "commit", "-qm", f"Add {p.name}")
-    return box, names, local(gate(box, "check", BASE_SHA=base, PR_AUTHOR=p.who, PR_AUTHOR_ID=p.submitter.removeprefix("github:")))
+    git(box, "-c", f"user.name={p.who}", "-c", f"user.email={p.submitter}@organum.invalid", "commit", "-qm", f"Add {p.name}")
+    return box, names, local(gate(box, "check", BASE_SHA=base, PR_AUTHOR=p.submitter))
 
 
 def name_records(box, names, log):

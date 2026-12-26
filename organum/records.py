@@ -22,6 +22,15 @@ def reader(p, path):
     return p.readers.get(path.suffix.lower().lstrip("."))
 
 
+TO_TABLE = "organum record data/NAME.csv --originals THE_FILE --made-by \"python flat.py\""
+TO_FLAT = f"A small program of yours can make the table: it gets the file's path as input and prints CSV. Then: {TO_TABLE}"
+
+
+def no_table(kind):
+    return (f"{kind or 'this kind of file'} is not a table. Use .csv, .tsv, .json or .jsonl. For a paper or a picture, your AI can read it: --ask \"what to look for\" (`organum ai` connects one). "
+            f"A program of yours can too: {TO_TABLE}. For every such file, name it under [read] in organum.toml")
+
+
 def table(p, path):
     """The table's columns and its rows, each cell as text (None if empty)."""
     kind, plugin = path.suffix.lower(), reader(p, path)
@@ -29,7 +38,8 @@ def table(p, path):
         if plugin: kind, text = ".csv", output(p, plugin, str(path))
         else: text = path.read_text(encoding="utf-8-sig")
     except UnicodeDecodeError:
-        raise Problem(f"{path.name}: not saved as UTF-8 (in Excel: Save as, CSV UTF-8)")
+        if kind in (".csv", ".tsv", ".json", ".jsonl", ".txt"): raise Problem(f"{path.name}: not saved as UTF-8 (in Excel: Save as, CSV UTF-8)")
+        raise Problem(f"{path.name}: {no_table(kind)}")
     if kind in (".csv", ".tsv"):
         rows = [r for r in csv.reader(text.splitlines(), delimiter="\t" if kind == ".tsv" else ",") if any(c.strip() for c in r)]
         if not rows:
@@ -46,13 +56,13 @@ def table(p, path):
         except json.JSONDecodeError as e:
             raise Problem(f"{path.name}: {e}")
         if not isinstance(items, list) or not items or not all(isinstance(x, dict) for x in items):
-            raise Problem(f"{path.name}: expected a list of objects")
+            raise Problem(f"{path.name}: this JSON is not one list with an object per row, such as [{{\"pond\": \"north\", \"frogs\": 4}}]. {TO_FLAT}")
         columns = list(dict.fromkeys(k for x in items for k in x))
         if any(isinstance(v, (dict, list)) for x in items for v in x.values()):
-            raise Problem(f"{path.name}: objects inside objects are not supported yet; make it a flat table")
+            raise Problem(f"{path.name}: a row holds a list or an object inside it, and a table has one value per cell. {TO_FLAT}")
         cell = lambda v: None if v is None else ("true" if v else "false") if isinstance(v, bool) else str(v)
         return columns, [[cell(x.get(c)) for c in columns] for x in items]
-    raise Problem(f"{path.name}: use .csv, .tsv, .json or .jsonl, or name a program that reads {kind or 'it'} under [read] in organum.toml")
+    raise Problem(f"{path.name}: {no_table(kind)}")
 
 
 def number(s):

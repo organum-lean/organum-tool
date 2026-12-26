@@ -119,7 +119,16 @@ def inside(p, path):
 
 
 def begin(p, a, ask):
-    """Bring the data in, by whichever way, as a draft."""
+    """Bring the data in, by whichever way, as a draft. If it is refused, no file it brought stays behind, so that the
+    corrected one can come in under the same name."""
+    before = {f for f in (p.root / "data").rglob("*")}
+    try: return bring(p, a, ask)
+    except BaseException:
+        for f in sorted(set((p.root / "data").rglob("*")) - before, reverse=True): f.rmdir() if f.is_dir() else f.unlink()
+        raise
+
+
+def bring(p, a, ask):
     away = is_address(a.file)
     if away: public(a.file)
     if a.typed and (a.file or a.ask or a.made_by): raise Problem("--typed is for rows you type yourself, so it takes no file and no program")

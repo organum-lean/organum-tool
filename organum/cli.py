@@ -15,9 +15,9 @@
   organum check            check data, proofs, challenges, software and the paper's sentences
   organum certify NAME     say that a challenge's Lean asks for what its words say
   organum answer NAME FILE check somebody's answer to a challenge, and keep it if it is right
-  organum who NAME         somebody's tag, to say in a challenge whose records it allows
+  organum who              your number and name in Organum, to give to others and to use on another computer
   organum page             the last check as one page to read: what is claimed, and what it rests on
-  organum remove NAME      take a record out of the project
+  organum remove NAME      take a record out of the project; with --example, the example a new project starts with
   organum log              what has been done here (private unless you publish it)
   organum push             put the project in Organum's form and run Organum's own checks on it
 
@@ -29,12 +29,12 @@ Everything stays on your machine; sending to Organum is not open yet.
 import argparse, datetime, difflib, json, re, sys
 from pathlib import Path
 
-from . import again, ai, before as bef, challenges as chal, claims as cl, entering as ent, page as pg, plugins, records as rec, sentences, software, trust, why
+from . import again, ai, before as bef, challenges as chal, claims as cl, entering as ent, me, page as pg, plugins, records as rec, sentences, software, trust, why
 from .platform import Log, describe, files_hash, fingerprint, organum
 from .project import Problem, Project, build, find_lean, write
 from .push import prepare
 from . import show as showing
-from .template import template
+from .template import example, template, without_example
 
 STANDARD = chal.STANDARD
 
@@ -51,9 +51,14 @@ def new(a):
     root = Path(a.name)
     if not re.fullmatch(r"[A-Z][A-Za-z0-9]*", a.name): raise Problem("the name must be one capitalised word, such as Ponds")
     if root.exists(): raise Problem(f"{a.name} exists already")
-    who, called = ask(a.submitter, "Your GitHub name"), a.called
-    if not who: raise Problem("say who you are: --submitter <your GitHub name>")
-    if not (called and trust.TAG.fullmatch(who)): who, called = trust.lookup(who)
+    if a.submitter: who, called = a.submitter, a.called or a.submitter
+    elif mine := me.read(): who, called = mine[0], a.called or mine[1]
+    else:
+        called = ask(a.called, "The name people see beside your work")
+        if not called: raise Problem("say which name people see beside your work: --called \"Your name\"")
+        who, called = me.draw(called)
+        print(f"Your number in Organum is {who}. Every record you enter carries it. It is kept in {me.settings()}")
+    if not trust.TAG.fullmatch(who): raise Problem(f"{who!r} is not a number in Organum, such as 4827105936. Leave out --submitter to get one")
     for f, text in template(a.name, who, called).items(): write(root / f, text)
     p = Project(root)
     rec.refresh(p)
@@ -62,9 +67,14 @@ def new(a):
 
 
 def who(a):
-    """The tag of a GitHub account, or its name now."""
-    tag, name = trust.lookup(a.account)
-    print(f"{tag} is {name} on GitHub now. To see that name beside the tag, put this in organum.toml under [people]:\n  \"{tag}\" = \"{name}\"")
+    """Your number and name on this computer; with a number, use that one from now on."""
+    mine = me.read()
+    if a.number:
+        if not trust.TAG.fullmatch(a.number): raise Problem(f"{a.number!r} is not a number in Organum, such as 4827105936")
+        mine = me.keep(a.number, a.called or (mine[1] if mine and mine[0] == a.number else None) or a.number)
+    elif a.called: mine = me.keep(mine[0], a.called) if mine else me.draw(a.called)
+    if not mine: raise Problem("you have no number yet. `organum who --called \"Your name\"` draws one, and so does your first `organum new`")
+    print(f"You are {mine[1]}, number {mine[0]}. New projects here use both. A project that exists keeps what its organum.toml says.\nOn another computer: organum who {mine[0]} --called \"{mine[1]}\"")
 
 
 def record(a):
@@ -214,6 +224,9 @@ def compare(a):
 
 def remove(a):
     p = Project()
+    if a.example:
+        print("took the example out: " + ", ".join(without_example(p)) + ". What you added yourself is as it was"); return
+    if not a.name: raise Problem("say which record: organum remove NAME. For the example: organum remove --example")
     if a.name in ent.waiting(p) and not any(r.get("name") == a.name for r in p.records):
         r = ent.draft(p, a.name); ent.drop(p, a.name)
         print(f"dropped the draft {a.name}; {', '.join([r['file'], *r.get('originals', [])])} is still there"); return
@@ -457,6 +470,7 @@ def push(a):
     picked = set(range(n)) if a.show == "all" else {int(x) for x in re.findall(r"\d+", a.show or "")}
     shown = sorted((picked | told) - public)
     answer = log.ask({"push": {"files": files_hash(p), "records": used, "shown": shown}})      # nothing is kept
+    if example(p): raise Problem("the frog example of a new project is still here, and it isn't your work. Take it out with `organum remove --example`, then `organum check`")
     print("Preparing a push and running Organum's own checks on it ...", flush=True)
     where = {r["id"]: r["name"] for r in (json.loads(p.last_check.read_text(encoding="utf-8"))["records"] if p.last_check.is_file() else [])}
     wrong = [(where[v["id"]], v["reason"]) for i, (k, v) in enumerate(acts) if i in told and v["id"] in where]
@@ -488,8 +502,8 @@ def main():
     find_lean()
     ap = argparse.ArgumentParser(prog="organum", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = ap.add_subparsers(dest="command", metavar="COMMAND")
-    c = sub.add_parser("new"); c.add_argument("name"); c.add_argument("--submitter", metavar="GITHUB_NAME", help="your GitHub name; the project keeps your number there, since names can change")
-    c.add_argument("--called", help="with --submitter github:NUMBER: the name to show, so that nothing is looked up"); c.set_defaults(run=new)
+    c = sub.add_parser("new"); c.add_argument("name"); c.add_argument("--called", metavar="NAME", help="the name people see beside your work")
+    c.add_argument("--submitter", metavar="NUMBER", help="another number than your own, such as your lab's"); c.set_defaults(run=new)
     c = sub.add_parser("record"); c.add_argument("file", nargs="?"); c.set_defaults(run=record)
     c.add_argument("--name"); c.add_argument("--about", help="what one row is"); c.add_argument("--from", dest="origin", choices=rec.ORIGINS)
     c.add_argument("--detail", help="which program, instrument, person or paper, and how")
@@ -506,7 +520,7 @@ def main():
     c = sub.add_parser("ai"); c.add_argument("do", nargs="?", choices=("add", "use", "try", "remove")); c.add_argument("name", nargs="?"); c.set_defaults(run=connect)
     c.add_argument("--command", dest="command_", help="a program that reads a question on standard input and prints the answer"); c.add_argument("--address", help="an address that speaks the common chat format, ending in /chat/completions")
     c.add_argument("--model", help="which AI it is; records name it"); c.add_argument("--key", metavar="VARIABLE", help="the name of the environment variable that holds your key, never the key")
-    c = sub.add_parser("who"); c.add_argument("account"); c.set_defaults(run=who)
+    c = sub.add_parser("who"); c.add_argument("number", nargs="?"); c.add_argument("--called", metavar="NAME", help="the name people see beside your work"); c.set_defaults(run=who)
     c = sub.add_parser("find"); c.add_argument("words", nargs="*"); c.set_defaults(run=find)
     c = sub.add_parser("show"); c.add_argument("names", nargs="*"); c.set_defaults(run=show_statement)
     c.add_argument("--json", action="store_true", help="for a program that draws it"); c.add_argument("--text", action="store_true", help="read an answer in Markdown and check its links to statements")
@@ -525,7 +539,7 @@ def main():
     c = sub.add_parser("compare"); c.add_argument("name"); c.set_defaults(run=compare)
     c.add_argument("--source", help="what you compared it with"); c.add_argument("--rows", help="which rows: all, or for example \"20 of 719, picked at random\"")
     c.add_argument("--ai", metavar="NAME", help="an AI compared it, not a person; readers will see it")
-    c = sub.add_parser("remove"); c.add_argument("name"); c.set_defaults(run=remove)
+    c = sub.add_parser("remove"); c.add_argument("name", nargs="?"); c.add_argument("--example", action="store_true", help="take out the example a new project starts with"); c.set_defaults(run=remove)
     c = sub.add_parser("check"); c.add_argument("--claims", action="store_true", help="list every claim, however many"); c.set_defaults(run=check)
     c = sub.add_parser("log"); c.set_defaults(run=show)
     c = sub.add_parser("push"); c.add_argument("--show", help="steps of your log to publish too: 3,5 or all"); c.set_defaults(run=push)

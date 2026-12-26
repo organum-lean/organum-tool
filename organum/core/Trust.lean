@@ -12,7 +12,7 @@ namespace Organum.Platform
 structure Origin where
   /-- its name. -/
   record : String
-  /-- the tag of who entered it, a place and an account there, such as `github:110793315`; nothing if that was not checked. -/
+  /-- the tag of who entered it, a number such as `4827105936`; nothing if that was not checked. -/
   who : Option String
   /-- the public source it was fetched from, such as `clinicaltrials.gov`; nothing if it was not. -/
   source : Option String

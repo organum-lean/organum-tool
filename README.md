@@ -15,7 +15,7 @@ compiles the platform's Lean program, once.
 ## Try it
 
 ```
-organum new Ponds --submitter <your GitHub name>
+organum new Ponds --called "Your name"
 cd Ponds
 organum check
 ```

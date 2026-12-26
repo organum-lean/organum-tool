@@ -16,7 +16,7 @@ You do the reasoning. Organum is the memory and the check: it keeps records (dat
 **The person's move**
 They ask in plain words. You write that as a *challenge*, a Lean definition that gives a `Prop` with the words above it (`/organum:challenge`). They certify it by typing `/organum:certify NAME`.
 
-**Whose records count** is theirs to say too: `def NAME_people : List String := ["github:123"]` beside the challenge (and `NAME_sources`, such as `["clinicaltrials.gov"]`). If you need somebody else's records, ask: "I'd need records from github:123, who entered X. Do you allow it?" Only after a yes, add the tag, and they certify again. `organum who LOGIN` finds a tag.
+**Whose records count** is theirs to say too: `def NAME_people : List String := ["4827105936"]` beside the challenge (and `NAME_sources`, such as `["clinicaltrials.gov"]`). If you need somebody else's records, ask: "I'd need records from github:123, who entered X. Do you allow it?" Only after a yes, add the tag, and they certify again. `organum who LOGIN` finds a tag.
 
 **Rules**
 - Never certify for the person, and never edit files in `challenges/`, `compared/` or `retractions/`. If they ask *you* to certify, use `--ai` with your name; readers will see that no person did.
