@@ -611,7 +611,7 @@ work: they hold the very version you use, so nothing changes until you ask for a
 
 ### What decides, and what is trusted
 
-The rules are in Lean, in [Shared.lean](organum/core/Shared.lean) and beside it, each with a proof of what it means. Around them:
+The rules are in Lean, in [PlatformShared.lean](https://github.com/organum-lean/Organum/blob/claude/project-thread-678553/Organum/PlatformShared.lean) and beside it, each with a proof of what it means. Around them:
 
 | Part | What it does | What you trust it for |
 | --- | --- | --- |

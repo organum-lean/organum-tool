@@ -1,8 +1,8 @@
 import Organum.Platform
-import Shown
-import Entry
-import Trust
-import Shared
+import Organum.PlatformShown
+import Organum.PlatformEntry
+import Organum.PlatformTrust
+import Organum.PlatformShared
 import Lean.Data.Json
 open Lean Organum Organum.Platform
 

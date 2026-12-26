@@ -3,7 +3,7 @@
   def LivelyPond_people : List String := ["4827105936"]      only records these people entered
   def LivelyPond_sources : List String := ["clinicaltrials.gov"]   only records fetched from these sources
 
-They are part of what a person certifies. This finds the facts; what is refused is Lean's (core/Trust.lean)."""
+They are part of what a person certifies. This finds the facts; what is refused is Lean's (Organum/PlatformTrust.lean)."""
 import json, re
 
 from .platform import allowed

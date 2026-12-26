@@ -1,5 +1,5 @@
 """Publishing a project in its author's own repository, and using what others published. This part only moves files and collects
-facts. What may be published, what may be used and what no longer stands is decided in Lean (core/Shared.lean).
+facts. What may be published, what may be used and what no longer stands is decided in Lean (Organum/PlatformShared.lean).
 
 A published project is one file, NAME_NUMBER.zip: `bundle.json`, with every declaration as plain data, and `attestation.json`,
 GitHub's signature that Organum's own check passed on it. Nothing of its author ever runs here: Lean's kernel reads the data."""

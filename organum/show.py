@@ -1,4 +1,4 @@
-"""One statement as a reader should see it, wherever it is drawn. What each state means, and its words, are Lean's (core/Shown.lean);
+"""One statement as a reader should see it, wherever it is drawn. What each state means, and its words, are Lean's (Organum/PlatformShown.lean);
 this only finds the facts. A connector draws `lines` and decides nothing.
 
 An AI links a sentence to its statement with `[sentence](organum:NAME)`. The link counts only once `linked` has checked it."""

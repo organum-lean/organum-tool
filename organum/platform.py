@@ -7,7 +7,7 @@ from . import plugins, records
 from .project import HERE, Problem, build, run
 
 CORE = HERE / "core"
-FILES = ("Main.lean", "Shown.lean", "Entry.lean", "Trust.lean", "Shared.lean", "lakefile.toml", "lean-toolchain")
+FILES = ("Main.lean", "lakefile.toml", "lean-toolchain")
 
 
 def program():
@@ -31,18 +31,18 @@ def organum():
 
 @functools.lru_cache(maxsize=None)
 def draft(facts):
-    """What a record says about how it came in, and why it may not be entered yet, if it may not (core/Entry.lean). `facts` is JSON."""
+    """What a record says about how it came in, and why it may not be entered yet, if it may not (Organum/PlatformEntry.lean). `facts` is JSON."""
     return says('"drafts": [' + facts + "]")["drafts"][0]
 
 
 @functools.lru_cache(maxsize=None)
 def allowed(limits, origins):
-    """Why an answer that rests on these records is refused by a challenge with these limits (core/Trust.lean). Both are JSON."""
+    """Why an answer that rests on these records is refused by a challenge with these limits (Organum/PlatformTrust.lean). Both are JSON."""
     return says(f'"limits": {limits}, "origins": {origins}')["refusals"]
 
 
 def shared(**question):
-    """What the platform says about shared work: a publication, offers under a policy, or a library (core/Shared.lean)."""
+    """What the platform says about shared work: a publication, offers under a policy, or a library (Organum/PlatformShared.lean)."""
     return says(json.dumps(question)[1:-1])
 
 

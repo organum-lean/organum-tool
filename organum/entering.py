@@ -1,6 +1,6 @@
 """How data comes in: a file from anywhere, an address, rows typed by hand, or a paper or picture that an AI reads. All of them
 become a table under data/ and a draft in .organum/drafts/. A person sees the draft, and only then is it a record.
-What must be known before it is entered, and what the record then says, is Lean's (core/Entry.lean)."""
+What must be known before it is entered, and what the record then says, is Lean's (Organum/PlatformEntry.lean)."""
 import csv, datetime, io, json, re, shutil, sys, unicodedata, urllib.error, urllib.parse, urllib.request
 from pathlib import Path
 
