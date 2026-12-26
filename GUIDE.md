@@ -384,7 +384,7 @@ To see names beside other people's numbers, list them in `organum.toml`. They ar
 "7310462958" = "Ben"
 ```
 
-**What a tag proves.** For a record in your own project, the tag is you. For one in Organum, Organum's check confirms who sent it. A record from anywhere else has
+**What a tag proves.** For a record in your own project, the tag is you. For one in Organum, Organum's check confirms who sent it. For one that somebody published, `organum use` shows you the GitHub account behind the number, and refuses the same number from another account later. A record from anywhere else has
 no confirmed tag, whatever it says, so a challenge with a list refuses it. A tag says who entered a record, not whether it is true.
 A public source counts only if this tool or Organum fetched the record from there. Today `organum push` keeps the source of what you fetched only as a comment, so for records that people pushed to Organum, limit the people instead.
 
@@ -559,7 +559,69 @@ own form, so every certificate that lists the record shows it.
 
 If nobody else has seen the record, you don't need this: just enter the fix.
 
-## Push
+## Publish, so that others can use your work
+
+```
+organum publish
+```
+
+You publish in a repository of your own on GitHub. Nobody has to invite you, and there is no list of ours to get on. The first time, the tool says how to put the project on
+GitHub. Then it shows what would become public, asks what no check can see, and sends the version. Organum's check runs there, on GitHub's computers, and GitHub signs the file that
+passed: its **attestation**. Give the repository the label `organum` once, so that others find it: the wheel beside *About* on its page, then *Topics*.
+
+What you declare is published with your work:
+
+* **a licence** that others may use it under, such as `CC-BY-4.0`;
+* **you may share it**: nobody else's work or data without their permission;
+* **no records about individual people**, also not without their names. Totals and averages over groups are fine;
+* **nothing from the closed topics**: weapons, and biology or chemistry that could do serious harm.
+
+Know this before you say yes:
+
+* The attestation stays in a public log for good, also after you delete the repository. It holds the repository's name, your account and a fingerprint. Your data is not in it.
+* Copies that others made stay with them.
+* No check knows whether a record is true, or whether what you declared is. You answer for what you publish. Organum blocks repositories that break these rules, by number.
+
+To say that a record was wrong, use `organum retract NAME --reason "..."`, then publish again: whoever uses it is told. To take everything back, delete the repository.
+
+## Use what others published
+
+```
+organum find --published frogs        what others published, with who published it
+organum use ann/ponds                 use it here
+organum use                           ask again: is it still there, and does its author say something is wrong?
+organum remove Ponds_4827105936       take it out again
+```
+
+`organum use` shows you what is in it and who published it, and asks whether you want to use work of that number. Then it is part of your project, under a name of its own, so two projects
+called Ponds don't get in each other's way:
+
+```lean
+import Used.Ponds_4827105936
+
+theorem below : Ponds_4827105936.mean Ponds_4827105936.frogs < 6 := by ...
+```
+
+`organum check` shows whose records your claims rest on, and says so when one no longer stands, because its author marked it as wrong or it is gone. Commit the folders `used` and `Used` with your
+work: they hold the very version you use, so nothing changes until you ask for a newer one.
+
+* **Nothing of theirs runs on your computer.** What comes in is data, and Lean's kernel checks every proof in it again. Their programs, build files and plug-ins never come along.
+* **An AI can't choose for you.** It sees only work of numbers you have allowed, since anybody can write anything in a description.
+* Both projects must be on the same version of Lean, and what is published can rest on Lean and Organum only, not on other Lean libraries such as Mathlib.
+
+### What decides, and what is trusted
+
+The rules are in Lean, in [Shared.lean](organum/core/Shared.lean) and beside it, each with a proof of what it means. Around them:
+
+| Part | What it does | What you trust it for |
+| --- | --- | --- |
+| Lean's kernel | checks every proof, on GitHub and again on your computer | that a proof it accepts is one |
+| The rules in Lean | say what may be published, used and taken back, and what still stands | nothing: they are proved. Read whether they say what you want |
+| The tool | moves files and brings the rules their facts: whose number, which records, what is signed | that these facts are right. It is tested, not proved |
+| GitHub | runs the check, signs what passed, and knows the accounts | that its computers did what they signed |
+| The author | says that a record is true and that they may share it | all of that. No program can see it |
+
+## Try Organum's shared library
 
 Run `organum check` first, then:
 
@@ -691,7 +753,7 @@ machine, but it can't get a false proof into Organum, which checks every proof a
 
 ## Not switched on yet
 
-* Sending to Organum. Contributions are not open yet.
+* Sending to Organum's own repository, the shared library. Publish in a repository of your own instead.
 * A shared store for original files. They stay in your project, so keep them there.
 * Keeping where data came from in Organum's own field. Organum takes only `manual` there from a person, so a push
   keeps your `--from` and `--detail` as a comment beside it.

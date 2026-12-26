@@ -947,8 +947,13 @@ end Organum.Rain""")
     expect("no blocklist, nothing new", offered(signed(good, "eve/ponds")), 1, "blocklist could not be read")
     (H / "away").rename(H / "blocklist.txt")
     expect("no published file at all", offered(b"hello"), 1, "not a file that Organum's check published")
-    from organum.share import attested
-    expect("a signature that is none", (0, str(attested(b"{}"))), 0, "None")
+    expect("a signature that is none", (0, str(share.attested(b"{}"))), 0, "None")
+    # a real one of somebody else's, from npm: the facts are read, and a changed one is no signature
+    from urllib.request import urlopen
+    said = json.load(urlopen("https://registry.npmjs.org/-/npm/v1/attestations/vite@8.4.6"))["attestations"]
+    real = json.dumps(next(a["bundle"] for a in said if "slsa" in a["predicateType"]))
+    expect("a real signature is read", (0, str(share.attested(real))), 0, "'computer': 'github-hosted'", "'at': 'vitejs/vite'", "/.github/workflows/")
+    expect("and a changed one isn't", (0, str(share.attested(real.replace('"payload":"e', '"payload":"f').replace('"payload": "e', '"payload": "f')))), 0, "None")
     expect("nothing came in", (int((T / "Used").exists()), ""), 0)
     expect("the first account to show a number", offered(signed(good, "ann/ponds")), 0)
     expect("another account with the same number", offered(signed(good, "eve/ponds")), 1, "belongs to another account")

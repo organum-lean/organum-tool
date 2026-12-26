@@ -22,7 +22,7 @@
   organum remove NAME      take a record out of the project; with --example, the example a new project starts with
   organum log              what has been done here (private unless you publish it)
   organum publish          publish the project in your own repository on GitHub, where Organum's check runs and GitHub signs that it passed
-  organum push             put the project in Organum's form and run Organum's own checks on it
+  organum push             (for Organum's shared library, not open yet) put the project in Organum's form and run Organum's own checks on it
 
 A project can add its own commands, file readers and languages: see "Plug-ins" in the guide,
 https://github.com/organum-lean/organum-tool/blob/main/GUIDE.md

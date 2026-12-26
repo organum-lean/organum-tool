@@ -80,14 +80,16 @@ def attested(attestation):
             v = said[f"1.3.6.1.4.1.57264.1.{n}"]
             return v[2 + (v[1] & 127 if v[1] > 127 else 0):].decode()
         subject, = json.loads(payload)["subject"]
-        return {"check": of(9), "computer": of(11), "digest": subject["digest"]["sha256"], "repository": of(15), "account": of(17),
+        return {"check": of(9), "computer": of(11), "digest": subject["digest"].get("sha256", ""), "repository": of(15), "account": of(17),
                 "at": of(12).removeprefix(HUB), "commit": of(13), "owner": of(16).removeprefix(HUB)}
     except Exception: return None      # whatever is wrong with it, it is no signature
 
 
 @functools.lru_cache(maxsize=None)
 def verifier():
+    import logging
     from sigstore.verify import Verifier
+    logging.getLogger("sigstore").setLevel(logging.ERROR)      # it warns that it stays offline, which is what is asked of it
     return Verifier.production(offline=True)      # the keys come with the package, so nobody is asked and nobody is told
 
 
@@ -351,6 +353,8 @@ def use(p, at, yes):
             if came.setdefault(u.key, u).digest != u.digest: raise Problem(f"{k.project} uses another version of {u.key} than you would")
             gather(u)
     gather(k)
+    lean = (p.root / "lean-toolchain").read_text(encoding="utf-8").strip() if (p.root / "lean-toolchain").is_file() else toolchain()
+    if k.bundle["lean"] != lean: raise Problem(f"{m[1]} was published with {one_line(k.bundle['lean'])}, and this project is on {lean}. Both must be on the same version of Lean: ask its author to publish it again, or change this project")
     mine = used(p)
     for key, u in mine.items():      # what stays must still find the versions it was made with
         if key not in came:
@@ -469,7 +473,7 @@ def newest(at):
 
 def search(most=100):
     """The repositories that carry the label `organum`, last changed first, and how many there are."""
-    found = json.loads(fetch(f"https://api.github.com/search/repositories?q=topic:organum&sort=updated&per_page={most}"))
+    found = json.loads(fetch(f"https://api.github.com/search/repositories?q=topic:organum+fork:true&sort=updated&per_page={most}"))
     return [r["full_name"] for r in found["items"]], found["total_count"]
 
 

@@ -1,8 +1,8 @@
 # organum: work locally first
 
 A command-line tool for working on Organum entries on your own machine. You enter data, write
-claims, check everything, and push once at the end. First version; sending to Organum is
-not open yet, so `organum push` only prepares and checks the files.
+claims, check everything, and publish once you're done, in a repository of your own. Others can then
+use your work in theirs, and see whose records everything rests on.
 
 On Windows, in PowerShell:
 
@@ -39,7 +39,7 @@ Claims, and the records each rests on:
   Ponds.mean_frogs: counts
 ```
 
-**[The guide](GUIDE.md)** covers the rest: starting a paper from its claims, adding data and claims, certifying challenges, checking their answers and putting them to use, linking software, correcting mistakes, pushing,
+**[The guide](GUIDE.md)** covers the rest: starting a paper from its claims, adding data and claims, certifying challenges, checking their answers and putting them to use, linking software, correcting mistakes, publishing, using what others published,
 and what isn't switched on yet.
 
 ## Bring in your data
