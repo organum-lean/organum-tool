@@ -4,13 +4,20 @@ A command-line tool for working on Organum entries on your own machine. You ente
 claims, check everything, and push once at the end. First version; sending to Organum is
 not open yet, so `organum push` only prepares and checks the files.
 
+On Windows, in PowerShell:
+
 ```
-pip install "git+https://github.com/organum-lean/organum-tool"
+powershell -ExecutionPolicy ByPass -c "irm https://raw.githubusercontent.com/organum-lean/organum-tool/main/install.ps1 | iex"
 ```
 
-It needs [Lean](https://lean-lang.org/install/), Git and Python 3.11 or later
-([older Python](GUIDE.md#install)). The first command also
-compiles the platform's Lean program, once.
+On macOS and Linux:
+
+```
+curl -LsSf https://raw.githubusercontent.com/organum-lean/organum-tool/main/install.sh | sh
+```
+
+This also installs [Lean](https://lean-lang.org/install/) and [uv](https://docs.astral.sh/uv/) if you don't have them ([other ways](GUIDE.md#install)).
+Then open a new terminal. The first command also compiles the platform's Lean program, once.
 
 ## Try it
 

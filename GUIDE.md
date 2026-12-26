@@ -4,22 +4,31 @@ Install it, add things, check them, push once at the end. Everything happens on 
 
 ## Install
 
-You need three things first:
+One line installs the tool and what it needs, without an administrator. It leaves alone what you already have.
 
-1. [Lean](https://lean-lang.org/install/)
-2. [Git](https://git-scm.com/downloads)
-3. [Python](https://www.python.org/downloads/) 3.11 or later
+On Windows, in PowerShell:
 
-Then, in a terminal (on Windows, PowerShell):
+```
+powershell -ExecutionPolicy ByPass -c "irm https://raw.githubusercontent.com/organum-lean/organum-tool/main/install.ps1 | iex"
+```
+
+On macOS and Linux:
+
+```
+curl -LsSf https://raw.githubusercontent.com/organum-lean/organum-tool/main/install.sh | sh
+```
+
+Then open a new terminal and run `organum --help`. To update, run the same line again.
+
+**By hand.** You need [Lean](https://lean-lang.org/install/), [Git](https://git-scm.com/downloads) and [Python](https://www.python.org/downloads/) 3.11 or later. Then:
 
 ```
 pip install "git+https://github.com/organum-lean/organum-tool"
-organum --help
 ```
 
-To update, run the first line again with `--upgrade --force-reinstall`.
+To update, add `--upgrade --force-reinstall`.
 
-**If your Python is older than 3.11** (`python3 --version` tells you), or you don't want to touch it, use
+**If your Python is older than 3.11** (`python3 --version` tells you), or you don't want to touch it, do what the one line does and use
 [uv](https://docs.astral.sh/uv/getting-started/installation/) in place of `pip`. It gets its own copy of Python and
 leaves your system's alone:
 
