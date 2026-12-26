@@ -7,7 +7,7 @@ import datetime, hashlib, importlib.util, json, os, re, shutil, sys, tempfile
 from pathlib import Path
 
 from . import trust, why
-from .project import HERE, Problem, run, write
+from .project import HERE, Problem, run, short, write
 
 STANDARD = {"propext", "Classical.choice", "Quot.sound"}
 STEM = "OrganumAnswer"
@@ -120,8 +120,8 @@ def said(p, statement):
 def basis(records, asked):
     """What an answer's own statement speaks of, where the challenge names no record. A result on recorded cases is not a proof about others."""
     if asked: return ""
-    short = ", ".join(n.rsplit(".", 1)[-1] for n in records)
-    return f" (measured: true of what {short} recorded, not proved for other cases)" if records else " (rests on no record)"
+    of = ", ".join(short(n) for n in records)
+    return f" (measured: true of what {of} recorded, not proved for other cases)" if records else " (rests on no record)"
 
 
 def state(p, told, ids, index, all_here=True):
@@ -144,12 +144,11 @@ def state(p, told, ids, index, all_here=True):
 
 
 def lines(stated):
-    short = brief
     for s in stated:
-        yield f"  {short(s['name'])}: {' '.join(s['says'].split())}"
+        yield f"  {brief(s['name'])}: {' '.join(s['says'].split())}"
         yield f"    {'! ' if s['doubt'] else ''}{s['certified']}" + ("" if s["answers"] else "; no answer yet")
-        for n in s["answers"]: yield f"    answered by {short(n)}: {s['said'][n]}"
-        for n, why_ in s["refused"].items(): yield f"    ! {short(n)} doesn't count: {why_}"
+        for n in s["answers"]: yield f"    answered by {brief(n)}: {s['said'][n]}"
+        for n, why_ in s["refused"].items(): yield f"    ! {brief(n)} doesn't count: {why_}"
         for a in s["allows"]: yield f"    {a}"
         if s["corrected"]: yield f"    corrected since it was certified: {', '.join(n.rsplit('.', 1)[-1] for n in s['corrected'])}"
 
@@ -214,7 +213,7 @@ def judge(p, file, text, module, challenge, stem):
     title = challenge.rsplit(".", 1)[-1]
     full, after, added = wrapped(p, text, stem, module, title)
     no = lambda reason, seal=None: ({"ok": False, "why": reason}, full, seal)
-    if bad := text_rules(text, p.modules()): return no("Organum doesn't take such a file: " + "; ".join(bad))
+    if bad := text_rules(text, {*p.modules(), *(f"Used.{f.stem}" for f in (p.root / "used").glob("*.zip"))}): return no("Organum doesn't take such a file: " + "; ".join(bad))
     with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as d:
         d = Path(d).resolve()
         src, out = d / f"{STEM}.lean", d / f"{STEM}.olean"

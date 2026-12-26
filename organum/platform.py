@@ -7,7 +7,7 @@ from . import plugins, records
 from .project import HERE, Problem, build, run
 
 CORE = HERE / "core"
-FILES = ("Main.lean", "Shown.lean", "Entry.lean", "Trust.lean", "lakefile.toml", "lean-toolchain")
+FILES = ("Main.lean", "Shown.lean", "Entry.lean", "Trust.lean", "Shared.lean", "lakefile.toml", "lean-toolchain")
 
 
 def program():
@@ -41,6 +41,11 @@ def allowed(limits, origins):
     return says(f'"limits": {limits}, "origins": {origins}')["refusals"]
 
 
+def shared(**question):
+    """What the platform says about shared work: a publication, offers under a policy, or a library (core/Shared.lean)."""
+    return says(json.dumps(question)[1:-1])
+
+
 def says(question):
     """What the platform says about something that no log is needed for."""
     out = run([program()], HERE, input='{"log": [], ' + question + "}")
@@ -68,9 +73,9 @@ class Log:
             raise Problem(f"not allowed: {answer['error']}")
         return answer
 
-    def told(self, found, certified=()):
+    def told(self, found, certified=(), fallen=()):
         """What a reader is told about these statements, and about who certified these challenges: [name, words, whether it holds] each."""
-        out = run([program()], self.p.root, input=json.dumps({"log": self.steps, "shown": found, "asked": certified}))
+        out = run([program()], self.p.root, input=json.dumps({"log": self.steps, "shown": found, "asked": certified, "fallen": list(fallen)}))
         answer = json.loads(out.stdout or '{"error": "no answer"}')
         if "error" in answer: raise Problem(f"the platform program failed: {answer['error']} {out.stderr.strip()}")
         if len(answer["shown"]) != len(found) or len(answer["asked"]) != len(certified): raise Problem("the platform program did not understand the question")
@@ -101,7 +106,7 @@ def fingerprint(text):
 def files_hash(p):
     """One hash of everything a check depends on in the project."""
     fs = {*p.modules().values(), *(p.root / r["file"] for r in p.records), *(p.root / f for f in p.software), *plugins.files(p),
-          *(f for r in p.records for f in records.originals(p, r)), *p.root.glob("claims/*.json"), *(f for d in ("challenges", "compared", "retractions") for f in p.root.glob(f"{d}/*.json")), *p.paper_files(),
+          *(f for r in p.records for f in records.originals(p, r)), *p.root.glob("claims/*.json"), *(f for d in ("challenges", "compared", "retractions") for f in p.root.glob(f"{d}/*.json")), *p.paper_files(), *p.root.glob("used/*"), *p.root.glob("Used/*.lean"),
           *(p.root / f for f in ("organum.toml", "lakefile.toml", "lakefile.lean", "lean-toolchain"))}
     lines = [f"{f.relative_to(p.root).as_posix()} {hashlib.sha256(f.read_bytes()).hexdigest()}\n" for f in fs if f.is_file()]
     return hashlib.sha256("".join(sorted(lines)).encode()).hexdigest()[:16]

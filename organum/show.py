@@ -6,7 +6,7 @@ import json, re
 
 from . import challenges as chal
 from .platform import Log, files_hash
-from .project import Problem
+from .project import Problem, short
 
 LINK = re.compile(r"\[((?:[^\[\]]|\[[^\[\]]*\])*)\]\(organum:([^\s()]*)\)")
 CODE = re.compile(r"(```.*?(?:```|\Z)|~~~.*?(?:~~~|\Z)|`[^`\n]*`)", re.S)
@@ -43,7 +43,7 @@ def views(p, names):
     asks = {c["name"]: c for c in last["challenges"]}
     answers = {n: c for c in asks.values() for n in c["answers"]}
     ids = {**{n: r["id"] for n, r in records.items()}, **after.get("records", {})}
-    retracted, kept = set(Log(p).ask()["retracted"]), chal.saved(p)
+    retracted, kept = {*Log(p).ask()["retracted"], *last.get("fallen", {})}, chal.saved(p)
     found, certified = [], []
 
     def fact(n):
@@ -67,11 +67,11 @@ def views(p, names):
         v["rests"] = [full] if full in records else (after.get("claims", {}).get(full) or claims.get(full) or q or {"records": []})["records"]
         v["also"] = [(n, fact(n)) for n, c in claims.items() if set(c["records"]) & set(v["rests"]) and n != full and n not in (q or {}).get("answers", [])]
         out.append(v)
-    told, asked = Log(p).told(found, certified)
-    return [drawn(p, v, told, asked, claims, records, ids, after, retracted, kept) for v in out]
+    told, asked = Log(p).told(found, certified, last.get("fallen", {}))
+    return [drawn(p, v, told, asked, claims, records, ids, after, retracted, kept, last) for v in out]
 
 
-def drawn(p, v, told, asked, claims, records, ids, after, retracted, kept):
+def drawn(p, v, told, asked, claims, records, ids, after, retracted, kept, last):
     """The view as lines to draw: [mark, text, whether it is a doubt]. The title is always `Organum`."""
     state = told[v["own"]] if "own" in v else None
     lines, more = [], after.get("claims", {})
@@ -99,7 +99,7 @@ def drawn(p, v, told, asked, claims, records, ids, after, retracted, kept):
         doc = records.get(r, {}).get("doc", "")
         bad = ids.get(r) in retracted
         fixed = r in after.get("corrected", [])
-        lines.append(["!" if bad or fixed else "▪", r.rsplit(".", 1)[-1] + (", retracted" if bad else ", corrected" if fixed else ""), bad or fixed])
+        lines.append(["!" if bad or fixed else "▪", short(r) + ((", no longer stands" if r in last.get("fallen", {}) else ", retracted") if bad else ", corrected" if fixed else ""), bad or fixed])
         if doc and v["kind"] != "record": lines.append(["", doc, False])
         seen = records.get(r, {}).get("compared") if not fixed else ""
         lines.append(["", f"Compared with its source: {seen}" if seen else "Not yet compared with its source", not seen])

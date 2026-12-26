@@ -26,6 +26,32 @@ def edit(f, a, b):
     f.write_text(t.replace(a, b, 1), encoding="utf-8", newline="\n")
 
 
+# a stand-in for GitHub in a folder: its versions, its files, and signatures that are only said. Everything else is the tool as it is
+STANDIN = """
+import json, os, sys, subprocess
+from pathlib import Path
+from organum import cli, share
+hub = Path(os.environ["HUB"])
+def versions(at):
+    if not (hub / (at + ".git")).is_dir(): return None
+    out = subprocess.run(["git", "ls-remote", "--tags", str(hub / (at + ".git"))], capture_output=True, text=True).stdout
+    return sorted({int(t.rsplit("-", 1)[1]) for t in out.split() if "/organum-" in t}, reverse=True)
+def fetch(url, most=0):
+    if url == share.BLOCKLIST: return (hub / "blocklist.txt").read_bytes() if (hub / "blocklist.txt").is_file() else None
+    if "/search/" in url:
+        names = [f.relative_to(hub).as_posix()[:-4] for f in sorted(hub.glob("*/*.git"))]
+        return json.dumps({"items": [{"full_name": n} for n in names], "total_count": len(names)}).encode()
+    at, n = url.removeprefix(share.HUB).split("/releases/download/organum-")
+    f = hub / at / (n.split("/")[0] + ".zip")
+    return f.read_bytes() if f.is_file() else None
+share.versions, share.fetch, share.attested = versions, fetch, lambda a: json.loads(a)
+if os.environ.get("SAYS"):
+    says = iter(os.environ["SAYS"].split("|"))
+    for s in (sys.stdin, sys.stdout): s.isatty = lambda: True
+    cli.input = share.input = lambda q: (print(q), next(says))[1]
+"""
+
+
 with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as d:
     expect("new", tool("new", "Ponds", "--submitter", "1111111111", "--called", "tester", cwd=d), 0, "Started")
     P = Path(d) / "Ponds"
@@ -775,6 +801,180 @@ with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as d:
     expect("none at all", (int((P / ".organum/outbox/Organum/PondsDataCounts.lean").exists()), ""), 0)
     expect("from an untouched project too", tool("remove", "--example", cwd=R), 0, "took the example out")
     expect("which is then empty", tool("check", cwd=R), 0)
+
+with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as d:
+    # publishing, finding, using and taking back, with a folder in place of GitHub
+    import base64, hashlib, io, zipfile
+    D = Path(d).resolve()
+    H = D / "hub"
+    H.mkdir()
+    (H / "blocklist.txt").write_text("# numbers\n999\n", encoding="utf-8")
+    (D / "gitconfig").write_text(f'[url "{H.as_uri()}/"]\n\tpushInsteadOf = https://github.com/\n[user]\n\tname = t\n\temail = t@example.org\n[init]\n\tdefaultBranch = main\n', encoding="utf-8")
+    os.environ.update(HUB=str(H), GIT_CONFIG_GLOBAL=str(D / "gitconfig"), ORGANUM_ME=str(D / "me.toml"))
+    def there(*args, cwd, says="", run="cli.main()"):
+        out = subprocess.run([sys.executable, "-c", STANDIN + run, *args], cwd=cwd, capture_output=True, text=True, encoding="utf-8", env={**os.environ, "SAYS": says})
+        return out.returncode, out.stdout + out.stderr
+    def git(*a, cwd): return subprocess.run(["git", *a], cwd=cwd, capture_output=True, text=True, encoding="utf-8", check=True).stdout
+    def commit(P): git("add", "-A", cwd=P); git("commit", "-qm", "work", cwd=P)
+    def project(owner, name, number, called, extra=""):
+        """A project in its author's own folder and on the stand-in, with one record and two claims."""
+        (D / owner).mkdir(exist_ok=True)
+        there("new", name, "--submitter", number, "--called", called, cwd=D / owner)
+        P = D / owner / name
+        edit(P / "organum.toml", " (made-up example)", "")
+        there("record", "--unseen", cwd=P)
+        if extra: edit(P / name / "Claims.lean", f"end Organum.{name}", extra + f"\nend Organum.{name}")
+        at = f"{owner}/{name.lower()}"
+        subprocess.run(["git", "init", "-q", "--bare", str(H / (at + ".git"))], check=True)
+        git("init", "-q", cwd=P); git("remote", "add", "origin", f"https://github.com/{at}.git", cwd=P); commit(P)
+        return P
+    YES = "CC-BY-4.0|yes|yes|yes|yes"
+    PATHS = "import sys\nfrom organum import share\nfrom organum.project import Problem\ntry: share.main(sys.argv[1:])\nexcept Problem as e: print(e); sys.exit(1)"
+    def signed(raw, at, **other):
+        """The file as the last step on GitHub puts it there."""
+        facts = {"check": CHECK, "computer": "github-hosted", "digest": hashlib.sha256(raw).hexdigest(), "repository": str(sum(at.encode())), "account": at.split("/")[0] + "-id",
+                 "at": at, "commit": "c" * 40, "owner": at.split("/")[0], **other}
+        z = io.BytesIO()
+        with zipfile.ZipFile(z, "w") as f: f.writestr("bundle.json", raw); f.writestr("attestation.json", json.dumps(facts))
+        return z.getvalue()
+    def github(at, version, change=None, **other):
+        """What the workflow does with a version, step by step. `change` alters the file between the first computer and the second."""
+        W = D / "work" / f"{at.replace('/', '-')}-{version}-{len(list(D.glob('work/*')))}"
+        git("clone", "-q", "--branch", f"organum-{version}", str(H / (at + ".git")), str(W), cwd=D)
+        for step in (lambda: there("check", cwd=W), lambda: there("make", str(W / "made.json"), cwd=W, run=PATHS)):
+            if (got := step())[0]: return got
+        if change: change(W / "made.json")
+        got = there("inspect", str(W / "made.json"), str(W / "bundle.json"), cwd=D, run=PATHS)
+        if not got[0]: (H / at).mkdir(exist_ok=True); (H / at / f"{version}.zip").write_bytes(signed((W / "bundle.json").read_bytes(), at, **other))
+        return got
+    from organum import share
+    CHECK, PONDS, RAIN = share.CHECKS[-1], "Ponds_1111111111", "Rain_2222222222"
+
+    P = project("ann", "Ponds", "1111111111", "Ann Lee", """/-- find a number of frogs above a limit. -/
+def Many (n : Nat) : Prop := 5 < n
+
+/-- a pond is wet or dry. -/
+inductive Pond where
+  | wet (mm : Nat)
+  | dry
+  deriving Repr, DecidableEq
+""")
+    expect("publish needs a check", there("publish", cwd=P, says=YES), 1, "organum check")
+    expect("the project checks", tool("check", cwd=P), 0)
+    expect("work must be committed", there("publish", cwd=P, says=YES), 1, "commit your work first", "lake-manifest.json")
+    commit(P)
+    expect("an AI does not publish", there("publish", cwd=P), 1, "only a person publishes")
+    expect("somebody else's data", there("publish", cwd=P, says="CC-BY-4.0|no|yes|yes|yes"), 1, "right to share")
+    expect("records about people", there("publish", cwd=P, says="CC-BY-4.0|yes|no|yes|yes"), 1, "individual person")
+    expect("a closed topic", there("publish", cwd=P, says="CC-BY-4.0|yes|yes|no|yes"), 1, "closed topics")
+    expect("a change of mind", there("publish", cwd=P, says="CC-BY-4.0|yes|yes|yes|no"), 1, "nothing was published")
+    expect("and nothing was", (len(git("ls-remote", "--tags", str(H / "ann/ponds.git"), cwd=D)), ""), 0)
+    expect("published", there("publish", cwd=P, says=YES), 0, "version 1", "public log for good", "number 1111111111", "version 1 is sent")
+    expect("Organum's check passes on it", github("ann/ponds", 1), 0)
+    expect("a second version", there("publish", cwd=P, says=YES), 0, "version 2 is sent")
+
+    expect("an AI is not shown a stranger's words", there("find", "--published", "frogs", cwd=D), 0, "1 more project matches", "A person can see")
+    expect("a person is", there("find", "--published", "frogs", cwd=D, says="-"), 0, "Ponds by Ann Lee (number 1111111111, GitHub account ann)", "organum use ann/ponds", "claim mean_frogs")
+    expect("nothing matches", there("find", "--published", "granite", cwd=D, says="-"), 0, "nothing published matches")
+
+    # another person builds on it
+    R = project("ben", "Rain", "2222222222", "Ben")
+    expect("an AI does not choose", there("use", "ann/ponds", cwd=R), 1, "only a person says whose work")
+    expect("no", there("use", "ann/ponds", cwd=R, says="no"), 1, "nothing was taken in")
+    expect("and nothing is", (int((R / "used").exists() or (R / "Used").exists()), ""), 0)
+    expect("in use", there("use", "ann/ponds", cwd=R, says="yes"), 0, "five frogs were heard", f"import Used.{PONDS}")
+    claims = R / "Rain/Claims.lean"
+    edit(claims, "import Rain.Data.Counts", f"import Rain.Data.Counts\nimport Used.{PONDS}")
+    edit(claims, "end Organum.Rain", f"""/-- find a number of frogs that was heard at once. -/
+def Heard (n : Nat) : Prop := 6 < n
+
+/-- whose records may show it. -/
+def Heard_people : List String := ["1111111111"]
+
+/-- Ann's mean is below six, and her ponds have a type to work with. -/
+theorem below : {PONDS}.mean {PONDS}.frogs < 6 ∧ {PONDS}.Pond.dry ≠ .wet 3 := by
+  rw [{PONDS}.mean_frogs]; decide +kernel
+
+end Organum.Rain""")
+    expect("both projects have a record called counts", there("check", cwd=R), 0, "used      Ponds by Ann Lee", "Rain.below: counts (Ponds, by 1111111111)", "Rain.mean_frogs: counts\n")
+    ans = D / "ans.lean"
+    ans.write_text(f"import Used.{PONDS}\ntheorem answer : Heard ((({PONDS}.counts.value.map (·.frogs)).max?).getD 0) := by unfold Heard; decide +kernel\n", encoding="utf-8")
+    expect("Ann's records are asked for", there("certify", "Heard", "--ai", "Robot", cwd=R), 0, "1111111111 (Ann Lee)")
+    expect("and count as hers", there("answer", "Heard", str(ans), cwd=R), 0, "accepted", "counts (Ponds, by 1111111111)")
+    own = D / "own.lean"
+    own.write_text("import Rain.Data.Counts\ntheorem answer : Heard (((counts.value.map (·.frogs)).max?).getD 0) := by unfold Heard; decide +kernel\n", encoding="utf-8")
+    expect("the person's own don't", there("answer", "Heard", str(own), cwd=R), 1, "entered by 2222222222")
+    expect("the statement is shown", there("check", cwd=R), 0) ; expect("with whose record", there("show", "below", cwd=R), 0, "counts (Ponds, by 1111111111)", "✓ Proved")
+
+    # work on work on work
+    commit(R)
+    expect("Ben publishes too", there("publish", cwd=R, says=YES), 0, "version 1 is sent")
+    expect("it passes with Ann's inside", github("ben/rain", 1), 0)
+    S = project("cat", "Snow", "3333333333", "Cat")
+    expect("both authors are asked about", there("use", "ben/rain", cwd=S, says="yes|no"), 1, "nothing was taken in")
+    expect("and both come in", there("use", "ben/rain", cwd=S, says="yes|yes"), 0, "Rain is in this project")
+    edit(S / "Snow/Claims.lean", "import Snow.Data.Counts", f"import Snow.Data.Counts\nimport Used.{RAIN}")
+    edit(S / "Snow/Claims.lean", "end Organum.Snow", f"/-- the same. -/\ntheorem again : {PONDS}.mean {PONDS}.frogs < 6 := {RAIN}.below.1\n\nend Organum.Snow")
+    expect("a claim on a claim on a record", there("check", cwd=S), 0, "Snow.again: counts (Ponds, by 1111111111)")
+
+    # what the author says later
+    tool("retract", "counts", "--reason", "the ear was wrong", cwd=P); tool("check", cwd=P); commit(P)
+    expect("Ann publishes that it was wrong", there("publish", cwd=P, says=YES), 0, "version 3 is sent")
+    expect("which passes", github("ann/ponds", 3), 0)
+    expect("Ben hears of it", there("use", cwd=R), 0, "a newer version is there", "counts: its author says it is wrong: the ear was wrong")
+    expect("and his claim is marked", there("check", cwd=R), 0, "! Rain.below rests on counts (Ponds, by 1111111111), which no longer stands: its author said it is wrong")
+    expect("without a check mark", there("show", "below", cwd=R), 0, "Rests on a record that was retracted", "no longer stands")
+    (R / "Rain/Answers/Ans.lean").unlink()
+    expect("no new answer on it", there("answer", "Heard", str(ans), cwd=R), 1, "no longer stands")
+    shutil.rmtree(H / "ann/ponds.git"); shutil.move(H / "ann/ponds", H / "ann/gone")
+    expect("Ann deletes everything", there("use", cwd=S), 0, "gone: ann/ponds doesn't publish it any more")
+    expect("Cat's claim lost its ground, and still builds", there("check", cwd=S), 0, "! Snow.again rests on counts (Ponds, by 1111111111), which no longer stands: ann/ponds doesn't")
+    expect("needed by Ben's work", there("remove", PONDS, cwd=S), 1, f"{RAIN} needs it")
+    expect("imported", there("remove", RAIN, cwd=S), 1, "Snow/Claims.lean imports it")
+
+    # files that must be refused. Each is what a dishonest author could put there
+    subprocess.run(["git", "init", "-q", "--bare", str(H / "eve/ponds.git")], check=True)
+    good = zipfile.ZipFile(H / "ann/gone/1.zip").read("bundle.json")
+    shutil.copytree(P, D / "eve"); git("tag", "-d", "organum-3", cwd=D / "eve"); git("push", "-q", str(H / "eve/ponds.git"), "HEAD", "organum-1", cwd=D / "eve")
+    (H / "eve/ponds").mkdir()
+    T = project("dan", "Test", "4444444444", "Dan")
+    def offered(data): (H / "eve/ponds/1.zip").write_bytes(data); return there("use", "eve/ponds", cwd=T, says="yes|yes")
+    expect("another check than ours", offered(signed(good, "eve/ponds", check=CHECK.replace("check-1", "main"))), 1, "another check than Organum's own")
+    expect("our check on a computer of theirs", offered(signed(good, "eve/ponds", computer="self-hosted")), 1, "GitHub's own computers")
+    expect("another file than the one checked", offered(signed(good, "eve/ponds", digest="0" * 64)), 1, "not the file that was checked")
+    expect("a blocked repository", offered(signed(good, "eve/ponds", repository="999")), 1, "Organum blocks this repository")
+    (H / "blocklist.txt").rename(H / "away")
+    expect("no blocklist, nothing new", offered(signed(good, "eve/ponds")), 1, "blocklist could not be read")
+    (H / "away").rename(H / "blocklist.txt")
+    expect("no published file at all", offered(b"hello"), 1, "not a file that Organum's check published")
+    from organum.share import attested
+    expect("a signature that is none", (0, str(attested(b"{}"))), 0, "None")
+    expect("nothing came in", (int((T / "Used").exists()), ""), 0)
+    expect("the first account to show a number", offered(signed(good, "ann/ponds")), 0)
+    expect("another account with the same number", offered(signed(good, "eve/ponds")), 1, "belongs to another account")
+
+    # and what the check itself must refuse, whatever the first computer hands over
+    def handed(change):
+        b = json.loads(good); b.pop("listing"); change(b)
+        (D / "made.json").write_text(json.dumps(b), encoding="utf-8")
+        return there("inspect", str(D / "made.json"), str(D / "out.json"), cwd=D, run=PATHS)
+    def data(a, b): return lambda x: x.update(data=re.sub(a, b, x["data"], count=1))
+    expect("the honest one", handed(lambda b: None), 0)
+    expect("no declarations", handed(lambda b: b.update(declared={})), 1, "has not made the declarations")
+    expect("not free to share", handed(lambda b: b["declared"].update(mayShare=False)), 1, "right to share")
+    expect("records under somebody else's number", handed(lambda b: b.update(data=b["data"].replace('"strVal":"1111111111"', '"strVal":"5555555555"'))), 1, "somebody else's number")
+    expect("a changed figure under an old proof", handed(data(r'"natVal":"7"', '"natVal":"8"')), 1, "Lean does not accept it")
+    expect("names that aren't theirs", handed(lambda b: b.update(data=b["data"].replace(PONDS, "Rain_2222222222"))), 1, "Lean does not accept it", "is outside")
+    expect("another Lean", handed(lambda b: b.update(lean="somebody/lean4:v4.37.0-rc2")), 1, "it was made with somebody/lean4")
+    expect("somebody else's work, unsigned", handed(lambda b: b["used"].update({RAIN: base64.b64encode(signed(zipfile.ZipFile(H / "ben/rain/1.zip").read("bundle.json"), "ben/rain", check="mine")).decode()})), 1, "another check than Organum's own")
+    expect("nothing in it", handed(lambda b: b.update(data="{}")), 1, "there is nothing in it")
+
+    # what is in use can't be changed by hand
+    (R / "Used/Mine.lean").write_text("axiom no : False\n", encoding="utf-8")
+    expect("a file among them", there("check", cwd=R), 1, "not written by `organum use`")
+    (R / "Used/Mine.lean").unlink()
+    edit(R / f"used/{PONDS}.data", '"natVal":"7"', '"natVal":"9"')
+    expect("other data", there("check", cwd=R), 1, "is not what Ponds_1111111111 says")
 
 print("all passed" if not fails else f"{fails} failed")
 sys.exit(bool(fails))

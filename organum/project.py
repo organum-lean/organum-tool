@@ -5,7 +5,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 
 
-OWN = {"new", "record", "retract", "remove", "check", "log", "push", "claims", "freeze", "page", "certify", "answer", "compare", "find", "show", "enter", "ai", "who"}      # commands no plugin can replace
+OWN = {"new", "record", "retract", "remove", "check", "log", "push", "claims", "freeze", "page", "certify", "answer", "compare", "find", "show", "enter", "ai", "who", "publish", "use"}      # commands no plugin can replace
 
 
 class Problem(Exception):
@@ -26,9 +26,12 @@ class Project:
         self.name = t.get("name", "")
         if not re.fullmatch(r"[A-Z]\w*", self.name):
             raise Problem("organum.toml: `name` must be a capitalised word, such as \"Ponds\"")
+        if self.name == "Used": raise Problem("organum.toml: `Used` is the folder for other people's work. Give the project another name")
         self.submitter = t.get("submitter", "")         # the tag every record carries, such as 4827105936
         self.who = t.get("called") or self.submitter    # the name people read; it proves nothing
         self.known = {**t.get("people", {}), self.submitter: self.who} if self.who != self.submitter else dict(t.get("people", {}))      # names for tags, for reading
+        try: self.known = {n: x["called"] for n, x in json.loads((self.root / "used" / "packages.json").read_text(encoding="utf-8"))["people"].items()} | self.known
+        except (OSError, ValueError, KeyError): pass
         self.lean = t.get("lean", [self.name])          # the project's Lean libraries
         self.software = t.get("software", [])           # Python files that use `follows`
         self.records = t.get("records", [])
@@ -81,6 +84,12 @@ class Project:
     def label(self, declaration):
         """A name as people see it outside the project: person/project/name."""
         return f"{self.who.lower()}/{self.name.lower()}/{declaration.removeprefix('Organum.').removeprefix(self.name + '.')}"
+
+
+def short(name):
+    """The last part of a declaration's name, and whose it is if it was published by somebody else."""
+    m = re.match(r"Organum\.(\w+)_([1-9]\d{9})\.", name)
+    return name.rsplit(".", 1)[-1] + (f" ({m[1]}, by {m[2]})" if m else "")
 
 
 def find_lean():

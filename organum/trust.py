@@ -32,13 +32,15 @@ def limits(p, index, challenges):
 
 def origins(p, found):
     """Who entered each record, and where it was fetched, as far as somebody checked it: the tool, for this project's own
-    records, and Organum's check, for those in Organum. What another file says about itself is no proof."""
-    own, out = p.modules(), []
+    records, and Organum's check, for those in Organum and those that people published. What another file says about itself is no proof."""
+    from . import share      # which is above this file
+    own, out, theirs = p.modules(), [], share.used(p)
     for r in found["records"]:
         shared = r["module"] not in own and (p.root / ".lake" / "packages" / "organum" / (r["module"].replace(".", "/") + ".lean")).is_file()
-        known = shared or r["module"] in own and r["submitter"] == p.submitter
+        by = theirs.get((r["module"] or "").removeprefix("Used."))      # only its own number: the account behind it was shown to the person
+        known = shared or r["module"] in own and r["submitter"] == p.submitter or by and r["submitter"] == by.number
         route = r["route"] or ""
-        out.append({"record": r["name"].removeprefix("Organum."), "who": r["submitter"] if known else None, "source": route.removeprefix("fetch:") if known and route.startswith("fetch:") else None})
+        out.append({"record": r["name"].removeprefix("Organum."), "who": r["submitter"] if known else None, "source": route.removeprefix("fetch:") if known and not by and route.startswith("fetch:") else None})
     return out + [{"record": n.removeprefix("Organum.") + " (made without being entered)", "who": None, "source": None} for n in found["made"]]
 
 

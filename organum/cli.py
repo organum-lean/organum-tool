@@ -8,7 +8,9 @@
   organum ai               the AI you connected, to read papers and pictures for you
   organum compare NAME     say that you compared a record with its source
   organum retract NAME     say that a record is wrong, where readers of the project see it
-  organum find [WORDS]     what is known here: claims, records, words and challenges that match
+  organum find [WORDS]     what is known here: claims, records, words and challenges that match;
+                           with --published, what others published that passed Organum's check
+  organum use OWNER/NAME   use what somebody published, in your own work; without a name, see whether anything in use changed
   organum show NAME        one statement: whether it holds, who certified what it answers, and the records it rests on
   organum claims           the claims of the paper, how each is tested and where it stands
   organum freeze CLAIM     save a claim as it is, just before its test runs
@@ -19,19 +21,20 @@
   organum page             the last check as one page to read: what is claimed, and what it rests on
   organum remove NAME      take a record out of the project; with --example, the example a new project starts with
   organum log              what has been done here (private unless you publish it)
+  organum publish          publish the project in your own repository on GitHub, where Organum's check runs and GitHub signs that it passed
   organum push             put the project in Organum's form and run Organum's own checks on it
 
 A project can add its own commands, file readers and languages: see "Plug-ins" in the guide,
 https://github.com/organum-lean/organum-tool/blob/main/GUIDE.md
 
-Everything stays on your machine; sending to Organum is not open yet.
+Everything stays on your machine until you type `organum publish`.
 """
 import argparse, datetime, difflib, json, re, sys
 from pathlib import Path
 
-from . import again, ai, before as bef, challenges as chal, claims as cl, entering as ent, me, page as pg, plugins, records as rec, sentences, software, trust, why
+from . import again, ai, before as bef, challenges as chal, claims as cl, entering as ent, me, page as pg, plugins, records as rec, sentences, share, software, trust, why
 from .platform import Log, describe, files_hash, fingerprint, organum
-from .project import Problem, Project, build, find_lean, write
+from .project import Problem, Project, build, find_lean, short as whose, write
 from .push import prepare
 from . import show as showing
 from .template import example, template, without_example
@@ -226,6 +229,7 @@ def remove(a):
     p = Project()
     if a.example:
         print("took the example out: " + ", ".join(without_example(p)) + ". What you added yourself is as it was"); return
+    if a.name and share.KEY.fullmatch(a.name): share.leave(p, a.name); print(f"took {a.name} out of the project"); return
     if not a.name: raise Problem("say which record: organum remove NAME. For the example: organum remove --example")
     if a.name in ent.waiting(p) and not any(r.get("name") == a.name for r in p.records):
         r = ent.draft(p, a.name); ent.drop(p, a.name)
@@ -243,6 +247,8 @@ def check(a):
         bad = rec.stale(p)
         if bad: raise Problem("\n".join(bad) + "\nrun `organum record`")
         if p.records: print(f"✓ data      {len(p.records)} records match their files")
+        theirs = share.used(p)
+        for k in theirs.values(): print(f"✓ used      {k.project} by {k.by()}, signed and unchanged")
         entries = organum() / "scripts" / "Entries.lean"
         build(p.root, why.explain, lambda out: again.report(p, out, entries, lambda index: record_ids(p, index)[0], after))
         index = p.index(entries)
@@ -273,6 +279,7 @@ def check(a):
     for i, note in told_of.items():
         if i in log.entered() and i not in log.ask()["retracted"]: log.do({"retract": {"id": i, "reason": note["reason"]}})
     seen = {n: rec.compared_by(c) for n, i in by_name.items() if (c := rec.notes(p, "compared").get(i))}
+    lost = share.fallen(p, {r for c in claims for r in c["records"]})
     results, loose = [], []
     if p.software or p.links:
         try: loose = software.load(p); results = software.compare(p, index)
@@ -286,7 +293,7 @@ def check(a):
     if left := ent.waiting(p): print(f"  not entered yet: {', '.join(left)} (organum enter NAME)")
     if a.claims or len(claims) <= 12:
         print("\nClaims, and the records each rests on:")
-        for c in claims: print(f"  {c['name'].removeprefix('Organum.')}: {', '.join(r.rsplit('.', 1)[-1] for r in c['records']) or 'no record'}")
+        for c in claims: print(f"  {c['name'].removeprefix('Organum.')}: {', '.join(whose(r) for r in c['records']) or 'no record'}")
     loose_figures = cl.typed(told, claims, stated)
     if loose_figures:
         print(f"\n! {again.count(len(loose_figures), 'claim has', 'claims have')} figures or text but no record: {again.names(loose_figures, 6)}. That's fine for mathematics and made-up examples.\n"
@@ -298,6 +305,9 @@ def check(a):
     if asked: print("\nChallenges:\n" + "\n".join(chal.lines(asked)))
     if p.before: print("\nAnswers put to use:\n" + "\n".join(bef.used(p, asked)))
     if stated: print("\n" + cl.tree(stated))
+    for c in claims:
+        for r in c["records"]:
+            if r in lost: print(f"! {c['name'].removeprefix('Organum.')} rests on {whose(r)}, which no longer stands: {lost[r]}")
     for claim, i in answer["flagged"]: print(f"! {claim} rests on {i}, which was retracted")
     # for commands the project adds; the tool never reads it
     mods = p.modules()
@@ -306,7 +316,10 @@ def check(a):
     write(p.last_check, json.dumps({
         "passed": ok, "files": hashed,
         "claims": [{"name": c["name"], "records": c["records"], "words": c.get("words", []), "typed": c["name"] in loose_figures, **{k: told.get(c["name"], {}).get(k, "") for k in ("doc", "says")}} for c in claims],
-        "records": [{"name": n, "id": i, "doc": told.get(n, {}).get("doc", ""), "compared": seen.get(n, "")} for n, i in by_name.items()],
+        "records": [{"name": n, "id": i, "doc": told.get(n, {}).get("doc", ""), "compared": seen.get(n, "")} for n, i in by_name.items()]
+                   + [{"name": d["name"], "id": d["name"], "doc": share.one_line(k.bundle["words"].get(d["name"], "")), "compared": ""} for k in theirs.values() for d in k.bundle["listing"]
+                      if d["kind"] == "record" and any(d["name"] in c["records"] for c in claims)],
+        "fallen": lost,
         "words": [{"name": n, "doc": told.get(n, {}).get("doc", ""), "lean": t} for n, t in lines.items()],
         "stated": stated, "challenges": asked, "sentences": said, "retracted": sorted({i for _, i in answer["flagged"]}), "retractions": [rec.retracted_as(t) for t in told_of.values()],
         "software": [{"text": r["text"], "agrees": r["ok"]} for r in results]}, indent=1, ensure_ascii=False) + "\n")
@@ -321,12 +334,38 @@ def built(p):
     return index, cl.read(p, index)[1]
 
 
+def person_says(question):
+    return input(question + '? Type "yes": ').strip().lower() == "yes"
+
+
+def at_terminal(what):
+    if not sys.stdin.isatty(): raise Problem(f"only a person {what}. Run this in a terminal of your own")
+
+
+def publish(a):
+    at_terminal("publishes")
+    p = Project()
+    if example(p): raise Problem("the frog example of a new project is still here, and it isn't your work. Take it out with `organum remove --example`, then `organum check`")
+    share.publish(p, lambda q, old: input(f"{q} [{old}]: ").strip() or old, person_says)
+
+
+def use(a):
+    p = Project()
+    if not a.project: print("\n".join(share.refresh(p))); return
+    def yes(question): at_terminal("says whose work this project uses"); return person_says(question)
+    share.use(p, a.project, yes)
+
+
 def find(a):
     """What the last check found that matches, best first."""
+    if a.published:
+        try: allowed = share.notes(Project())["people"]
+        except Problem: allowed = {}
+        print("\n".join(share.find([w.lower() for w in a.words], allowed, sys.stdin.isatty() and sys.stdout.isatty()))); return
     p = Project()
     if not p.last_check.is_file(): raise Problem("no finished check to look in. Run `organum check` first")
     last, wanted = json.loads(p.last_check.read_text(encoding="utf-8")), [w.lower() for w in a.words]
-    rows = ([("claim", c["name"], c["doc"], [c["says"], "rests on: " + (", ".join(r.rsplit(".", 1)[-1] for r in c["records"]) or "no record")]) for c in last["claims"]]
+    rows = ([("claim", c["name"], c["doc"], [c["says"], "rests on: " + (", ".join(whose(r) for r in c["records"]) or "no record")]) for c in last["claims"]]
             + [("challenge", c["name"], c["says"], [c["certified"]]) for c in last["challenges"]]
             + [("record", r["name"], r["doc"], [r["id"]]) for r in last["records"]]
             + [("word", w["name"], w["doc"], []) for w in last["words"] if w["name"] not in {c["name"] for c in last["challenges"]}])
@@ -423,6 +462,8 @@ def answer(a):
     gone = {*Log(p).ask()["retracted"], *rec.notes(p, "retractions")}
     if r["ok"] and (old := sorted({n.rsplit(".", 1)[-1] for x in r["answers"] for n in x["records"] if by_name.get(n) in gone})):
         r = {"ok": False, "why": f"it rests on {', '.join(old)}, which was retracted"}
+    if r["ok"] and (old := share.fallen(p, {n for x in r["answers"] for n in x["records"]})):
+        r = {"ok": False, "why": "; ".join(f"it rests on {whose(n)}, which no longer stands: {w}" for n, w in old.items())}
     if seal is False: print("! compiled without a sealed-off space, which this computer doesn't offer. That matters only for a file from someone you don't trust.")
     if not r["ok"]:
         print(f"✗ refused: {r['why']}")
@@ -440,7 +481,7 @@ def answer(a):
     for x in r["answers"]:
         print(f"✓ accepted: {chal.said(p, x['says'])}")
         if x["defined"]: print(f"  ! the answer itself defines {', '.join(n.rsplit('.', 1)[-1] for n in x['defined'])}. Read what that means")
-        print(f"  rests on: {', '.join(n.rsplit('.', 1)[-1] for n in x['records']) or 'no record'}")
+        print(f"  rests on: {', '.join(whose(n) for n in x['records']) or 'no record'}")
         if not ch["records"] and x["about"]: print("  measured: this is true of what was recorded there. It isn't proved for other cases")
         elif not ch["records"]: print("  ! If the challenge is about results, this shows nothing about them: no source is kept for its data")
     if chal.doubt(kept[full]): print(f"  ! the challenge was {chal.certifier(kept[full])}")
@@ -471,6 +512,7 @@ def push(a):
     shown = sorted((picked | told) - public)
     answer = log.ask({"push": {"files": files_hash(p), "records": used, "shown": shown}})      # nothing is kept
     if example(p): raise Problem("the frog example of a new project is still here, and it isn't your work. Take it out with `organum remove --example`, then `organum check`")
+    if share.used(p): raise Problem("this project uses what others published, and Organum's own repository can't take that yet. `organum publish` can")
     print("Preparing a push and running Organum's own checks on it ...", flush=True)
     where = {r["id"]: r["name"] for r in (json.loads(p.last_check.read_text(encoding="utf-8"))["records"] if p.last_check.is_file() else [])}
     wrong = [(where[v["id"]], v["reason"]) for i, (k, v) in enumerate(acts) if i in told and v["id"] in where]
@@ -521,7 +563,9 @@ def main():
     c.add_argument("--command", dest="command_", help="a program that reads a question on standard input and prints the answer"); c.add_argument("--address", help="an address that speaks the common chat format, ending in /chat/completions")
     c.add_argument("--model", help="which AI it is; records name it"); c.add_argument("--key", metavar="VARIABLE", help="the name of the environment variable that holds your key, never the key")
     c = sub.add_parser("who"); c.add_argument("number", nargs="?"); c.add_argument("--called", metavar="NAME", help="the name people see beside your work"); c.set_defaults(run=who)
-    c = sub.add_parser("find"); c.add_argument("words", nargs="*"); c.set_defaults(run=find)
+    c = sub.add_parser("find"); c.add_argument("words", nargs="*"); c.add_argument("--published", action="store_true", help="look through what others published"); c.set_defaults(run=find)
+    c = sub.add_parser("use"); c.add_argument("project", nargs="?", metavar="OWNER/NAME"); c.set_defaults(run=use)
+    c = sub.add_parser("publish"); c.set_defaults(run=publish)
     c = sub.add_parser("show"); c.add_argument("names", nargs="*"); c.set_defaults(run=show_statement)
     c.add_argument("--json", action="store_true", help="for a program that draws it"); c.add_argument("--text", action="store_true", help="read an answer in Markdown and check its links to statements")
     c = sub.add_parser("claims"); c.set_defaults(run=claims)

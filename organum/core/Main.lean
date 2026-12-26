@@ -2,6 +2,7 @@ import Organum.Platform
 import Shown
 import Entry
 import Trust
+import Shared
 import Lean.Data.Json
 open Lean Organum Organum.Platform
 
@@ -13,7 +14,10 @@ Output: `{"error": why}`, or the log's reading: `published`, `retracted`, `flagg
 and `lean`, the public steps written as Lean. With `"shown": [found, ...]` or `"asked": [[ai or null, same], ...]` in the
 question, also what a reader is told about each, in `shown` and `asked`: a name, the words, and whether it holds.
 With `"drafts": [draft, ...]`, what the record of each says about how it came in, and why it may not be entered yet (or null).
-With `"limits"` and `"origins"`, in `refusals`, why an answer that rests on these records is refused. -/
+With `"limits"` and `"origins"`, in `refusals`, why an answer that rests on these records is refused.
+With `"publication"`, why it may not be published; with `"policy"` and `"offers"`, for each, why nobody may use it and why this person may not.
+With `"library"`, the records in `"rests"` that no longer stand, and the library after the removals in `"removals"`, or why one is refused.
+Every `shown` counts the records in `"fallen"` as gone too. -/
 
 deriving instance ToJson, FromJson for Action
 deriving instance ToJson, FromJson for Step
@@ -25,6 +29,45 @@ deriving instance ToJson, FromJson for Looked
 deriving instance ToJson, FromJson for Draft
 deriving instance ToJson, FromJson for Origin
 deriving instance ToJson, FromJson for Limits
+deriving instance ToJson, FromJson for Certificate
+deriving instance ToJson, FromJson for Intake
+deriving instance ToJson, FromJson for Declared
+deriving instance ToJson, FromJson for Publication
+deriving instance ToJson, FromJson for Attestation
+deriving instance ToJson, FromJson for Offer
+deriving instance ToJson, FromJson for Policy
+deriving instance ToJson, FromJson for Item
+deriving instance ToJson, FromJson for Ground
+deriving instance ToJson, FromJson for Removal
+deriving instance ToJson, FromJson for Notice
+deriving instance ToJson, FromJson for Library
+
+/-- one removal, with who asks for it and when. -/
+structure Taking where
+  who : String
+  time : String
+  name : String
+  how : Removal
+  deriving ToJson, FromJson
+
+/-- what is asked under this name, if it is. -/
+def given [FromJson α] (j : Json) (name : String) : Except String (Option α) :=
+  match j.getObjVal? name with
+  | .ok v => some <$> fromJson? v
+  | .error _ => pure none
+
+/-- the answers about shared work. -/
+def sharing (j : Json) : Except String (List (String × Json)) := do
+  let mut out := []
+  if let some c ← given (α := Publication) j "publication" then out := out ++ [("unpublished", toJson c.refusal)]
+  if let some p ← given (α := Policy) j "policy" then
+    let offers ← j.getObjValAs? (Array Offer) "offers"
+    out := out ++ [("unused", toJson (offers.map fun o => #[toJson (p.doubt o), toJson (p.refusal o)]))]
+  if let some l ← given (α := Library) j "library" then
+    let removals := (← given (α := Array Taking) j "removals").getD #[]
+    let l ← removals.toList.foldlM (fun l t => l.remove t.who t.time t.name t.how) l
+    out := out ++ [("library", toJson l), ("fallen", toJson (l.fallen ((← given j "rests").getD [])))]
+  return out
 
 def answer (input : String) : Except String Json := do
   let j ← Json.parse input
@@ -42,8 +85,9 @@ def answer (input : String) : Except String Json := do
       let origins ← j.getObjValAs? (Array Origin) "origins"
       pure (limits.refusals origins.toList)
     | .error _ => pure []
-  return Json.mkObj [("refusals", toJson refusals), ("drafts", toJson (drafts.map fun d => Json.arr #[d.told, toJson d.refusal])),
-    ("shown", toJson (found.map fun f => let s := shown (retracted l) f; Json.arr #[toJson s, s.words, s.holds])),
+  let fallen := (j.getObjValAs? (List String) "fallen").toOption.getD []
+  return Json.mkObj <| (← sharing j) ++ [("refusals", toJson refusals), ("drafts", toJson (drafts.map fun d => Json.arr #[d.told, toJson d.refusal])),
+    ("shown", toJson (found.map fun f => let s := shown (retracted l ++ fallen) f; Json.arr #[toJson s, s.words, s.holds])),
     ("asked", toJson (certified.map fun (ai, same) => let a := asked ai same; Json.arr #[toJson a, a.words, decide (a = Asked.person)])),
     ("published", toJson (published l)), ("retracted", toJson (retracted l)),
     ("flagged", toJson (flagged l)), ("length", toJson l.length),

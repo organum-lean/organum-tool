@@ -3,7 +3,7 @@ which words a claim defines for itself, since a true proof can still mislead the
 import html, json
 
 from . import claims as cl
-from .project import Problem, write
+from .project import Problem, short, write
 
 STYLE = """body{font:16px/1.55 system-ui,sans-serif;max-width:46rem;margin:2rem auto;padding:0 1rem;color:#1b1b1b;background:#fff}
 h1{font-size:1.6rem}h2{font-size:1.2rem;margin-top:2.2rem;border-bottom:1px solid #ccc}article{margin:1rem 0}p{margin:.25rem 0}
@@ -41,10 +41,11 @@ def make(p, files):
     if c["files"] != files: raise Problem("files changed since the last check: run `organum check`")
     for s in c["stated"]: s["versions"] = cl.versions(p, s["name"])         # committed or pushed since, perhaps
     words, records = {w["name"]: w for w in c["words"]}, {r["name"]: r for r in c["records"]}
-    names = lambda ns: ", ".join(n.rsplit(".", 1)[-1] for n in ns)
+    names = lambda ns: ", ".join(map(short, ns))
     out = [f"<h1>{e(p.name)}: read before publishing</h1>", p_(f"By {p.who}. Lean checked every proof here. It can't check that the words mean what you want, "
                                                             "or that a record is true. Those are yours to read.")]
     if not c["passed"]: out.append(p_("The last check found software that does not follow its definition.", "warn"))
+    for r, why in c.get("fallen", {}).items(): out.append(p_(f"A claim rests on {short(r)}, which no longer stands: {why}", "warn"))
     for r in c["retracted"]: out.append(p_(f"A claim rests on {r}, which was retracted.", "warn"))
     for head, items in cl.sections(c["stated"]):
         out += [f"<h2>{e(head)}</h2>", *(stated(s, d, words) for d, s in items)]
