@@ -566,6 +566,8 @@ with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as d:
     edit(P / "data/spring_counts.csv", "north,5", "north,6")
     expect("changed since somebody looked", tool("record", cwd=P), 1, "changed since tester looked at it", "north  6")
     expect("and the check says so", tool("check", cwd=P), 1, "run `organum record`")
+    (D / "one.csv").write_text("pond\nnorth\n", encoding="utf-8")
+    expect("trouble with one record doesn't stop another", person("yes\n", "record", str(D / "one.csv"), "--about", "One pond", "--from", "person", "--detail", "me"), 0, "one is a record")
     expect("looked at again", person("yes\n", "record"), 0, "wrote Ponds/Data/Spring_counts.lean")
     expect("another file of that name", person("yes\n", "record", str(outside), "--name", "counts", "--about", "x", "--from", "person"), 1, "there is a record counts already")
 

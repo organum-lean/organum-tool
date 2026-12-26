@@ -318,11 +318,13 @@ def day_of(path):
     return m[1] if m else None
 
 
-def refresh(p, look=None):
+def refresh(p, look=None, only=None):
     """Write every record whose data or description changed. Returns what was written. If somebody looked at a record
-    before it was entered, somebody has to look at what it is now: `look` shows it to them and notes who did."""
+    before it was entered, somebody has to look at what it is now: `look` shows it to them and notes who did. `only` names the one record to write, so that
+    trouble with another doesn't stop it."""
     done = []
     for r in p.records:
+        if only and r.get("name") != only: continue
         check_entry(r)
         f, old = lean_file(p, r), None
         if not same_table(p, r):

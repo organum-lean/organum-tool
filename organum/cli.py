@@ -106,7 +106,7 @@ def entered(p, r):
     write(toml, toml.read_text(encoding="utf-8").rstrip() + "\n\n" + rec.entry(r))
     ent.drop(p, r["name"])
     p = Project(p.root)
-    rec.refresh(p)
+    rec.refresh(p, only=r["name"])
     enter(p, Log(p))
     print(f"✓ {r['name']} is a record. Use it with `import {p.lean[0]}.Data.{rec.capital(r['name'])}`, as `{r['name']}.value`")
 
@@ -115,7 +115,7 @@ def reentered(p, r):
     """Write a record again that changed, after somebody looked at what it is now."""
     rec.note_look(p, r)
     p = Project(p.root)
-    rec.refresh(p)
+    rec.refresh(p, only=r["name"])
     enter(p, Log(p))
 
 
