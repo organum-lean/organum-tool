@@ -1,0 +1,8 @@
+{
+  "name": "organum",
+  "description": "Organum inside Claude Code",
+  "owner": { "name": "organum-lean" },
+  "plugins": [
+    { "name": "organum", "source": "./claude-code", "description": "Ask for something in plain words, certify the Lean, and have every answer checked" }
+  ]
+}

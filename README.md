@@ -35,6 +35,14 @@ Claims, and the records each rests on:
 **[The guide](GUIDE.md)** covers the rest: starting a paper from its claims, adding data and claims, certifying challenges, checking their answers and putting them to use, linking software, correcting mistakes, pushing,
 and what isn't switched on yet.
 
+## In Claude Code
+
+```
+/plugin install organum --marketplace organum-lean/organum-tool
+```
+
+Ask for something in plain words, certify the Lean with `/organum:certify`, and the check runs by itself. [More](GUIDE.md#use-it-inside-claude-code).
+
 ## The platform is Lean
 
 This repository holds only what is not in [Organum](https://github.com/organum-lean/Organum). The rest is used

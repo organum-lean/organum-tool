@@ -301,6 +301,32 @@ It then shows both days: when it was certified, and when it was entered here. Ad
 anywhere else. Windows and macOS have no such thing here, and the tool says so each time. The proof is checked just the
 same, so for your own files it makes no difference.
 
+## Use it inside Claude Code
+
+In [Claude Code](https://code.claude.com/docs), in the terminal or in VS Code, a plugin puts all this in the conversation.
+Install the tool first, as above, then type:
+
+```
+/plugin install organum --marketplace organum-lean/organum-tool
+```
+
+| You type | What happens |
+| --- | --- |
+| `/organum:challenge find me a pond where frogs are always heard` | Claude writes the challenge in Lean, and says what it added |
+| `/organum:certify LivelyPond` | you read the words, the Lean and the records |
+| `/organum:certify LivelyPond yes` | you certify exactly what you were shown |
+| `/organum:check` | Claude runs the check and says in plain words what holds |
+
+`/certify` works too, unless another plugin has a command of that name. You can also just talk: Claude knows how the project works. When it finishes
+and the project changed, `organum check` runs by itself, and Claude is sent back to whatever fails.
+
+**Certifying is yours.** Claude never receives that command: the plugin stops it first, shows you the challenge, and writes your yes down. If
+the words, the Lean or the records changed since you were shown them, it shows them again and certifies nothing. Claude is refused when it tries to
+certify for you or to write in `challenges/`. If it certifies as an AI, you are asked first and readers will see it.
+
+This stops an AI that follows its instructions or makes a mistake. It isn't a lock: a program that runs under your account can do what you can.
+Look at the commit when it matters, and don't give an AI you don't trust an unrestricted terminal.
+
 ## Put an answer to use
 
 An answer can be something that does a job for you, not only a value. The challenge says what it must do, so any method will do,

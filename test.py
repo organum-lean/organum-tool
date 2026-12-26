@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Tests the installed tool on a small project in a temporary folder: pip install . && python3 test.py
 Needs Lean and network access (it fetches Organum). Set ORGANUM_GIT to test against a local copy."""
-import json, os, re, subprocess, sys, tempfile
+import json, os, re, shutil, subprocess, sys, tempfile
 from pathlib import Path
 
 fails = 0
@@ -407,6 +407,45 @@ end Organum.Ponds""")
     edit(claims, "at least 4 frogs", "at least 3 frogs")
     expect("new words need a new certification", tool("check", cwd=P), 1, "LivelyPond changed since it was certified")
     expect("and take no answer until then", answer("late", north), 1, "Certify it again first")
+
+    # Claude Code
+    def event(kind, session="one", **more):
+        out = subprocess.run([sys.executable, "-c", "from organum.claude_code import main; main()"], cwd=D, capture_output=True, text=True, encoding="utf-8",
+                             input=json.dumps({"hook_event_name": kind, "session_id": session, "cwd": str(P), **more}))
+        r = json.loads(out.stdout) if not out.returncode else {}
+        return out.returncode, r.get("reason") or r.get("systemMessage") or " ".join(str(v) for v in r.get("hookSpecificOutput", {}).values()) or "nothing" + out.stderr
+    def types(args, session="one"): return event("UserPromptExpansion", session, command_name="organum:certify", command_args=args)
+    kept = P / "challenges/LivelyPond.json"
+    kept.unlink(missing_ok=True)
+    expect("yes to something that was never shown", types("LivelyPond yes"), 0, "nothing was certified", "def LivelyPond")
+    expect("shown in another conversation", types("LivelyPond yes", "two"), 0, "nothing was certified", "at least 3 frogs")
+    edit(claims, "at least 3 frogs", "4 or more frogs")
+    expect("changed since it was shown", types("LivelyPond yes", "two"), 0, "nothing was certified", "4 or more frogs")
+    expect("so nothing is kept", (int(kept.exists()), ""), 0)
+    expect("the person agrees to what was shown", types("LivelyPond yes", "two"), 0, "certified by tester", "challenges/LivelyPond.json")
+    expect("and it says where", (0, kept.read_text(encoding="utf-8")), 0, '"ai": false', '"through": "Claude Code"')
+    expect("no such challenge", types("Lively"), 0, "no definition named Lively")
+    for label, text, said in [
+            ("Claude certifies as the person", {"command": "cd x && organum certify LivelyPond"}, "deny"), ("in a second command", {"command": "organum certify A --ai B; organum certify C"}, "deny"),
+            ("Claude writes a certification", {"file_path": str(kept)}, "deny"), ("Claude types the command", {"command": "claude -p '/organum:certify LivelyPond yes'"}, "deny"),
+            ("Claude certifies as an AI", {"command": "organum certify LivelyPond --ai Claude"}, "ask"),
+            ("an ordinary command", {"command": "organum check && grep -r certify ."}, "nothing"), ("an ordinary file", {"file_path": str(claims)}, "nothing")]:
+        expect(label, event("PreToolUse", tool_input=text), 0, said)
+    event("SessionStart")
+    expect("nothing changed, so nothing to check", event("Stop"), 0, "nothing")
+    edit(claims, "end Organum.Ponds", "/-- wrong. -/\ntheorem wrong : 1 + 1 = 3 := by decide\nend Organum.Ponds")
+    expect("what fails goes back to Claude", event("Stop"), 0, "`organum check` fails", "wrong")
+    expect("once", event("Stop"), 0, "nothing")
+    edit(claims, "/-- wrong. -/\ntheorem wrong : 1 + 1 = 3 := by decide\n", "")
+    expect("put right", event("Stop"), 0, "organum check passed", "✓ proofs")
+    if claude := shutil.which("claude"):                      # the real one; no account is needed, since nothing reaches the model
+        here = Path(__file__).resolve().parent / "claude-code"
+        chat = subprocess.run([claude, "-p", "--verbose", "--input-format", "stream-json", "--output-format", "stream-json", "--plugin-dir", str(here)], cwd=P, capture_output=True, text=True, encoding="utf-8",
+                              input="".join(json.dumps({"type": "user", "message": {"role": "user", "content": c}}) + "\n" for c in ("/organum:certify LivelyPond", "/certify LivelyPond yes")))
+        said = [json.loads(l) for l in chat.stdout.splitlines() if l.startswith("{")]
+        results = [s for s in said if s["type"] == "result"]
+        expect("typed in Claude Code itself", (len(results), "\n".join(str(r.get("result")) for r in results) + chat.stderr), 2, "def LivelyPond", "certified by tester")
+        expect("without Claude", (sum(r["num_turns"] for r in results), ""), 0)
 
 with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as d:
     # an answer put to use

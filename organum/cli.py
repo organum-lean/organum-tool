@@ -249,6 +249,18 @@ def freeze(a):
           "Commit that file and push it before the test runs. Until then only this machine says when it was frozen.")
 
 
+def to_certify(p, name):
+    """A challenge as it is now, and what to read before certifying it."""
+    build(p.root, why.explain)
+    index = p.index(organum() / "scripts" / "Entries.lean")
+    full = chal.find(index, name)["name"]
+    kept = [n for n in chal.saved(p) if any(e["name"] == n for e in index)] if p.before else []
+    told = cl.tell(p, {full, *kept})
+    by_name = record_ids(p, index)[0]
+    helped = list(bef.lines(bef.run(p, "certify", chal.state(p, told, by_name, all_here=False)))) if p.before else []
+    return index, chal.about(told, full), by_name, helped
+
+
 def certify(a):
     p = Project()
     if a.ai is not None and not a.ai.strip(): raise Problem("name the AI: --ai NAME")
@@ -261,14 +273,8 @@ def certify(a):
         if not (a.by or p.submitter): raise Problem("say who certified it: --by NAME")
         earlier = a.by or p.submitter, day.isoformat(), a.evidence
     elif a.by or a.evidence: raise Problem("--by and --evidence are for a challenge that was certified before: say when, with --earlier DAY")
-    build(p.root, why.explain)
-    index = p.index(organum() / "scripts" / "Entries.lean")
-    full = chal.find(index, a.challenge)["name"]
-    kept = [n for n in chal.saved(p) if any(e["name"] == n for e in index)] if p.before else []
-    told = cl.tell(p, {full, *kept})
-    by_name = record_ids(p, index)[0]
-    helped = list(bef.lines(bef.run(p, "certify", chal.state(p, told, by_name, all_here=False)))) if p.before else []
-    c, f = chal.certify(p, index, chal.about(told, full), by_name, a.ai, earlier, helped)
+    index, ch, by_name, helped = to_certify(p, a.challenge)
+    c, f = chal.certify(p, index, ch, by_name, a.ai, earlier, helped)
     print(f"✓ {chal.certifier(c)}\n  kept in {f.relative_to(p.root).as_posix()}; commit it with the challenge")
 
 

@@ -68,31 +68,42 @@ def lean_text(p, index, ch):
     return out
 
 
-def certify(p, index, ch, ids, ai, earlier=None, helped=()):
-    """Show a challenge and ask the person. `earlier` is (who, day, where it can be seen) for one already certified elsewhere:
-    it keeps its own person and day, and says when and by whom it was entered here. `helped` are lines to read before the question."""
+def question(p, index, ch, helped=()):
+    """What a person reads before certifying: the words, the Lean, what it is made of, and its records. `helped` are lines to read before answering."""
     unfinished = [e["name"] for e in index if e["name"] in ch["meaning"] and "sorryAx" in e["axioms"]]
     if unfinished: raise Problem(f"{ch['name']} is not finished: {', '.join(unfinished)} uses `sorry`")
+    own = lean_text(p, index, ch)
+    show = lambda t: "\n".join("  " + l for l in t.splitlines())
+    return (f"\nIn words:\n{show(ch['says'])}\n\nIn Lean:\n{show(own[0])}\n"
+            + ("\nmade of these words:\n" + "\n\n".join(show(t) for t in own[1:]) + "\n" if own[1:] else "")
+            + (f"\nIt is about the records: {', '.join(n.rsplit('.', 1)[-1] for n in ch['records'])}\n" if ch["records"] else
+               "\n! It names no record. Any data it needs is typed in or comes with the answer, and its source isn't kept here.\n")
+            + ("\nBefore you answer:\n" + "\n".join("  " + l for l in helped) + "\n" if helped else ""))
+
+
+def certify(p, index, ch, ids, ai, earlier=None, helped=()):
+    """Show a challenge and ask the person. `earlier` is (who, day, where it can be seen) for one already certified elsewhere:
+    it keeps its own person and day, and says when and by whom it was entered here."""
+    shown = question(p, index, ch, helped)
     if not ai and not sys.stdin.isatty():
         raise Problem("a challenge is certified by the person who asks it: run this in a terminal and answer yourself.\n"
                       "An AI must say that it is one, with --ai NAME, and the challenge will show it")
     if not ai and not p.submitter: raise Problem("organum.toml: say who you are, with `submitter`")
-    own = lean_text(p, index, ch)
-    show = lambda t: "\n".join("  " + l for l in t.splitlines())
-    print(f"\nIn words:\n{show(ch['says'])}\n\nIn Lean:\n{show(own[0])}")
-    if own[1:]: print("\nmade of these words:\n" + "\n\n".join(show(t) for t in own[1:]))
-    print(f"\nIt is about the records: {', '.join(n.rsplit('.', 1)[-1] for n in ch['records'])}\n" if ch["records"] else
-          "\n! It names no record. Any data it needs is typed in or comes with the answer, and its source isn't kept here.\n")
-    if helped: print("Before you answer:\n" + "\n".join("  " + l for l in helped) + "\n")
+    print(shown)
     if not ai:
         try: said = input(f'Is this exactly what {earlier[0]} certified on {earlier[1]}? Type "yes": ' if earlier else
                           'Does the Lean ask for exactly what the words say? Type "yes": ')
         except EOFError: said = ""
         if said.strip().lower() != "yes": raise Problem("not certified. Change the Lean or the words, then try again")
+    return keep(p, index, ch, ids, ai, earlier, helped)
+
+
+def keep(p, index, ch, ids, ai=None, earlier=None, helped=(), through=None):
+    """Write a certification down. `through` says where the person gave it, if not in a terminal."""
     now = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
-    me = {"by": ai or p.submitter, "ai": bool(ai), "when": now}
+    me = {"by": ai or p.submitter, "ai": bool(ai), "when": now, **({"through": through} if through else {})}
     c = {"challenge": ch["name"], **({"by": earlier[0], "ai": False, "when": earlier[1], "entered": {**me, "evidence": earlier[2]}} if earlier else me),
-         "says": ch["says"], "lean": own, "records": {n: ids[n] for n in ch["records"]}, "fingerprint": ch["fingerprint"],
+         "says": ch["says"], "lean": lean_text(p, index, ch), "records": {n: ids[n] for n in ch["records"]}, "fingerprint": ch["fingerprint"],
          **({"read_before": list(helped)} if helped else {})}
     f = folder(p) / f"{ch['name'].removeprefix('Organum.').removeprefix(p.name + '.')}.json"
     write(f, json.dumps(c, indent=1, ensure_ascii=False) + "\n")
