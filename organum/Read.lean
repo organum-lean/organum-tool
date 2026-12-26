@@ -8,6 +8,7 @@ declaration the author wrote:
 * `doc`: its description, if any; `says`: for a theorem, its statement;
 * `numbers`: the numbers a theorem's statement gives: its quoted strings if all are numbers (`Prints x "0.246"`),
   else what it says something equals (`count = 3`, `counts = [3, 4]`);
+* `typed`: whether a theorem that names no record has figures or text typed into it, so that a reader should be told;
 * `about`: what a theorem's conclusion says about each `claim` it names: whether it `holds`, what it `assumes`, which
   other claims it follows `from`, the `records` it is applied to, and `fixed`: whether it is about definite results;
 * `defined`: for a claim, all it is defined from, as text to hash;
@@ -43,6 +44,18 @@ partial def number? (e : Expr) : Option String :=
 partial def list? (e : Expr) : Option (Array String) :=
   if e.isAppOfArity ``List.cons 3 then return #[← number? e.appFn!.appArg!] ++ (← list? e.appArg!)
   else if e.isAppOfArity ``List.nil 1 then some #[] else none
+
+/-- how many figures and texts are written out in an expression. 0 and 1 are left out, since ordinary mathematics is full of them. -/
+partial def literals : Expr → Nat
+  | .lit (.strVal s) => if s.isEmpty then 0 else 1
+  | .lit (.natVal n) => if n < 2 then 0 else 1
+  | e@(.app f a) =>
+    if (number? e).isSome then (if e.isAppOf ``OfScientific.ofScientific then 1 else if (e.nat?.getD 2) < 2 then 0 else 1)
+    else literals f + literals a
+  | .lam _ t b _ | .forallE _ t b _ => literals t + literals b
+  | .letE _ t v b _ => literals t + literals v + literals b
+  | .mdata _ e | .proj _ _ e => literals e
+  | _ => 0
 
 def equals (e : Expr) : Array String :=
   if e.isAppOfArity ``Eq 3 then ((#[·]) <$> number? e.appArg! <|> list? e.appArg!).getD #[] else #[]
@@ -109,6 +122,18 @@ partial def definition (env : Environment) (mods : Array Nat) (closed : Bool) (n
   let more := match ci with | .inductInfo i => i.ctors.toArray | _ => #[]
   for m in ci.type.getUsedConstants ++ ((value.map Expr.getUsedConstants).getD #[]) ++ more do definition env mods closed m
 
+/-- whether a statement that names no record holds typed-in data: it speaks of definite things and has figures in it, or in
+    a value it uses. One figure in a rule about everything, such as a limit, is not data. -/
+def typedIn (env : Environment) (mods : Array Nat) (t : Expr) : Bool :=
+  let ((), said) := (reach env t).run {}
+  let data := said.toList.filterMap fun n => do
+    let ci ← env.find? n
+    let idx ← env.getModuleIdxFor? n
+    guard (mods.contains idx.toNat && ci matches .defnInfo _ && !ci.type.isForall)
+    ci.value?
+  !(said.toList.any fun n => (env.find? n).any (·.type.isAppOf `Organum.Record)) &&
+    (literals t > (if t.isForall then 2 else 0) || data.any (literals · > 0))
+
 unsafe def main (args : List String) : IO Unit := do
   initSearchPath (← findSysroot)
   enableInitializersExecution
@@ -128,7 +153,7 @@ unsafe def main (args : List String) : IO Unit := do
         let mut fields := [("name", toJson n.toString), ("doc", toJson doc)]
         if ci matches .thmInfo _ then
           fields := fields ++ [("says", toJson (toString (← ppExpr ci.type))), ("numbers", toJson (numbers ci.type))]
-            ++ [("about", toJson (← about claims ci.type))]
+            ++ [("about", toJson (← about claims ci.type)), ("typed", toJson (typedIn env idxs ci.type))]
         if claims.contains n then
           let ((), _, defs) := (definition env idxs false n).run ({}, #[])
           fields := fields ++ [("defined", toJson (defs.map fun (m, t) => #[m.toString, t]))]

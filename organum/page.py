@@ -60,15 +60,18 @@ def make(p, files):
             out.append(f"<article>{p_(s['text'])}{p_('Rests on ' + names(s['claims']), 'small')}" + (p_("Known difference: the paper says something else.", "warn") if s["known_difference"] else "") + "</article>")
     out.append("<h2>Everything proved</h2>")
     for t in c["claims"]:
-        rests = f"Rests on the records {names(t['records'])}." if t["records"] else "Rests on no record: mathematics or a made-up example, not a finding about the world."
-        out.append(f"<article>{p_(t['doc'] or t['name'])}{p_(p.label(t['name']), 'small')}{p_(rests, 'small')}"
+        rests = f"Rests on the records {names(t['records'])}." if t["records"] else (
+            "Rests on no record, though it has figures or text typed in. No source is kept for them." if t["typed"] else "Rests on no record: mathematics, not a finding about the world.")
+        out.append(f"<article>{p_(t['doc'] or t['name'])}{p_(p.label(t['name']), 'small')}{p_(rests, 'warn' if t['typed'] else 'small')}"
                    f"{p_(t['words'] and 'Uses the words ' + names(t['words']) + '.', 'small')}{lean(t['says'])}</article>")
     used = {w for t in c["claims"] for w in t["words"]}
     if used & set(words):
         out += ["<h2>Words these claims define for themselves</h2>", p_("Check that each means what you would expect from its name.", "small")]
         out += [f"<article><p><b>{e(n.rsplit('.', 1)[-1])}</b>: {e(w['doc'])}</p>{lean(w['lean'])}</article>" for n, w in words.items() if n in used]
     out.append("<h2>Records</h2>")
-    out += [f"<article><p><b>{e(n.rsplit('.', 1)[-1])}</b>: {e(r['doc'])}</p>{p_(r['id'], 'small')}</article>" for n, r in records.items()]
+    out += [f"<article><p><b>{e(n.rsplit('.', 1)[-1])}</b>: {e(r['doc'])}</p>{p_(r['id'], 'small')}"
+            f"{p_((r['compared'][0].upper() + r['compared'][1:] if r['compared'] else 'Nobody has said yet that they compared it with its source') + '.', 'small')}</article>" for n, r in records.items()]
+    if c["retractions"]: out += ["<h2>Retracted</h2>", p_("Earlier data that turned out wrong.", "small"), *(p_(r) for r in c["retractions"])]
     f = p.root / ".organum" / "page.html"
     write(f, f'<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>{e(p.name)}</title><style>{STYLE}</style>\n' + "\n".join(filter(None, out)) + "\n</html>\n")
     return f

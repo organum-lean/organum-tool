@@ -55,6 +55,22 @@ When you no longer need the example, delete what uses it in `Claims.lean` and `a
 
 Commands work from any folder inside the project.
 
+## The words used here
+
+They mean the same in the paper, in Organum and in the tool.
+
+| Word | Meaning |
+| --- | --- |
+| record | an observation, with where it came from |
+| claim | a statement with a proof that Lean accepts |
+| certificate | the records and axioms a claim rests on. `organum check` lists the records, and fails on any axiom beyond Lean's three |
+| challenge | what somebody asks for, stated in Lean about records |
+| certified | the person who asks has read the Lean and says that it asks for what they want |
+| answer | something given for a challenge, with a proof that it meets it |
+| accepted | Lean's kernel checked that proof against the certified challenge |
+| retracted | somebody said that the record is wrong, and why. Nothing is deleted |
+| entry | anything that goes into Organum: a definition, a record, a claim |
+
 ## Start from your claims
 
 For a paper, write what it will claim before you have results. That tells you which tests to run and what each
@@ -168,6 +184,17 @@ check makes it again and compares. If no program made it, name the files with `-
 holds their fingerprint, but nothing compares them with the table. Keep originals under `data/`, where Git leaves
 their bytes alone.
 
+**Say that you compared it with its source.** Lean can't know whether a record says what its source says. If you
+looked, or checked a sample, keep that:
+
+```
+organum compare spring --source "my notebook, May 3" --rows all
+```
+
+The tool asks you to confirm, and keeps it in `compared/`. The check and the page then show who compared what. An AI
+gives its name with `--ai NAME`. When the record changes, the new version counts as not compared yet. This is
+optional: a record nobody compared works just the same, and the page says so.
+
 **Every row you enter becomes public if you push, and Organum's entries are permanent.** Leave out names and
 anything else that should stay private.
 
@@ -196,7 +223,13 @@ Keep everything in a namespace under `Organum`, as here, and give every definiti
 `/-- description -/`. Organum requires both.
 
 `by decide +kernel` proves a statement that Lean can settle by computing. If the statement is false, the tool
-says so, with the value Lean gets. Claims about more than fixed data need an ordinary Lean proof.
+says so, with the value Lean gets.
+
+**Take figures from records, not from memory.** If a claim has figures or text typed in and names no record, the check
+lists it. That's fine for mathematics and made-up examples. A figure you measured or read somewhere belongs in a
+record, or nobody can see where it came from. The tool doesn't notice a typed figure in a claim that also names a record.
+
+Claims about more than fixed data need an ordinary Lean proof.
 
 ## Ask for something, and check the answers
 
@@ -362,8 +395,12 @@ Lean checks the new proof as always. When Lean can't run a statement, the claim 
 organum retract spring --reason "south was 8, not 9"
 ```
 
-This names every claim that rests on the record. If you never published the record, you don't need this. If you
-retract a record and publish it anyway, readers see the retraction.
+This names every claim that rests on the record, and keeps the retraction in `retractions/`. Commit that file, and
+whoever reads the project sees what was wrong and why, also after you enter the fix. No answer to a challenge is
+accepted while it rests on a retracted record. If you push a retracted record, the retraction goes with it in Organum's
+own form, so every certificate that lists the record shows it.
+
+If nobody else has seen the record, you don't need this: just enter the fix.
 
 ## Push
 

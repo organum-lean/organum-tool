@@ -293,3 +293,27 @@ def stale(p):
         elif lean_text(p, r, day_of(f)) != f.read_text(encoding="utf-8"):
             bad.append(f"{r['name']}: {r['file']}, its original files or its description changed since it was recorded, or the Lean file was edited")
     return bad
+
+
+# ---------------------------------------------------------------- what people said about records, kept in the project for its readers
+
+def note(p, folder, record, what):
+    """Keep one note about one version of a record."""
+    f = p.root / folder / f"{record.replace('@', '-')}.json"
+    write(f, json.dumps(what, indent=1, ensure_ascii=False) + "\n")
+    return f
+
+
+def notes(p, folder):
+    """The notes in a folder, by the version of the record each is about."""
+    out = {}
+    for f in sorted((p.root / folder).glob("*.json")):
+        try: n = json.loads(f.read_text(encoding="utf-8")); out[n["record"]] = n
+        except (json.JSONDecodeError, KeyError, TypeError): raise Problem(f"{folder}/{f.name} is not one the tool wrote")
+    return out
+
+
+def compared_by(n): return f"{n['rows']} rows compared with {n['source']}, {'by an AI, not a person: ' if n['ai'] else 'by '}{n['by']}, {n['when'][:10]}".replace("all rows", "every row", 1)
+
+
+def retracted_as(n): return f"{n['record']}: {n['reason']} ({n['by']}, {n['when'][:10]})"

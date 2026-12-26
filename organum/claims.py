@@ -44,6 +44,12 @@ def find(index, name, what):
 def tell(p, names): return {d["name"]: d for d in p.lean_json(HERE / "Read.lean", *p.modules(), "--", *names)}
 
 
+def typed(told, claims, stated):
+    """The claims that name no record but have figures typed in. The made-up results that show a claim can hold or fail are known to be made up."""
+    ours = {s["lean"] for s in stated if "lean" in s}
+    return [c["name"] for c in claims if not c["records"] and (t := told.get(c["name"], {})).get("typed") and not any(a["claim"] in ours for a in t["about"])]
+
+
 def read(p, index, challenges=()):
     """What a person reads about each declaration, and the state of each claim. `challenges` are read like claims."""
     named = entries(p)

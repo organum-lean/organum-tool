@@ -2,10 +2,11 @@
 
   organum new NAME         start a project in a new folder, with a small example
   organum record [FILE]    enter a data file as a record (no FILE: enter again every file that changed)
-  organum retract NAME     say that a record is wrong
+  organum compare NAME     say that you compared a record with its source
+  organum retract NAME     say that a record is wrong, where readers of the project see it
   organum claims           the claims of the paper, how each is tested and where it stands
   organum freeze CLAIM     save a claim as it is, just before its test runs
-  organum check            check data, proofs, software and the paper's sentences
+  organum check            check data, proofs, challenges, software and the paper's sentences
   organum certify NAME     say that a challenge's Lean asks for what its words say
   organum answer NAME FILE check somebody's answer to a challenge, and keep it if it is right
   organum page             the last check as one page to read: what is claimed, and what it rests on
@@ -114,10 +115,32 @@ def retract(a):
     if not found: raise Problem(f"no record {a.name}")
     if (now := ids(p).get(a.name, ("",))[0]) in found: found.append(now)      # a file put back as it was has an older id
     answer = log.do({"retract": {"id": found[-1], "reason": a.reason}})
+    f = rec.note(p, "retractions", found[-1], {"record": found[-1], "reason": a.reason, "by": p.submitter, "when": log.steps[-1]["time"],
+                                               "claims": [c for c, i in answer["flagged"] if i == found[-1]]})
     print(f"retracted {found[-1]}")
     for claim, i in answer["flagged"]:
         if i == found[-1]: print(f"  {claim} rests on it")
+    print(f"  kept in {f.relative_to(p.root).as_posix()}. Commit it, and whoever reads the project sees it")
 
+
+def compare(a):
+    """Keep that somebody compared a record with its source."""
+    p = Project()
+    if a.ai is not None and not a.ai.strip(): raise Problem("name the AI: --ai NAME")
+    if bad := rec.stale(p): raise Problem("\n".join(bad) + "\nrun `organum record`")
+    known = {k: v[0] for k, v in ids(p).items()}
+    if a.name not in known: known = {n.rsplit(".", 1)[-1]: i for n, i in ((again.last(p) or {}).get("records", {})).items()} | known       # written in Lean
+    if a.name not in known: raise Problem(f"no record {a.name}. There are: {', '.join(known) or 'none'}")
+    if not a.ai and not sys.stdin.isatty(): raise Problem("run this in a terminal and answer yourself. An AI must say that it is one, with --ai NAME, and readers will see it")
+    source = ask(a.source, "What did you compare it with")
+    rows = ask(a.rows, "Which rows (all, or for example: 20 of 719, picked at random)")
+    if not source or not rows: raise Problem("say what it was compared with, and which rows: --source \"table 2 of the paper\" --rows all")
+    if not a.ai:
+        said = input(f'Does {a.name} say what the source says, in those rows? Type "yes": ')
+        if said.strip().lower() != "yes": raise Problem(f"not kept. Correct the data file, run `organum record`, and compare again")
+    now = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    f = rec.note(p, "compared", known[a.name], {"record": known[a.name], "source": source, "rows": rows, "by": a.ai or p.submitter, "ai": bool(a.ai), "when": now})
+    print(f"✓ {a.name}: {rec.compared_by(json.loads(f.read_text(encoding='utf-8')))}\n  kept in {f.relative_to(p.root).as_posix()}; commit it with the record")
 
 def remove(a):
     p = Project()
@@ -158,6 +181,10 @@ def check(a):
         failed(); raise
     enter(p, log, more)
     again.keep(p, by_name, claims)
+    told_of = rec.notes(p, "retractions")                       # what others who hold the project said is wrong
+    for i, note in told_of.items():
+        if i in log.entered() and i not in log.ask()["retracted"]: log.do({"retract": {"id": i, "reason": note["reason"]}})
+    seen = {n: rec.compared_by(c) for n, i in by_name.items() if (c := rec.notes(p, "compared").get(i))}
     results, loose = [], []
     if p.software or p.links:
         try: loose = software.load(p); results = software.compare(p, index)
@@ -170,7 +197,15 @@ def check(a):
                                "claims": [[c["name"], [by_name[r] for r in c["records"] if r in by_name]] for c in claims]}})
     if a.claims or len(claims) <= 12:
         print("\nClaims, and the records each rests on:")
-        for c in claims: print(f"  {c['name'].removeprefix('Organum.')}: {', '.join(r.rsplit('.', 1)[-1] for r in c['records']) or 'none (mathematics only)'}")
+        for c in claims: print(f"  {c['name'].removeprefix('Organum.')}: {', '.join(r.rsplit('.', 1)[-1] for r in c['records']) or 'no record'}")
+    loose_figures = cl.typed(told, claims, stated)
+    if loose_figures:
+        print(f"\n! {again.count(len(loose_figures), 'claim has', 'claims have')} figures or text but no record: {again.names(loose_figures, 6)}. That's fine for mathematics and made-up examples.\n"
+              "  Figures you measured or read somewhere belong in a record, so that readers see where they came from.")
+    if seen:
+        print("\nRecords compared with their source:\n" + "\n".join(f"  {n.rsplit('.', 1)[-1]}: {c}" for n, c in seen.items()))
+        if rest := [n.rsplit(".", 1)[-1] for n in by_name if n not in seen]: print(f"  not yet: {again.names(rest)}")
+    if told_of: print("\nRetracted:\n" + "\n".join(f"  {rec.retracted_as(t)}" for t in told_of.values()))
     if asked: print("\nChallenges:\n" + "\n".join(chal.lines(asked)))
     if stated: print("\n" + cl.tree(stated))
     for claim, i in answer["flagged"]: print(f"! {claim} rests on {i}, which was retracted")
@@ -180,10 +215,10 @@ def check(a):
              if e["kind"] == "word" and e["lines"]}
     write(p.last_check, json.dumps({
         "passed": ok, "files": hashed,
-        "claims": [{"name": c["name"], "records": c["records"], "words": c.get("words", []), **{k: told.get(c["name"], {}).get(k, "") for k in ("doc", "says")}} for c in claims],
-        "records": [{"name": n, "id": i, "doc": told.get(n, {}).get("doc", "")} for n, i in by_name.items()],
+        "claims": [{"name": c["name"], "records": c["records"], "words": c.get("words", []), "typed": c["name"] in loose_figures, **{k: told.get(c["name"], {}).get(k, "") for k in ("doc", "says")}} for c in claims],
+        "records": [{"name": n, "id": i, "doc": told.get(n, {}).get("doc", ""), "compared": seen.get(n, "")} for n, i in by_name.items()],
         "words": [{"name": n, "doc": told.get(n, {}).get("doc", ""), "lean": t} for n, t in lines.items()],
-        "stated": stated, "challenges": asked, "sentences": said, "retracted": sorted({i for _, i in answer["flagged"]}),
+        "stated": stated, "challenges": asked, "sentences": said, "retracted": sorted({i for _, i in answer["flagged"]}), "retractions": [rec.retracted_as(t) for t in told_of.values()],
         "software": [{"text": r["text"], "agrees": r["ok"]} for r in results]}, indent=1, ensure_ascii=False) + "\n")
     return 0 if ok else 1
 
@@ -255,7 +290,7 @@ def answer(a):
     try: text = file.read_text(encoding="utf-8-sig")
     except UnicodeDecodeError: raise Problem(f"{a.file} is not saved as UTF-8")
     r, whole, seal = chal.judge(p, file, text, entry["module"], full, stem)
-    gone = set(Log(p).ask()["retracted"])
+    gone = {*Log(p).ask()["retracted"], *rec.notes(p, "retractions")}
     if r["ok"] and (old := sorted({n.rsplit(".", 1)[-1] for x in r["answers"] for n in x["records"] if by_name.get(n) in gone})):
         r = {"ok": False, "why": f"it rests on {', '.join(old)}, which was retracted"}
     if seal is False: print("! compiled without a sealed-off space, which this computer doesn't offer. That matters only for a file from someone you don't trust.")
@@ -297,7 +332,9 @@ def push(a):
     shown = sorted((picked | told) - public)
     answer = log.ask({"push": {"files": files_hash(p), "records": used, "shown": shown}})      # nothing is kept
     print("Preparing a push and running Organum's own checks on it ...", flush=True)
-    box, names, errors = prepare(p, answer["lean"] if shown else "", n)
+    where = {r["id"]: r["name"] for r in (json.loads(p.last_check.read_text(encoding="utf-8"))["records"] if p.last_check.is_file() else [])}
+    wrong = [(where[v["id"]], v["reason"]) for i, (k, v) in enumerate(acts) if i in told and v["id"] in where]
+    box, names, errors = prepare(p, answer["lean"] if shown else "", n, wrong)
     if errors:
         print(f"✗ Organum would refuse it ({len(errors)} problems):\n" + "\n".join("  " + e for e in errors[:30]))
         return 1
@@ -344,6 +381,9 @@ def main():
     c.add_argument("--name", help="what to call the answer in the project; by default, the name of its file")
     c = sub.add_parser("page"); c.set_defaults(run=page)
     c = sub.add_parser("retract"); c.add_argument("name"); c.add_argument("--reason", required=True); c.set_defaults(run=retract)
+    c = sub.add_parser("compare"); c.add_argument("name"); c.set_defaults(run=compare)
+    c.add_argument("--source", help="what you compared it with"); c.add_argument("--rows", help="which rows: all, or for example \"20 of 719, picked at random\"")
+    c.add_argument("--ai", metavar="NAME", help="an AI compared it, not a person; readers will see it")
     c = sub.add_parser("remove"); c.add_argument("name"); c.set_defaults(run=remove)
     c = sub.add_parser("check"); c.add_argument("--claims", action="store_true", help="list every claim, however many"); c.set_defaults(run=check)
     c = sub.add_parser("log"); c.set_defaults(run=show)

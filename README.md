@@ -32,7 +32,7 @@ Claims, and the records each rests on:
   Ponds.mean_frogs: counts
 ```
 
-**[The guide](GUIDE.md)** covers the rest: starting a paper from its claims, adding data and claims, asking for something and checking the answers, linking software, correcting mistakes, pushing,
+**[The guide](GUIDE.md)** covers the rest: starting a paper from its claims, adding data and claims, certifying challenges and checking their answers, linking software, correcting mistakes, pushing,
 and what isn't switched on yet.
 
 ## The platform is Lean
@@ -52,6 +52,9 @@ Proved in the platform's rules:
 * a push is of exactly the files last checked, and that check passed;
 * a published record that its author retracted has its retraction public too;
 * a retraction reaches every standing claim that rests on the record.
+
+Certifying challenges, comparing records with their sources and checking answers are not among these rules yet. The first two
+are kept as files in the project, and for the third Lean's kernel decides (`organum/Judge.lean`).
 
 Not proved, and so trusted: the Python around it, which reads files, hashes them, keeps the log in
 `.organum/log.jsonl`, runs Lean and Git, and prints; Lean's compiler; and your disk, since you can edit

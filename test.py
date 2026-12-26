@@ -145,7 +145,10 @@ data = "frogs"
     expect("push with one step picked", tool("push", "--show", "1", cwd=P), 0, "checked")
     expect("publishes that step only", (int("miscounted" in logs()), logs()), 0, "Action.check")
     expect("retract a record in use", tool("retract", "meter", "--reason", "wrong meter", cwd=P), 0)
-    expect("a push of it tells the reader", tool("push", cwd=P), 0, "retracted meter@", "wrong meter")
+    expect("it is checked again first", tool("check", cwd=P), 0, "Retracted:", "wrong meter")
+    expect("a push of it tells the reader", tool("push", cwd=P), 0, "retracted meter@", "wrong meter", "what you retracted")
+    told = "".join(f.read_text(encoding="utf-8") for f in (P / ".organum/outbox/Organum").glob("PondsRetractions*.lean"))
+    expect("in Organum's own form, under the record's name there", (bool(re.search(r': Retraction :=\s+\{ record := "Ponds\.R[0-9a-f]{16}", reason := "wrong meter" \}', told)), told), 1)
     saved = P / ".organum/log.jsonl"
     lines = saved.read_text(encoding="utf-8").splitlines()
     saved.write_text("\n".join(l for l in lines if '"record"' not in l) + "\n", encoding="utf-8")
@@ -388,8 +391,19 @@ end Organum.Ponds""")
            "2 are false now", "mean frogs is 6", "1 needs a new proof", "not_four (Ponds/Claims.lean", "It is true when run")
     data.write_text(right, encoding="utf-8", newline="\n")
     tool("record", cwd=P)
+    expect("nobody at a terminal to compare it", tool("compare", "counts", "--source", "the notebook", "--rows", "all", cwd=P), 1, "run this in a terminal")
+    expect("a comparison by an AI", tool("compare", "counts", "--source", "the notebook", "--rows", "all", "--ai", "Robot", cwd=P), 0, "every row compared with the notebook, by an AI, not a person: Robot")
+    edit(claims, "end Organum.Ponds", """/-- typed in. -/
+theorem typed_mean : mean [4, 7, 3] < 5 := by decide +kernel
+/-- mathematics. -/
+theorem all_even (n : Nat) : (2 * n) % 2 = 0 := by omega
+
+end Organum.Ponds""")
+    expect("figures without a record", tool("check", cwd=P), 0, "2 claims have figures or text but no record: Ponds.sum, Ponds.typed_mean.", "Ponds.all_even: no record", "counts: every row compared with")
     expect("a retracted record", tool("retract", "counts", "--reason", "north was 6", cwd=P), 0)
     expect("no answer may rest on it", answer("late", north), 1, "✗ refused: it rests on counts, which was retracted")
+    (P / ".organum/log.jsonl").unlink()
+    expect("somebody else's copy of the project knows", tool("check", cwd=P), 0, "rests on counts@", "Retracted:", "north was 6 (tester")
     edit(claims, "at least 4 frogs", "at least 3 frogs")
     expect("new words need a new certification", tool("check", cwd=P), 1, "LivelyPond changed since it was certified")
     expect("and take no answer until then", answer("late", north), 1, "Certify it again first")
