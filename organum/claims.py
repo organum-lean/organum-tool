@@ -41,12 +41,15 @@ def find(index, name, what):
                   ". Write it in Lean, or give the claim `words` if Lean cannot state it"))
 
 
-def read(p, index):
-    """What a person reads about each declaration, and the state of each claim."""
+def tell(p, names): return {d["name"]: d for d in p.lean_json(HERE / "Read.lean", *p.modules(), "--", *names)}
+
+
+def read(p, index, challenges=()):
+    """What a person reads about each declaration, and the state of each claim. `challenges` are read like claims."""
     named = entries(p)
     stated = {n: find(index, n, "claim") for n, c in named.items() if "words" not in c}
     samples = {n: find(index, c["sample"], f"the sample of claim {n},") for n, c in named.items() if "sample" in c}
-    told = {d["name"]: d for d in p.lean_json(HERE / "Read.lean", *p.modules(), "--", *{*stated.values(), *samples.values()})}
+    told = tell(p, {*stated.values(), *samples.values(), *challenges})
     short = {full: n for n, full in stated.items()}
     about = [(d["name"], a) for d in told.values() for a in d.get("about", [])]
     return told, [state(p, n, c, stated, samples.get(n), told, short, about) for n, c in named.items()]
@@ -61,8 +64,9 @@ def state(p, name, c, stated, sample, told, short, about):
         return min(found, key=lambda l: len(l["with"]) + len(l["assumes"]), default=None)
     if "words" in c: return {**s, "kind": "words", "says": c["words"], "link": None, "answers": [], "changed": False}
     full = stated[name]
-    if not told.get(full, {}).get("claim"):
-        raise Problem(f"claim {name}: `{full}` must be a described definition that takes the results and gives a Prop, such as "
+    general = told.get(full, {}).get("asks") and not told[full]["claim"]        # it takes no results: a proof settles it
+    if not general and not told.get(full, {}).get("claim"):
+        raise Problem(f"claim {name}: `{full}` must be a described definition that gives a Prop, usually from the results, such as "
                       f"`def {name} (rows : List Row) : Prop := ...`")
     mine = [(t, a) for t, a in about if a["claim"] == full and a["fixed"]]
     made_up = {a["holds"] for t, a in mine if not a["records"] and not a["assumes"] and not a["from"]}
@@ -70,9 +74,10 @@ def state(p, name, c, stated, sample, told, short, about):
     answers = [{"theorem": t, "holds": a["holds"], "records": a["records"], "numbers": a["numbers"],
                 "assumes": [*a["assumes"], *(short.get(x, x) for x in a["from"])],
                 "sample": None if not sample else bool(fits) and set(a["records"]) <= fits} for t, a in mine if a["records"]]
-    kind = "reports" if c.get("reports") else "can fail" if made_up == {True, False} else "unclear"
+    proved = [t for t, a in mine if a["holds"] and not a["assumes"] and not a["from"]]
+    kind = ("proved" if proved else "unproved") if general else "reports" if c.get("reports") else "can fail" if made_up == {True, False} else "unclear"
     text = "\n".join(f"{n} : {t}" for f in filter(None, (full, sample)) for n, t in sorted(told[f]["defined"]))
-    s |= {"lean": full, "sample": sample, "kind": kind, "says": told[full]["doc"], "link": link(full), "answers": answers, "made_up": sorted(made_up),
+    s |= {"lean": full, "sample": sample, "kind": kind, "says": told[full]["doc"], "link": link(full), "answers": [] if general else answers, "made_up": sorted(made_up),
           "fingerprint": hashlib.sha256("\n".join([text, told[full]["doc"], c.get("test", ""), kind if kind == "reports" else ""]).encode()).hexdigest()[:12],
           "defined": sorted({n for f in filter(None, (full, sample)) for n, _ in told[f]["defined"]})}
     return {**s, "changed": bool(s["versions"]) and s["versions"][-1]["fingerprint"] != s["fingerprint"]}
@@ -110,6 +115,7 @@ def freeze(p, index, claim, results, note):
     """Save a claim as its next version."""
     name, n = claim["name"], len(claim["versions"]) + 1
     if claim["kind"] == "words": raise Problem(f"{name} is argued in words, so there is nothing for a test to answer")
+    if claim["kind"] in ("proved", "unproved"): raise Problem(f"{name} takes no results, so there is no test to freeze it for: a proof settles it")
     if claim["kind"] == "unclear":
         lacks = " and ".join(f"one where it {'holds' if x else 'fails'}" for x in (True, False) if x not in claim["made_up"])
         raise Problem(f"{name}: show that the test can decide it, with a theorem on made-up results: {lacks}.\n"
@@ -137,6 +143,8 @@ def freeze(p, index, claim, results, note):
 def status(s):
     """Where a claim stands, in a few words."""
     if s["kind"] == "words": return "argued in words, not checked"
+    if s["kind"] == "proved": return "proved, whatever the results"
+    if s["kind"] == "unproved": return "takes no results, and is not proved yet"
     v = s["versions"][-1] if s["versions"] else None
     if s["changed"]: stage = f"CHANGED since version {v['version']} was frozen"
     elif not v: stage = "draft, never frozen" if s["answers"] else "draft"

@@ -314,5 +314,67 @@ end Organum.Rain
     expect("check it all again", tool("check", cwd=R), 0)
     expect("push passes Organum's checks, and points to the page", tool("push", cwd=R), 0, "Organum's checks pass", "Read this first: .organum/page.html")
 
+with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as d:
+    # challenges
+    tool("new", "Ponds", "--submitter", "tester", cwd=d)
+    P, D = Path(d) / "Ponds", Path(d)
+    claims, data = P / "Ponds/Claims.lean", P / "data/counts.csv"
+    edit(claims, "end Organum.Ponds", """/-- Name a pond where at least 4 frogs were heard at every visit. -/
+def LivelyPond (pond : String) : Prop :=
+  let visits := counts.value.filter (·.pond == pond)
+  visits ≠ [] ∧ ∀ v ∈ visits, 4 ≤ v.frogs
+
+end Organum.Ponds""")
+    proof = "by unfold LivelyPond; decide +kernel"
+    def file(name, text): (D / f"{name}.lean").write_text(text, encoding="utf-8", newline="\n"); return str(D / f"{name}.lean")
+    def answer(name, text, *more): return tool("answer", "LivelyPond", file(name, text), *more, cwd=P)
+    north = f'theorem answer : LivelyPond "north" := {proof}\n'
+    expect("no answer before it is certified", answer("north", north), 1, "nobody has certified LivelyPond")
+    expect("nobody at a terminal, so not certified", tool("certify", "LivelyPond", cwd=P), 1, "by the person who asks it", "--ai NAME")
+    expect("a word that is no requirement", tool("certify", "mean", "--ai", "Robot", cwd=P), 1, "can't be a challenge")
+    expect("an AI is named as one", tool("certify", "LivelyPond", "--ai", "Robot", cwd=P), 0, "at least 4 frogs", "def LivelyPond", "about the records: counts", "certified by an AI, not a person: Robot")
+    expect("and the check says so", tool("check", cwd=P), 0, "! certified by an AI, not a person: Robot", "no answer yet")
+    expect("one certified before", tool("certify", "LivelyPond", "--ai", "Robot", "--earlier", "2026-01-02", "--by", "Ann", "--evidence", "commit 1a2b3c4", cwd=P), 0,
+           "certified by Ann, 2026-01-02 (entered here on", "by an AI, Robot, from commit 1a2b3c4)")
+    if os.name != "nt":
+        import pty
+        def typed(said, *args):
+            pid, fd = pty.fork()
+            if not pid:
+                os.chdir(P); os.execv(sys.executable, [sys.executable, "-c", "from organum.cli import main; main()", *args])
+            os.write(fd, said.encode() + b"\n"); out = b""
+            while True:
+                try: more = os.read(fd, 4096)
+                except OSError: break
+                if not more: break
+                out += more
+            return os.waitstatus_to_exitcode(os.waitpid(pid, 0)[1]), out.decode()
+        expect("a person who doesn't agree", typed("no", "certify", "LivelyPond"), 1, "not certified")
+        expect("a person who does", typed("yes", "certify", "LivelyPond"), 0, "certified by tester")
+    expect("a right answer", answer("north", north), 0, '✓ accepted: LivelyPond "north"', "rests on: counts", "Ponds/Answers/North.lean")
+    expect("the check lists it", tool("check", cwd=P), 0, "answered by Ponds.Answers.North.answer")
+    expect("the same name twice", answer("north", north), 1, "there is an answer named North already")
+    expect("a wrong answer", answer("south", f'\ntheorem answer : LivelyPond "south" := {proof}\n'), 1, "✗ refused", "answer is false (south.lean, line 2)")
+    expect("a file that Lean doesn't accept", answer("typo", f'theorem answer : LivelyPond "north" := by nonsense\n'), 1, "✗ refused", "typo.lean, line 1")
+    for label, text, why in [
+            ("an unfinished proof", 'theorem answer : LivelyPond "south" := sorry\n', "forbidden `sorry`"),
+            ("a proof of the opposite", 'theorem answer : ¬ LivelyPond "south" := by unfold LivelyPond; decide +kernel\n', "proves that it does not hold"),
+            ("a proof under a condition", 'theorem answer (h : LivelyPond "south") : LivelyPond "south" := h\n', "only under a condition"),
+            ("another challenge with the same name", 'def LivelyPond (_ : String) : Prop := True\ntheorem answer : LivelyPond "south" := trivial\n', "no theorem in it states the challenge")]:
+        expect(label, answer("bad", text), 1, "✗ refused", why)
+    expect("a refused file is not kept", (len(list((P / "Ponds/Answers").iterdir())), ""), 1)
+    expect("an answer in words of its own", answer("own", f'/-- a pond. -/\ndef mine : String := "north"\ntheorem answer : LivelyPond mine := {proof}\n'), 0, "the answer itself defines mine")
+    expect("Organum would take them", tool("push", cwd=P), 1, "files changed since the last check")
+    expect("checked", tool("check", cwd=P), 0, "Answers.Own.answer")
+    expect("Organum would take them", tool("push", cwd=P), 0, "Organum's checks pass")
+    edit(data, "north,4,0\nnorth,7", "north,5,0\nnorth,6")
+    tool("record", cwd=P)
+    expect("a correction leaves the challenge certified", tool("check", cwd=P), 0, "corrected since it was certified: counts")
+    expect("a retracted record", tool("retract", "counts", "--reason", "north was 6", cwd=P), 0)
+    expect("no answer may rest on it", answer("late", north), 1, "✗ refused: it rests on counts, which was retracted")
+    edit(claims, "at least 4 frogs", "at least 3 frogs")
+    expect("new words need a new certification", tool("check", cwd=P), 1, "LivelyPond changed since it was certified")
+    expect("and take no answer until then", answer("late", north), 1, "Certify it again first")
+
 print("all passed" if not fails else f"{fails} failed")
 sys.exit(bool(fails))

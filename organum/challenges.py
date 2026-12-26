@@ -1,0 +1,211 @@
+"""Challenges: requirements stated in Lean, certified by the person who asks, and answered with a proof.
+
+A challenge is a definition of the project that gives a Prop and has its plain words above it. `organum certify` shows
+both, and keeps in challenges/ who said that they agree. `organum answer` compiles somebody's file apart from the project,
+and Lean's kernel says whether it proves the challenge. An accepted answer becomes a file of the project."""
+import datetime, hashlib, importlib.util, json, os, re, shutil, sys, tempfile
+from pathlib import Path
+
+from . import why
+from .project import HERE, Problem, run, write
+
+STANDARD = {"propext", "Classical.choice", "Quot.sound"}
+STEM = "OrganumAnswer"
+
+
+def folder(p): return p.root / "challenges"
+
+
+def saved(p):
+    """Every certification kept, by the challenge's full name."""
+    out = {}
+    for f in sorted(folder(p).glob("*.json")):
+        try: c = json.loads(f.read_text(encoding="utf-8"))
+        except json.JSONDecodeError as e: raise Problem(f"challenges/{f.name}: {e}")
+        if not {"challenge", "by", "ai", "when", "fingerprint"} <= set(c): raise Problem(f"challenges/{f.name} is not one the tool wrote. Certify it again")
+        out[c["challenge"]] = c
+    return out
+
+
+def certifier(c):
+    """Who certified it. An AI is always named as one."""
+    late = c.get("entered")
+    return (f"certified {'by an AI, not a person: ' if c['ai'] else 'by '}{c['by']}, {c['when'][:10]}"
+            + (f" (entered here on {late['when'][:10]} by {'an AI, ' if late['ai'] else ''}{late['by']}, from {late['evidence']})" if late else ""))
+
+
+def doubt(c):
+    """Whether a reader should look twice at who certified it."""
+    return bool(c["ai"] or c.get("entered", {}).get("ai"))
+
+
+def find(index, name):
+    full = [e for e in index if e["kind"] == "word" and (e["name"] == name or e["name"].endswith("." + name))]
+    if len(full) == 1: return full[0]
+    raise Problem(f"write more of the challenge's name: {', '.join(e['name'] for e in full)}" if full else f"no definition named {name}")
+
+
+def about(told, full):
+    """What a challenge asks, and a fingerprint of its words and its Lean. What its records hold is left out."""
+    t = told.get(full)
+    if not t or not t.get("asks"): raise Problem(f"{full} can't be a challenge: it must be a definition that gives a Prop")
+    if not t["doc"]: raise Problem(f"{full} has no words above it. Say in a /-- description -/ what it asks for")
+    text = "\n".join([t["doc"], *(f"{n} : {d}" for n, d in sorted(t["meaning"]))])
+    return {"name": full, "says": t["doc"], "records": t["uses"], "meaning": {n for n, _ in t["meaning"]},
+            "fingerprint": hashlib.sha256(text.encode()).hexdigest()[:12]}
+
+
+def lean_text(p, index, ch):
+    """The Lean of a challenge and of the project's own words that it is made of, the challenge first."""
+    mods, out = p.modules(), []
+    for e in index:
+        if e["name"] in ch["meaning"] - set(ch["records"]) and e["lines"]:
+            lines = mods[e["module"]].read_text(encoding="utf-8").splitlines()[e["lines"][0] - 1:e["lines"][1]]
+            out.insert(0 if e["name"] == ch["name"] else len(out), "\n".join(lines))
+    return out
+
+
+def certify(p, index, ch, ids, ai, earlier=None):
+    """Show a challenge and ask the person. `earlier` is (who, day, where it can be seen) for one already certified elsewhere:
+    it keeps its own person and day, and says when and by whom it was entered here."""
+    unfinished = [e["name"] for e in index if e["name"] in ch["meaning"] and "sorryAx" in e["axioms"]]
+    if unfinished: raise Problem(f"{ch['name']} is not finished: {', '.join(unfinished)} uses `sorry`")
+    if not ai and not sys.stdin.isatty():
+        raise Problem("a challenge is certified by the person who asks it: run this in a terminal and answer yourself.\n"
+                      "An AI must say that it is one, with --ai NAME, and the challenge will show it")
+    if not ai and not p.submitter: raise Problem("organum.toml: say who you are, with `submitter`")
+    own = lean_text(p, index, ch)
+    show = lambda t: "\n".join("  " + l for l in t.splitlines())
+    print(f"\nIn words:\n{show(ch['says'])}\n\nIn Lean:\n{show(own[0])}")
+    if own[1:]: print("\nmade of these words:\n" + "\n\n".join(show(t) for t in own[1:]))
+    print(f"\nIt is about the records: {', '.join(n.rsplit('.', 1)[-1] for n in ch['records'])}\n" if ch["records"] else
+          "\n! It names no record. Any data it needs is typed in or comes with the answer, and its source isn't kept here.\n")
+    if not ai:
+        try: said = input(f'Is this exactly what {earlier[0]} certified on {earlier[1]}? Type "yes": ' if earlier else
+                          'Does the Lean ask for exactly what the words say? Type "yes": ')
+        except EOFError: said = ""
+        if said.strip().lower() != "yes": raise Problem("not certified. Change the Lean or the words, then try again")
+    now = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    me = {"by": ai or p.submitter, "ai": bool(ai), "when": now}
+    c = {"challenge": ch["name"], **({"by": earlier[0], "ai": False, "when": earlier[1], "entered": {**me, "evidence": earlier[2]}} if earlier else me),
+         "says": ch["says"], "lean": own, "records": {n: ids[n] for n in ch["records"]}, "fingerprint": ch["fingerprint"]}
+    f = folder(p) / f"{ch['name'].removeprefix('Organum.').removeprefix(p.name + '.')}.json"
+    write(f, json.dumps(c, indent=1, ensure_ascii=False) + "\n")
+    return c, f
+
+
+def state(p, told, ids):
+    """Each certified challenge, whether it is still what was certified, and what answers it."""
+    out = []
+    for full, c in saved(p).items():
+        if full not in told: raise Problem(f"the challenge {full} was certified, but is no longer in the project. Put it back, or delete its file in challenges/")
+        ch = about(told, full)
+        answers = [d["name"] for d in told.values() for a in d.get("about", [])
+                   if a["claim"] == full and a["holds"] and a["fixed"] and not a["assumes"] and not a["from"]]
+        moved = [n for n in ch["records"] if n in c.get("records", {}) and ids.get(n) != c["records"][n]]
+        out.append({"name": full, "says": ch["says"], "by": c["by"], "doubt": doubt(c), "when": c["when"], "certified": certifier(c),
+                    "same": c["fingerprint"] == ch["fingerprint"], "answers": answers, "records": ch["records"], "corrected": moved})
+    return out
+
+
+def lines(stated):
+    short = lambda n: n.removeprefix("Organum.")
+    for s in stated:
+        yield f"  {short(s['name'])}: {' '.join(s['says'].split())}"
+        yield f"    {'! ' if s['doubt'] else ''}{s['certified']}; " + (f"answered by {', '.join(map(short, s['answers']))}" if s["answers"] else "no answer yet")
+        if s["corrected"]: yield f"    corrected since it was certified: {', '.join(n.rsplit('.', 1)[-1] for n in s['corrected'])}"
+
+
+# ---------------------------------------------------------------- answers
+
+def sealed(work):
+    """What to put before a command so that it can write only to `work` and has no network, where this machine can do that."""
+    if not (sys.platform == "linux" and shutil.which("bwrap")): return None
+    cmd = ["bwrap", "--ro-bind", "/", "/", "--dev", "/dev", "--proc", "/proc", "--bind", str(work), str(work),
+           "--unshare-all", "--die-with-parent", "--new-session", "--"]
+    return cmd if run([*cmd, "true"], work).returncode == 0 else None
+
+
+def lean_env(p):
+    """The settings `lake env` gives, so that Lean can be started without Lake."""
+    out = run(["lake", "env"], p.root)
+    if out.returncode: raise Problem("`lake env` failed: " + out.stderr.strip())
+    return dict(l.split("=", 1) for l in out.stdout.splitlines() if re.match(r"\w+=", l))
+
+
+def text_rules(text, modules):
+    """Organum's own rules for the text of a file: among them, nothing that runs when Lean reads it."""
+    from .platform import organum
+    spec = importlib.util.spec_from_file_location("organum_text_rules", organum() / "scripts" / "check.py")
+    rules = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(rules)
+    text = re.sub(r"(?m)^import (\S+)", lambda m: "import Organum.X" if m[1] in modules else m[0], text)
+    here = os.getcwd()
+    with tempfile.TemporaryDirectory() as d:
+        write(Path(d) / "Organum" / f"{STEM}.lean", text)
+        os.chdir(d)
+        try: rules.shape(f"Organum/{STEM}.lean")
+        finally: os.chdir(here)
+    return [e.split(": ", 1)[1] for e in rules.errors]
+
+
+def wrapped(p, text, stem, module, title):
+    """The file as one of the project: it imports the challenge, and has a namespace of its own. Also says after which
+    line of the author's file lines were added, and how many."""
+    ls = text.splitlines()
+    last = max((i for i, l in enumerate(ls, 1) if re.match(r"import\s", l)), default=0)
+    more = [] if any(re.match(rf"import\s+{re.escape(module)}\s*$", l) for l in ls[:last]) else [f"import {module}"]
+    space = None if re.search(r"(?m)^namespace\s+Organum\b", text) else f"Organum.{p.name}.Answers.{stem}"
+    more += ["", f"/-! An answer to {title}. -/"] + (["", f"namespace {space}", ""] if space else [""])
+    return "\n".join([*ls[:last], *more, *ls[last:], *(["", f"end {space}"] if space else [])]) + "\n", last, len(more)
+
+
+def described(text, answers, title):
+    """The same text, with words above each answer that has none, since Organum wants them."""
+    ls = text.splitlines()
+    for a in answers:
+        name = re.escape(a["theorem"].rsplit(".", 1)[-1])
+        for i, l in enumerate(ls):
+            if re.match(rf"theorem\s+(\S+\.)?{name}(?![\w.'])", l) and not next((x for x in reversed(ls[:i]) if x.strip()), "").rstrip().endswith("-/"):
+                ls.insert(i, f"/-- an answer to {title}. -/"); break
+    return "\n".join(ls) + "\n"
+
+
+def judge(p, file, text, module, challenge, stem):
+    """({"ok", "why" or "answers"}, the file as one of the project, whether it was compiled in a sealed space)."""
+    title = challenge.rsplit(".", 1)[-1]
+    full, after, added = wrapped(p, text, stem, module, title)
+    no = lambda reason, seal=None: ({"ok": False, "why": reason}, full, seal)
+    if bad := text_rules(text, p.modules()): return no("Organum doesn't take such a file: " + "; ".join(bad))
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as d:
+        d = Path(d).resolve()
+        src, out = d / f"{STEM}.lean", d / f"{STEM}.olean"
+        write(src, full)
+        seal, env = sealed(d), lean_env(p)
+        env["LEAN_PATH"] = os.pathsep.join([env["LEAN_PATH"], str(d)])
+        tools = Path(env["LEAN_SYSROOT"]) / "bin"
+        program = lambda name, *a: run([*(seal or []), str(tools / name), *map(str, a)], d, env={**os.environ, **env})
+        def lean(f, *a):
+            if not seal or f.parent == d: return program("lean", *a, f)
+            shutil.copy(f, d / "Why.lean")                      # only this folder is open to a sealed command
+            return program("lean", *a, d / "Why.lean")
+        built = lean(src, "-o", out)
+        if built.returncode or not out.is_file():
+            def place(m):
+                n = int(m[1])
+                return f"{file.name}, line {n if n <= after else n - added}" if not after < n <= after + added else "the lines the tool added"
+            said = (built.stdout + built.stderr).strip()
+            errors = re.sub(r"(?m)^(.+?\.lean:\d+:\d+): error(?:\([^)]*\))?:", r"error: \1:", said)
+            words, everything = why.explain(d, errors, lean)
+            here = "(?:" + re.escape(str(src)) + "|" + re.escape(src.name) + ")"
+            tidy = lambda t: re.sub(here + r"(?:, line |:)(\d+)(?::\d+)?", place, t)
+            return no("\n".join(map(tidy, words)) if everything else "Lean does not accept it:\n" + tidy("\n".join(said.splitlines()[:20])), bool(seal))
+        again = program("leanchecker", STEM)
+        if again.returncode: return no("Lean's kernel does not accept it when it checks the compiled file again:\n" + (again.stdout + again.stderr).strip()[:400], bool(seal))
+        got = program("lean", "--run", HERE / "Judge.lean", module, STEM, challenge)
+        line = next((l for l in got.stdout.splitlines() if l.startswith("{")), None)
+        if got.returncode or not line: raise Problem("the comparison stopped: " + (got.stderr + got.stdout).strip()[-400:])
+        r = json.loads(line)
+        for a in r.get("answers", []):
+            if extra := set(a["axioms"]) - STANDARD: return no(f"it is not proved from Lean's three axioms alone: it uses {', '.join(sorted(extra))}", bool(seal))
+    return r, full, bool(seal)

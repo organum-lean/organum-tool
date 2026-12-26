@@ -10,7 +10,9 @@ declaration the author wrote:
   else what it says something equals (`count = 3`, `counts = [3, 4]`);
 * `about`: what a theorem's conclusion says about each `claim` it names: whether it `holds`, what it `assumes`, which
   other claims it follows `from`, the `records` it is applied to, and `fixed`: whether it is about definite results;
-* `defined`: for a claim, all it is defined from, as text to hash.
+* `defined`: for a claim, all it is defined from, as text to hash;
+* `asks`: whether it is a definition or structure that gives a `Prop`; `meaning`: like `defined`, but with what records hold left
+  out, so that correcting a record does not change it; `uses`: the records it names.
 
 What each claim rests on comes from Organum's own `scripts/Entries.lean`, not from here. -/
 
@@ -95,17 +97,17 @@ def about (claims : List Name) (t : Expr) : MetaM (List Json) :=
         ("numbers", toJson (c.getAppArgs.filterMap number?))]
 
 /-- everything in the project's own files that a claim is defined from, as Lean's kernel has it. Proofs are left out:
-    which proof is given changes nothing in what is said. -/
-partial def definition (env : Environment) (mods : Array Nat) (n : Name) : StateM (NameSet × Array (Name × String)) Unit := do
+    which proof is given changes nothing in what is said. With `closed`, a record gives only its name and type. -/
+partial def definition (env : Environment) (mods : Array Nat) (closed : Bool) (n : Name) : StateM (NameSet × Array (Name × String)) Unit := do
   if (← get).1.contains n then return
   modify fun (s, o) => (s.insert n, o)
   let some idx := env.getModuleIdxFor? n | return
   if !mods.contains idx.toNat then return
   let some ci := env.find? n | return
-  let value := if ci matches .thmInfo _ then none else ci.value?
+  let value := if ci matches .thmInfo _ || (closed && ci.type.isAppOf `Organum.Record) then none else ci.value?
   modify fun (s, o) => (s, o.push (n, s!"{ci.type.dbgToString} := {(value.map Expr.dbgToString).getD ""}"))
   let more := match ci with | .inductInfo i => i.ctors.toArray | _ => #[]
-  for m in ci.type.getUsedConstants ++ ((value.map Expr.getUsedConstants).getD #[]) ++ more do definition env mods m
+  for m in ci.type.getUsedConstants ++ ((value.map Expr.getUsedConstants).getD #[]) ++ more do definition env mods closed m
 
 unsafe def main (args : List String) : IO Unit := do
   initSearchPath (← findSysroot)
@@ -128,9 +130,13 @@ unsafe def main (args : List String) : IO Unit := do
           fields := fields ++ [("says", toJson (toString (← ppExpr ci.type))), ("numbers", toJson (numbers ci.type))]
             ++ [("about", toJson (← about claims ci.type))]
         if claims.contains n then
-          let ((), _, defs) := (definition env idxs n).run ({}, #[])
+          let ((), _, defs) := (definition env idxs false n).run ({}, #[])
           fields := fields ++ [("defined", toJson (defs.map fun (m, t) => #[m.toString, t]))]
           let claim ← forallTelescope ci.type fun xs r => return r.isProp && !xs.isEmpty
-          fields := fields ++ [("claim", toJson claim)]
+          let ((), _, meaning) := (definition env idxs true n).run ({}, #[])
+          let asks ← forallTelescope ci.type fun _ r => return r.isProp && (ci matches .defnInfo _ | .inductInfo _)
+          let uses := meaning.filter fun (m, _) => (env.find? m).any (·.type.isAppOf `Organum.Record)
+          fields := fields ++ [("claim", toJson claim), ("asks", toJson asks), ("uses", toJson (uses.map (·.1.toString))),
+            ("meaning", toJson (meaning.map fun (m, t) => #[m.toString, t]))]
         IO.println (Json.mkObj fields).compress
   discard <| (act.run' {} {}).toIO ctx {env}

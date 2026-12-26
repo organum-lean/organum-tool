@@ -104,6 +104,8 @@ theorem can_fail : ¬ WetHelps [⟨"n", true, 1⟩, ⟨"n", false, 1⟩] := by d
 | `reports = true` | it only reports a level. Any result would satisfy it, so it can't fail |
 | `words` | what Lean can't state. It is shown as argued, not checked |
 
+A claim that takes no results holds in general: a proof settles it, and it needs no test.
+
 `organum claims` shows them as a tree. The tool reads from Lean what each entry can't settle by itself: whether a claim
 can fail, what answers it, and which steps up are proved. A step counts as proved when a theorem concludes the
 upper claim from the lower one, and anything else that theorem needs is shown as an assumption.
@@ -195,6 +197,65 @@ Keep everything in a namespace under `Organum`, as here, and give every definiti
 
 `by decide +kernel` proves a statement that Lean can settle by computing. If the statement is false, the tool
 says so, with the value Lean gets. Claims about more than fixed data need an ordinary Lean proof.
+
+## Ask for something, and check the answers
+
+A **challenge** says exactly what you want, in Lean, with plain words above it. It names the records it is about:
+
+```lean
+/-- Name a pond where at least 4 frogs were heard at every visit. -/
+def LivelyPond (pond : String) : Prop :=
+  let visits := counts.value.filter (·.pond == pond)
+  visits ≠ [] ∧ ∀ v ∈ visits, 4 ≤ v.frogs
+```
+
+**Certify it.** Lean can't know what you meant, so you say that the Lean asks for what the words say:
+
+```
+organum certify LivelyPond
+```
+
+The tool shows the words, the Lean, every word of yours it is made of and the records, then asks you. It keeps your
+answer in `challenges/LivelyPond.json`. Commit that file with the challenge. If the words or the Lean change later,
+`organum check` fails until you certify it again. Correcting a record doesn't undo it, since what you ask for stays the same;
+the check says that the data was corrected.
+
+**Anyone can answer it,** a person or an AI, with a small Lean file:
+
+```lean
+theorem answer : LivelyPond "north" := by unfold LivelyPond; decide +kernel
+```
+
+```
+organum answer LivelyPond north.lean
+```
+
+```
+✓ accepted: LivelyPond "north"
+  rests on: counts
+  kept as Ponds/Answers/North.lean
+```
+
+The file is compiled apart from your project. Then Lean's kernel says whether it proves the challenge as you certified
+it. An answer that is accepted becomes part of the project, and later work can use it. A refused one leaves
+nothing behind.
+
+**Only a person certifies.** The command wants somebody typing in a terminal. An AI that certifies gives its name with
+`--ai NAME`, and the check, the page and every answer then say that no person did. The tool can't tell when
+an AI pretends to be you.
+
+**If you certified it before,** for example by locking a commit, keep the real day:
+
+```
+organum certify LivelyPond --earlier 2026-12-25 --evidence "commit 1a2b3c4"
+```
+
+It then shows both days: when it was certified, and when it was entered here. Add `--by NAME` if somebody else did.
+
+**Files from people you don't trust.** On Linux with [bubblewrap](https://github.com/containers/bubblewrap) installed
+(`sudo apt install bubblewrap`), the file is compiled in a sealed-off space, without network and unable to write
+anywhere else. Windows and macOS have no such thing here, and the tool says so each time. The proof is checked just the
+same, so for your own files it makes no difference.
 
 ## Link your software
 
@@ -408,6 +469,7 @@ Add `.organum/` to `.gitignore`. Records you already wrote in Lean are found wit
 | not saved as UTF-8 | In Excel: Save as, CSV UTF-8 |
 | printed ... it must print one answer for each | The program skipped an input or printed something extra |
 | is false ... It says ... but | The claim is false. Below it is the value Lean gets |
+| changed since it was certified | Change the challenge back, or read it again and run `organum certify` |
 | changed since version 1 was frozen | Change the claim back, or freeze it again with `--note` |
 | the paper does not say | The sentence and the paper differ, often in a number |
 | cannot make inputs of type ... | Link a definition over plain data instead |

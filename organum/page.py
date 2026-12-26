@@ -48,6 +48,12 @@ def make(p, files):
     for r in c["retracted"]: out.append(p_(f"A claim rests on {r}, which was retracted.", "warn"))
     for head, items in cl.sections(c["stated"]):
         out += [f"<h2>{e(head)}</h2>", *(stated(s, d, words) for d, s in items)]
+    if c["challenges"]:
+        out.append("<h2>Challenges, and what answers them</h2>")
+        for q in c["challenges"]:
+            out.append(f"<article><p><b>{e(q['says'])}</b></p>{p_(p.label(q['name']), 'small')}{p_(q['certified'][0].upper() + q['certified'][1:] + '.', 'warn' if q['doubt'] else 'small')}"
+                       + p_("Answered by " + names(q["answers"]) + "." if q["answers"] else "No answer yet.", "small")
+                       + p_(q["corrected"] and f"Corrected since it was certified: {names(q['corrected'])}.", "small") + lean(words.get(q["name"], {}).get("lean")) + "</article>")
     if c["sentences"]:
         out.append("<h2>Sentences of the paper, and the claims behind them</h2>")
         for s in c["sentences"]:

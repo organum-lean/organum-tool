@@ -8,8 +8,8 @@ from .project import HERE, run
 FAILED = re.compile(r"^error: (.+?\.lean):(\d+):(\d+): (.*)$")
 
 
-def explain(root, output):
-    """(what is false, in words; whether that covers every error Lean gave)."""
+def explain(root, output, lean=None):
+    """(what is false, in words; whether that covers every error Lean gave). `lean` runs Lean on a file in another way."""
     errors = [m for l in output.splitlines() if (m := FAILED.match(l))]
     spots = {}
     for m in errors: spots.setdefault(m[1], []).append((int(m[2]), int(m[3])))
@@ -25,14 +25,14 @@ def explain(root, output):
                 found.append(n)
         if not found: continue
         covered += sum(n in found for n, _ in places)
-        answers = ask(root, lines)
+        answers = ask(root, lines, lean)
         for n in sorted(found):
             name = next((m[1] for l in reversed(lines[:n]) if (m := re.search(r"\b(?:theorem|lemma|example)\s+([^\s:({\[]+)", l))), "a claim")
             said.append(words(name, f"{file}, line {n}", answers.get(n)))
     return said, bool(errors) and covered == len(errors)
 
 
-def ask(root, lines):
+def ask(root, lines, lean=None):
     """What the tactic reports, by line of the file."""
     after = max((i for i, l in enumerate(lines, 1) if re.match(r"(public )?(meta )?import\s", l)), default=0)
     extra = ["import Lean", *(HERE / "Why.lean").read_text(encoding="utf-8").splitlines()]
@@ -40,7 +40,7 @@ def ask(root, lines):
     with tempfile.TemporaryDirectory() as d:
         f = Path(d) / "Why.lean"
         f.write_text(text, encoding="utf-8", newline="\n")
-        out = run(["lake", "env", "lean", "--json", str(f)], root).stdout
+        out = (lean(f, "--json") if lean else run(["lake", "env", "lean", "--json", str(f)], root)).stdout
     got = {}
     for l in out.splitlines():
         if "ORGANUM_WHY " not in l: continue
