@@ -73,7 +73,7 @@ from there, at the commit named in `organum/core/lakefile.toml`:
 Proved in the platform's rules:
 
 * an action adds one step to the log and changes no earlier one;
-* nothing is published without a push, and what is public stays public;
+* no step of the log is published without a push, and no later step hides it again;
 * a push is of exactly the files last checked, and that check passed;
 * a published record that its author retracted has its retraction public too;
 * a retraction reaches every standing claim that rests on the record.

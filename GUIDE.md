@@ -232,7 +232,7 @@ The tool asks you to confirm, and keeps it in `compared/`. The check and the pag
 gives its name with `--ai NAME`. When the record changes, the new version counts as not compared yet. This is
 optional: a record nobody compared works just the same, and the page says so.
 
-**Every row you enter becomes public if you push, and Organum's entries are permanent.** Leave out names and
+**Every row you enter becomes public if you push, and others may have copied it before it can be removed.** Leave out names and
 anything else that should stay private. The originals aren't part of a push, but they are part of your project's folder. If you put that folder in
 a public repository, leave out papers you may not share (`.gitignore`); others then can't check those records against their originals.
 
