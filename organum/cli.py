@@ -5,6 +5,7 @@
   organum compare NAME     say that you compared a record with its source
   organum retract NAME     say that a record is wrong, where readers of the project see it
   organum find [WORDS]     what is known here: claims, records, words and challenges that match
+  organum show NAME        one statement: whether it holds, who certified what it answers, and the records it rests on
   organum claims           the claims of the paper, how each is tested and where it stands
   organum freeze CLAIM     save a claim as it is, just before its test runs
   organum check            check data, proofs, challenges, software and the paper's sentences
@@ -27,6 +28,7 @@ from . import again, before as bef, challenges as chal, claims as cl, page as pg
 from .platform import Log, describe, files_hash, fingerprint, organum
 from .project import Problem, Project, build, find_lean, write
 from .push import prepare
+from . import show as showing
 from .template import template
 
 STANDARD = chal.STANDARD
@@ -151,14 +153,15 @@ def remove(a):
 def check(a):
     p = Project()
     p.last_check.unlink(missing_ok=True)
-    log, hashed = Log(p), files_hash(p)
+    log, hashed, after = Log(p), files_hash(p), {}
+    (p.root / ".organum" / "again.json").unlink(missing_ok=True)
     def failed(): log.do({"check": {"files": hashed, "passed": False, "records": [], "claims": []}})
     try:
         bad = rec.stale(p)
         if bad: raise Problem("\n".join(bad) + "\nrun `organum record`")
         if p.records: print(f"✓ data      {len(p.records)} records match their files")
         entries = organum() / "scripts" / "Entries.lean"
-        build(p.root, why.explain, lambda out: again.report(p, out, entries, lambda index: record_ids(p, index)[0]))
+        build(p.root, why.explain, lambda out: again.report(p, out, entries, lambda index: record_ids(p, index)[0], after))
         index = p.index(entries)
         extra = [f"{e['name']} uses {', '.join(sorted(set(e['axioms']) - STANDARD))}" for e in index if set(e["axioms"]) - STANDARD]
         if extra: raise Problem("not proved from Lean's three axioms alone:\n" + "\n".join(extra))
@@ -179,6 +182,7 @@ def check(a):
         if wrong: raise Problem("the paper and its claims differ:\n" + "\n".join("  " + w for w in wrong))
         if p.paper: print(f"✓ paper     {len(said)} sentences say what their claims say")
     except Problem:
+        if after: write(p.root / ".organum" / "again.json", json.dumps({"files": hashed, **after}) + "\n")
         failed(); raise
     enter(p, log, more)
     again.keep(p, by_name, claims)
@@ -222,6 +226,7 @@ def check(a):
         "words": [{"name": n, "doc": told.get(n, {}).get("doc", ""), "lean": t} for n, t in lines.items()],
         "stated": stated, "challenges": asked, "sentences": said, "retracted": sorted({i for _, i in answer["flagged"]}), "retractions": [rec.retracted_as(t) for t in told_of.values()],
         "software": [{"text": r["text"], "agrees": r["ok"]} for r in results]}, indent=1, ensure_ascii=False) + "\n")
+    write(p.root / ".organum" / "last.json", p.last_check.read_text(encoding="utf-8"))      # kept when a later check fails, to show what was known
     return 0 if ok else 1
 
 
@@ -249,6 +254,15 @@ def find(a):
         print(f"{kind} {chal.brief(name)}: {' '.join(doc.split())}\n" + "\n".join(f"    {chal.said(p, m)}" for m in more))
     if len(found) > 20: print(f"and {len(found) - 20} more. Use more words")
     if not found: print("nothing here matches. It isn't known in this project")
+
+
+def show_statement(a):
+    """One statement or more, for a person or, with --json, for a program that draws it. With --text, an answer in Markdown whose links are checked."""
+    p = Project()
+    if a.text: print(json.dumps(showing.linked(p, sys.stdin.read()), ensure_ascii=False)); return
+    if not a.names: raise Problem("say which: organum show NAME")
+    views = showing.views(p, a.names)
+    print(json.dumps(views, ensure_ascii=False) if a.json else "\n\n".join(showing.text(v) for v in views))
 
 
 def claims(a):
@@ -402,6 +416,8 @@ def main():
     c.add_argument("--made-by", help="the program that makes the table: it gets their paths, one per line, and prints CSV")
     c.add_argument("--shape", help="the Lean structure its rows have, if a claim was written before the data")
     c = sub.add_parser("find"); c.add_argument("words", nargs="*"); c.set_defaults(run=find)
+    c = sub.add_parser("show"); c.add_argument("names", nargs="*"); c.set_defaults(run=show_statement)
+    c.add_argument("--json", action="store_true", help="for a program that draws it"); c.add_argument("--text", action="store_true", help="read an answer in Markdown and check its links to statements")
     c = sub.add_parser("claims"); c.set_defaults(run=claims)
     c = sub.add_parser("freeze"); c.add_argument("claim"); c.set_defaults(run=freeze)
     c.add_argument("--results", choices=("unseen", "seen"), help="whether anyone has seen the results of its test")

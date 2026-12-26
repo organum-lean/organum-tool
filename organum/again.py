@@ -67,8 +67,9 @@ def failed_modules(p, output):
     return [m for m in order if m in bad]
 
 
-def report(p, output, entries, ids):
-    """What a correction did to every claim, in words, or None if no record was corrected since the last check that passed."""
+def report(p, output, entries, ids, found_out=None):
+    """What a correction did to every claim, in words, or None if no record was corrected since the last check that passed.
+    The same goes in `found_out`, if one is given, claim by claim."""
     before, mods = last(p), p.modules()
     if not before or not before["records"]: return None
     # every record sits in a Lean file of the project, so if none of those changed, no record did
@@ -135,4 +136,7 @@ def report(p, output, entries, ids):
     loose = [x for x in errors if not any(here(e) is x or e["module"] == x["module"] and e["lines"] and e["lines"][0] <= x["line"] <= e["lines"][1] for e in claims.values())]
     if loose: text += ["Lean refuses these too, and claims that use them can't be judged:", *(f"    {mods[x['module']].relative_to(p.root).as_posix()}, line {x['line']}: {short(x['text'], 160)}" for x in loose[:10])]
     if lost: text.append(f"No longer in the project, or not readable: {names(lost)}")
+    if found_out is not None:
+        found_out.update(corrected=fixed, records=now, claims={n: {"verdict": "proved" if n not in why else "refuted" if why[n]["truth"] == "false" else "unproved",
+            "but": [f"{short(a)} is {short(b)}" for a, b in why[n]["sides"]] if n in why else [], "records": sorted(rests[n])} for n in claims})
     return "\n".join(text)

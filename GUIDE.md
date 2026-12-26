@@ -512,7 +512,7 @@ Install the tool first, as above, then type:
 
 | | |
 | --- | --- |
-| see what is known | `organum find frogs` |
+| see what is known | `organum find frogs`, `organum show LivelyPond` |
 | ask for data it needs | it tells you which record is missing and why; you decide where it comes from |
 | submit an answer | `organum answer LivelyPond north.lean` |
 | read why it isn't proved, and try again | the same command says which part is false |

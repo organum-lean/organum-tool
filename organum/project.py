@@ -5,7 +5,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 
 
-OWN = {"new", "record", "retract", "remove", "check", "log", "push", "claims", "freeze", "page", "certify", "answer", "compare", "find"}      # commands no plugin can replace
+OWN = {"new", "record", "retract", "remove", "check", "log", "push", "claims", "freeze", "page", "certify", "answer", "compare", "find", "show"}      # commands no plugin can replace
 
 
 class Problem(Exception):

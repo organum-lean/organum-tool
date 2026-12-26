@@ -439,6 +439,25 @@ end Organum.Ponds""")
     edit(claims, "/-- wrong. -/\ntheorem wrong : 1 + 1 = 3 := by decide\n", "")
     expect("put right", event("Stop"), 0, "organum check passed", "✓ proofs")
     expect("what is known", tool("find", "frogs", "mean", cwd=P), 0, "claim Ponds.mean_frogs", "rests on: counts", "challenge Ponds.LivelyPond", "record Ponds.counts")
+    # one statement as a reader sees it, and links to it
+    def view(answer):
+        out = subprocess.run([sys.executable, "-c", "from organum.cli import main; main()", "show", "--text"], cwd=P, capture_output=True, text=True, encoding="utf-8", input=answer)
+        return out.returncode, out.stdout + out.stderr
+    said = "So [the mean is right](organum:mean_frogs) and [toads sing](organum:toads), see `[x](organum:mean_frogs)`."
+    expect("no check mark on a retracted record", view(said), 0, "[the mean is right ✗ rests on a record that was retracted]")
+    edit(data, "6,1.2", "6,1.3"); tool("record", cwd=P); tool("check", cwd=P)
+    expect("a statement that holds", tool("show", "LivelyPond", "mean_frogs", cwd=P), 0, "✓ Certified by a person: tester", "✓ Proved: LivelyPond", "▪ counts", "Not yet compared with its source")
+    expect("a link to one that holds, and one to nothing", view(said), 0, "[the mean is right ✓](https://organum.invalid/Ponds.mean_frogs?1)", "and toads sing (✗ no such statement here: `toads`)", "`[x](organum:mean_frogs)`", '"sentence": "the mean is right"')
+    before = data.read_text(encoding="utf-8")
+    edit(data, "north,5,0", "north,3,0")
+    tool("record", cwd=P)
+    expect("no check mark until it is checked again", view(said), 0, "[the mean is right ✗ not checked since the files changed]")
+    tool("check", cwd=P)
+    expect("a correction makes it false", tool("show", "LivelyPond", "mean_frogs", cwd=P), 0, "✓ Certified by a person: tester", "✗ False now: LivelyPond", "! counts, corrected", "mean frogs is 9/2 now")
+    edit(claims, "4 or more frogs", "3 or more frogs")
+    tool("check", cwd=P)
+    expect("the challenge changed too", tool("show", "LivelyPond", cwd=P), 0, "! Changed since it was certified: tester")
+    edit(claims, "3 or more frogs", "4 or more frogs"); data.write_text(before, encoding="utf-8", newline="\n"); tool("record", cwd=P); tool("check", cwd=P)
     expect("what isn't", tool("find", "toads", cwd=P), 0, "It isn't known in this project")
     if claude := shutil.which("claude"):                      # the real one; no account is needed, since nothing reaches the model
         here = Path(__file__).resolve().parent / "connectors" / "claude-code"

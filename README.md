@@ -50,6 +50,7 @@ from there, at the commit named in `organum/core/lakefile.toml`:
 
 * `Organum/Platform.lean` says what a user can do, when it is allowed, and what it makes public. The program
   every command asks is compiled from it. It is [proposed as an entry](https://github.com/organum-lean/Organum/pull/5).
+* `organum/core/Shown.lean`, not in Organum yet, says what a reader is told about a statement and when it may have a check mark.
 * `scripts/Entries.lean` reads what your files declare, and which records each claim rests on.
 * `scripts/check.py` is what `organum push` runs, from Organum's latest version.
 
