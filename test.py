@@ -76,7 +76,7 @@ with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as d:
     # another file, with an odd header, an empty cell, a name that looks like a number and a quote
     (P / "data/meter.csv").write_text('id,end,flow (L/s)\n007,true,-1.5\n"a ""b""",false,\n', encoding="utf-8", newline="\n")
     expect("a file with no origin is refused", tool("record", "data/meter.csv", cwd=P), 1, "what it came from")
-    expect("record a second file", tool("record", "data/meter.csv", "--about", "Flow readings", "--from", "instrument", "--detail", "meter 2", cwd=P), 0)
+    expect("record a second file", tool("record", "data/meter.csv", "--about", "Flow readings", "--from", "instrument", "--detail", "meter 2", "--unseen", cwd=P), 0, "meter is a record")
     lean = (P / "Ponds/Data/Meter.lean").read_text(encoding="utf-8")
     expect("its types", (0, lean), 0, "id       : String", "c_end    : Bool", "flow_L_s : Option Rat", '⟨"007", true, some (-1.5)⟩', '⟨"a \\"b\\"", false, none⟩')
 
@@ -102,7 +102,7 @@ run = "python tools/mean.py"
 data = "frogs"
 """
     setting(plugins)
-    expect("a reader plugin", tool("record", "data/toads.txt", "--about", "Toads", "--from", "person", cwd=P), 0, "wrote")
+    expect("a reader plugin", tool("record", "data/toads.txt", "--about", "Toads", "--from", "person", "--unseen", cwd=P), 0, "toads is a record")
     lean = (P / "Ponds/Data/Toads.lean").read_text(encoding="utf-8")
     expect("its record names the plugin", (0, lean), 0, '⟨"north", 2⟩', "Read by the plugin `python tools/read.py`")
     expect("a program that follows a definition", tool("check", cwd=P), 0, "it and mean agree on 1 recorded and 200 made-up")
@@ -257,9 +257,9 @@ end Organum.Rain""")
     for i, (pond, wet, frogs) in enumerate([("north", "true", 5), ("north", "false", 2), ("south", "true", 4), ("south", "false", 3)]):
         write(f"data/originals/{i}.txt", f"{frogs} {wet} {pond}\n")
     write("tools/table.py", "import sys\nprint('frogs,pond,wet,note')\nfor f in sys.stdin:\n    n, wet, pond = open(f.strip()).read().split()\n    print(f'{n},{pond},{wet},')\n")
-    say = ("record", "data/visits.csv", "--about", "Visits", "--from", "person", "--shape", "Visit", "--made-by", "python tools/table.py")
+    say = ("record", "data/visits.csv", "--about", "Visits", "--from", "person", "--shape", "Visit", "--unseen", "--made-by", "python tools/table.py")
     expect("a program with no original files", tool(*say, cwd=R), 1, "which files")
-    expect("a table made from its originals", tool(*say, "--originals", "data/originals/*.txt", cwd=R), 0, "wrote Rain/Data/Visits.lean")
+    expect("a table made from its originals", tool(*say, "--originals", "data/originals/*.txt", cwd=R), 0, "visits is a record")
     lean = (R / "Rain/Data/Visits.lean").read_text(encoding="utf-8")
     expect("its record", (0, lean), 0, "import Rain.Stated", "Record (List Visit)", 'rowOfVisits 5 "north" true none', "from 4 original files, sha256:")
     write("Rain/Results.lean", """import Rain.Data.Visits
@@ -501,7 +501,7 @@ def loose (_ : List Report) : List String := ["trust me"]
 end Organum.Ponds
 """, encoding="utf-8", newline="\n")
     (P / "data/reports.csv").write_text("challenge,missing\nLively,visits in the rain\nLively,visits in the rain\nBig,only this year\nBig,\x1b[2Jodd\nBig,\x1b[2Jodd\n", encoding="utf-8", newline="\n")
-    expect("reports are an ordinary record", tool("record", "data/reports.csv", "--about", "One report", "--from", "person", "--shape", "Report", cwd=P), 0, "Reports.lean")
+    expect("reports are an ordinary record", tool("record", "data/reports.csv", "--about", "One report", "--from", "person", "--shape", "Report", "--unseen", cwd=P), 0, "reports is a record")
     (D / "ask.lean").write_text("""/-- whatever was missing twice. -/
 def ask (reports : List Report) : List String :=
   let missing := reports.map (·.missing)
@@ -536,6 +536,127 @@ theorem answer : AsksAgain ask := by
     expect("nor when its challenge changed", tool("certify", "Big", "--ai", "Robot", cwd=P), 0, "! ask reports.value was not run", "✓ certified")
     toml.write_text(before + "\n[before]\npush = \"ask reports.value\"\n", encoding="utf-8", newline="\n")
     expect("no other moment", tool("check", cwd=P), 1, "the only moment under [before] is `certify`")
+
+with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as d:
+    # data coming in, each way
+    tool("new", "Ponds", "--submitter", "tester", cwd=d)
+    P, D = Path(d) / "Ponds", Path(d)
+    toml, mine = P / "organum.toml", D / "home" / "ai.toml"
+    os.environ["ORGANUM_AI"] = str(mine)
+    def person(said, *args, env={}):
+        """The tool with a person at the terminal, who types these lines."""
+        code = ("import io, sys\nclass Terminal(io.StringIO):\n    def isatty(self): return True\n"
+                f"sys.stdin = Terminal({said!r})\nfrom organum.cli import main\nmain()")
+        out = subprocess.run([sys.executable, "-c", code, *args], cwd=P, capture_output=True, text=True, encoding="utf-8", env={**os.environ, **env})
+        return out.returncode, out.stdout + out.stderr
+    def lean(name): return 0, (P / f"Ponds/Data/{name}.lean").read_text(encoding="utf-8")
+
+    # a file from anywhere
+    outside = D / "Spring counts.csv"
+    outside.write_bytes(b"pond,frogs,flow\r\nnorth,5,1.5\r\nsouth,,2\r\neast,4,3\r\nwest,9,n/a\r\nlow,1,\x1b[31m\r\n")
+    say = ("record", str(outside), "--about", "One visit", "--from", "person", "--detail", "by ear")
+    expect("nobody has seen it", tool(*say, cwd=P), 1, "Nothing is entered until a person has looked", "south", "1 empty", "organum enter spring_counts")
+    expect("so it is no record", (int("Spring" in toml.read_text(encoding="utf-8")), ""), 0)
+    expect("nothing outside can write on the terminal", (int("\x1b" in tool("enter", "spring_counts", cwd=P)[1]), ""), 0)
+    expect("the person says no", person("no\n", *say), 1, "Nothing is entered")
+    expect("it waits", tool("enter", cwd=P), 0, "spring_counts")
+    expect("the person picks a type, and says yes", person("frogs=Rat\npond=Nat\nyes\n", "enter", "spring_counts"), 0, "Rat, number", "is not a Nat", "spring_counts is a record")
+    expect("the file is kept as it was", (int((P / "data/spring_counts.csv").read_bytes() != outside.read_bytes()), ""), 0)
+    expect("its record says no more than that", (int("Nobody" in lean("Spring_counts")[1]), lean("Spring_counts")[1]), 0, "frogs : Option Rat", "Came from a person: by ear. -/")
+    edit(P / "data/spring_counts.csv", "north,5", "north,6")
+    expect("changed since somebody looked", tool("record", cwd=P), 1, "changed since tester looked at it", "north  6")
+    expect("and the check says so", tool("check", cwd=P), 1, "run `organum record`")
+    expect("looked at again", person("yes\n", "record"), 0, "wrote Ponds/Data/Spring_counts.lean")
+    expect("another file of that name", person("yes\n", "record", str(outside), "--name", "counts", "--about", "x", "--from", "person"), 1, "there is a record counts already")
+
+    # rows typed by hand
+    expect("rows typed by hand", person("evening\nOne visit\nmy notebook\npond, frogs\nnorth, 4\nsouth\n\"south, low\", 6\n\nyes\n", "record", "--typed"), 0,
+           "row 2 has 1 cells", "south, low", "evening is a record")
+    expect("their record", lean("Evening"), 0, '⟨"south, low", 6⟩', "Came from a person: my notebook. -/")
+    expect("nobody will look", tool("record", str(outside), "--name", "quick", "--about", "One visit", "--from", "program", "--unseen", cwd=P), 0, "quick is a record")
+    expect("so the record says it", lean("Quick"), 0, "Nobody looked at it before it was entered.")
+
+    # an address
+    expect("an address in the open", tool("record", "http://example.org/a.csv", cwd=P), 1, "https://")
+    expect("a key in an address", tool("record", "https://example.org/a.csv?api_key=SECRET1", cwd=P), 1, "holds a key")
+    trials = "https://clinicaltrials.gov/api/v2/studies?format=csv&filter.ids=NCT01365000,NCT02737059&fields=NCT%20Number%7CEnrollment"
+    got = person("yes\n", "record", trials, "--name", "trials", "--about", "One registered trial", "--from", "paper", "--detail", "ClinicalTrials.gov")
+    if "answered 5" in got[1] or "could not fetch" in got[1]: print("--   the registry can't be reached now:", got[1])
+    else:
+        expect("fetched from a public source", got, 0, "NCT01365000", "trials is a record")
+        expect("its record says from where", lean("Trials"), 0, "Fetched from https://clinicaltrials.gov/api/v2/studies?format=csv&filter.ids=", "NCT02737059")
+        kept = (P / "data/trials.csv").read_bytes()
+        (P / "data/trials.csv").write_bytes(kept.replace(b"NCT02737059", b"NCT00000000"))
+        expect("what was fetched can't be changed", person("yes\n", "record"), 1, "no longer the file it was entered from")
+        (P / "data/trials.csv").write_bytes(kept)
+
+    # an AI that the person connected
+    paper = D / "smith2020.txt"
+    paper.write_text("Table 1. north 5.5, south 4.5\n", encoding="utf-8")
+    ask = ("record", str(paper), "--ask", "each pond's mean", "--about", "One pond", "--from", "paper", "--detail", "Smith 2020")
+    expect("no AI is built in", tool(*ask, cwd=P), 1, "no AI is connected")
+    expect("a key is never taken", tool("ai", "add", "a", "--address", "https://example.org/v1/chat/completions", "--model", "m", "--key", "sk-SECRET1", cwd=P), 1, "Never give the key itself")
+    expect("nor sent in the open", tool("ai", "add", "a", "--address", "http://example.org/v1/chat/completions", "--model", "m", cwd=P), 1, "https://")
+    (D / "robot.py").write_text("""import os, sys
+asked = sys.stdin.read()
+assert "each pond's mean" in asked and os.listdir(".") == ["smith2020.txt"], (asked, os.listdir("."))
+print("Here it is:\\n```csv\\npond,mean,found_in\\nnorth,5.5,Table 1\\nsouth,4.5,Table 1\\n```")
+""", encoding="utf-8")
+    expect("a command on this computer", tool("ai", "add", "robot", "--command", f'python "{(D / "robot.py").as_posix()}"', "--model", "Robot 1", cwd=P), 0, "robot is connected")
+    expect("it reads, and enters nothing", tool(*ask, cwd=P), 1, "Read from the original by an AI: Robot 1", "Table 1", "Nothing is entered")
+    expect("the person agrees", person("yes\n", "enter", "smith2020"), 0, "it can be wrong. Compare it with data/originals/smith2020.txt", "smith2020 is a record")
+    expect("its record names the AI", lean("Smith2020"), 0, "Read from the original by an AI: Robot 1.", "from 1 original file, sha256:")
+    expect("an AI that read it elsewhere", tool("record", str(outside), "--name", "smith", "--read-by", "Claude", "--about", "x", "--from", "paper", cwd=P), 1, "--originals the file it read")
+    expect("is named too", tool("record", str(outside), "--name", "smith", "--read-by", "Claude", "--originals", str(paper), "--about", "x", "--from", "paper", cwd=P), 1, "by an AI: Claude", "data/originals/smith2020.txt")
+    expect("dropped", tool("remove", "smith", cwd=P), 0, "dropped the draft smith")
+
+    # an address with a key
+    import http.server, threading
+    asked = []
+    class Lab(http.server.BaseHTTPRequestHandler):
+        def do_POST(self):
+            asked.append((self.path, self.headers["Authorization"], json.loads(self.rfile.read(int(self.headers["Content-Length"])))))
+            if self.path == "/moved": self.send_response(302); self.send_header("Location", "/v1"); self.end_headers(); return
+            text = json.dumps({"error": f"bad key {self.headers['Authorization']}"} if self.path == "/bad" else {"model": "lab-2", "choices": [{"finish_reason": "length" if self.path == "/cut" else "stop",
+                               "message": {"content": "pond,mean\nnorth,7\n" if self.path != "/words" else "I'm sorry,\n\"I, can't"}}]}).encode()
+            self.send_response(401 if self.path == "/bad" else 200); self.end_headers(); self.wfile.write(text)
+        def log_message(self, *a): pass
+    lab = http.server.HTTPServer(("127.0.0.1", 0), Lab)
+    threading.Thread(target=lab.serve_forever, daemon=True).start()
+    def at(path): return tool("ai", "add", "lab", "--address", f"http://127.0.0.1:{lab.server_port}{path}", "--model", "lab-1", "--key", "LAB_KEY", cwd=P)
+    at("/v1")
+    picture = D / "figure.png"; picture.write_bytes(b"\x89PNG made up")
+    see = ("record", str(picture), "--ask", "the bars", "--about", "One bar", "--from", "paper")
+    expect("its key is not set", tool(*see, cwd=P), 1, "LAB_KEY is not set")
+    os.environ["LAB_KEY"] = "SECRET1"
+    expect("a picture, and the AI that answered", tool(*see, cwd=P), 1, "by an AI: lab-2", "north  7", "data/originals/figure.png")
+    expect("what was sent", (len(asked), json.dumps(asked)), 1, "Bearer SECRET1", '"model": "lab-1"', "data:image/png;base64,")
+    at("/bad"); expect("an error doesn't show the key", (lambda g: (g[0] + ("SECRET1" in g[1]), g[1]))(tool(*see, cwd=P)), 1, "answered 401", "[key]")
+    at("/cut"); expect("an answer that was cut off", tool(*see, "--name", "cut", cwd=P), 1, "cut off")
+    at("/words"); expect("an answer that is no table", tool(*see, "--name", "none", cwd=P), 1, "did not answer with a table", "I'm sorry")
+    n = len(asked); at("/moved"); expect("a key never follows a redirect", tool(*see, "--name", "moved", cwd=P), 1, "answered 302")
+    expect("not even once", (len(asked) - n, ""), 1)
+    lab.shutdown()
+    left = [f for f in P.rglob("*") if f.is_file() and ".lake" not in f.parts and b"SECRET1" in f.read_bytes()] + [f for f in [mine] if b"SECRET1" in f.read_bytes()]
+    expect("the key is written nowhere", (len(left), str(left)), 0)
+
+    # from inside Claude Code
+    def types(args, session="one", kind="UserPromptExpansion", **more):
+        out = subprocess.run([sys.executable, "-c", "from organum.claude_code import main; main()"], cwd=D, capture_output=True, text=True, encoding="utf-8",
+                             input=json.dumps({"hook_event_name": kind, "session_id": session, "cwd": str(P), "command_name": "organum:enter", "command_args": args, **more}))
+        r = json.loads(out.stdout) if not out.returncode else {}
+        return out.returncode, r.get("reason") or str(r.get("hookSpecificOutput")) + out.stderr
+    expect("yes to data never shown", types("figure yes"), 0, "nothing was entered", "north  7")
+    edit(P / "data/figure.csv", "north,7", "north,8")
+    expect("changed since it was shown", types("figure yes"), 0, "nothing was entered", "north  8")
+    expect("the person agrees to what was shown", types("figure yes"), 0, "figure is a record")
+    expect("nothing more to enter", types("figure"), 0, "is a record already")
+    edit(P / "data/figure.csv", "north,8", "north,9")
+    expect("changed since", types("figure"), 0, "north  9"); expect("agreed again", types("figure yes"), 0, "figure is a record")
+    for label, command, said in [("Claude enters what nobody saw", "organum record x.csv --about y --unseen", "'ask'"), ("Claude types the command", "claude -p '/organum:enter x yes'", "'deny'"), ("Claude brings data in", "organum record x.csv --about y", "None")]:
+        expect(label, types("", kind="PreToolUse", tool_input={"command": command}), 0, said)
+    expect("all of it checks", tool("check", cwd=P), 0, "records match their files")
+    del os.environ["ORGANUM_AI"], os.environ["LAB_KEY"]
 
 print("all passed" if not fails else f"{fails} failed")
 sys.exit(bool(fails))

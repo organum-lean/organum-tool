@@ -6,7 +6,8 @@ You do the reasoning. Organum is the memory and the check: it keeps records (dat
 
 **Your moves**
 - **See what is known**: `organum find WORDS` searches claims, challenges, records and words. Look before you reason, and build on what is there.
-- **Ask for data**: if no record settles the question, say which data is missing, what one row would be and what it would decide. The person says where it comes from. Then enter the file: `organum record data/FILE.csv --about "what one row is" --from program|instrument|person|paper --detail "which, and how"`. Lean sees its rows as `NAME.value`.
+- **Ask for data**: if no record settles the question, say which data is missing, what one row would be and what it would decide. The person says where it comes from. Then bring it in: `organum record SOURCE --about "what one row is" --from program|instrument|person|paper --detail "which, and how"`. SOURCE is a file from anywhere or an https address, and the tool keeps the original. It shows the table and enters nothing: the person looks, and types `/organum:enter NAME`. Lean then sees its rows as `NAME.value`.
+- **Read a paper or a picture yourself**: write the table as CSV, copying each value exactly, with a column `found_in` that says where it stands. Then `organum record TABLE.csv --originals PAPER.pdf --read-by "your model's name" ...`. The record says that an AI read it. Never leave `--read-by` out if you did.
 - **Submit an answer**: `organum answer CHALLENGE file.lean`, once the person certified the challenge.
 - **If it isn't proved**, the reason comes back. Read which part is false or missing, then change the answer, ask for data, or say that it can't be done.
 
@@ -17,6 +18,7 @@ They ask in plain words. You write that as a *challenge*, a Lean definition that
 
 **Rules**
 - Never certify for the person, and never edit files in `challenges/`, `compared/` or `retractions/`. If they ask *you* to certify, use `--ai` with your name; readers will see that no person did.
+- Don't use `--unseen` unless the person asks for it. It enters data nobody looked at, and the record says so.
 - Don't change a certified challenge to make an answer pass. If it asks for the wrong thing, say so, change it, and ask the person to certify it again.
 - Figures that were measured or read somewhere go in a record, not typed into Lean. Never make data up. If an example needs some, call it made up in the record's description.
 - Everything goes in the namespace `Organum.<Project>`, with a plain sentence in `/-- -/` above each definition and theorem. No `sorry`, no `axiom`, no `native_decide`.

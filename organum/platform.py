@@ -1,13 +1,13 @@
 """The thin layer around the platform's Lean program (Organum's `Organum.Platform`, compiled with core/Main.lean). It keeps the log on disk,
 fingerprints files, and asks the program before every action. It decides nothing itself."""
-import datetime, hashlib, json, os, re, shutil, sys
+import datetime, functools, hashlib, json, os, re, shutil, sys
 from pathlib import Path
 
 from . import plugins, records
 from .project import HERE, Problem, build, run
 
 CORE = HERE / "core"
-FILES = ("Main.lean", "Shown.lean", "lakefile.toml", "lean-toolchain")
+FILES = ("Main.lean", "Shown.lean", "Entry.lean", "lakefile.toml", "lean-toolchain")
 
 
 def program():
@@ -27,6 +27,15 @@ def program():
 def organum():
     """The copy of Organum the program was built from: its rules, and its script that reads declarations."""
     return Path(program()).parents[3] / ".lake" / "packages" / "organum"
+
+
+@functools.lru_cache(maxsize=None)
+def draft(facts):
+    """What a record says about how it came in, and why it may not be entered yet, if it may not (core/Entry.lean). `facts` is JSON."""
+    out = run([program()], HERE, input='{"log": [], "drafts": [' + facts + "]}")
+    answer = json.loads(out.stdout or '{"error": "no answer"}')
+    if "error" in answer: raise Problem(f"the platform program failed: {answer['error']} {out.stderr.strip()}")
+    return answer["drafts"][0]
 
 
 class Log:

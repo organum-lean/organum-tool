@@ -35,6 +35,18 @@ Claims, and the records each rests on:
 **[The guide](GUIDE.md)** covers the rest: starting a paper from its claims, adding data and claims, certifying challenges, checking their answers and putting them to use, linking software, correcting mistakes, pushing,
 and what isn't switched on yet.
 
+## Bring in your data
+
+```
+organum record ~/Downloads/spring.csv                       # a file from anywhere
+organum record https://...                                  # a public source
+organum record --typed                                      # rows you type
+organum record smith2020.pdf --ask "the means in table 2"   # a paper or picture, read by an AI you connected
+```
+
+You see every row before it is entered, the original is kept, and the record says if an AI read it. No AI is built in:
+[connect any](GUIDE.md#connect-your-ai), with a command on your computer or with an address and your key.
+
 ## With Claude Code
 
 ```
@@ -51,6 +63,8 @@ from there, at the commit named in `organum/core/lakefile.toml`:
 * `Organum/Platform.lean` says what a user can do, when it is allowed, and what it makes public. The program
   every command asks is compiled from it. It is [proposed as an entry](https://github.com/organum-lean/Organum/pull/5).
 * `organum/core/Shown.lean`, not in Organum yet, says what a reader is told about a statement and when it may have a check mark.
+* `organum/core/Entry.lean`, not in Organum yet, says what must be known before data becomes a record, and what the record says about how it came in.
+  Proved: what is entered has a source, somebody was asked to look, and the original is kept of what was fetched or read by an AI; a record an AI read names it.
 * `scripts/Entries.lean` reads what your files declare, and which records each claim rests on.
 * `scripts/check.py` is what `organum push` runs, from Organum's latest version.
 

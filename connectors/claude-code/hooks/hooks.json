@@ -1,8 +1,8 @@
 {
   "hooks": {
     "UserPromptExpansion": [
-      { "matcher": "organum:certify", "hooks": [
-        { "type": "command", "command": "organum-claude", "args": [], "timeout": 1800, "onFailure": "block", "statusMessage": "Reading the challenge" } ] }
+      { "matcher": "organum:certify|organum:enter", "hooks": [
+        { "type": "command", "command": "organum-claude", "args": [], "timeout": 1800, "onFailure": "block", "statusMessage": "Reading the project" } ] }
     ],
     "PreToolUse": [
       { "matcher": "Bash|PowerShell|Edit|Write", "hooks": [

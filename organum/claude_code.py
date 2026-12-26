@@ -2,7 +2,8 @@
 
   UserPromptExpansion  the person typed /organum:certify. The challenge is shown to them, and once they type `yes` it is
                        kept. The command is always stopped here, so Claude takes no part in it.
-  PreToolUse           Claude wants to certify, or to change a certification: refused.
+                       /organum:enter does the same for data that waits to become a record.
+  PreToolUse           Claude wants to certify, to change a certification, or to enter data nobody saw: refused.
   SessionStart         remember the project as it is, so that only later changes are checked, and name its plug-ins.
   Stop                 Claude is done: check the project if it changed, and send Claude back to what fails.
 
@@ -15,7 +16,8 @@ LATE = 3600         # seconds after which a challenge is shown again before it i
 
 BEFORE = r"(?:^|[\s;&|(/\\\"'`])"
 PERSON = re.compile(BEFORE + r"organum(?:\.exe|\.cli)?[\"']?\s+(?:certify|compare)\b(?P<rest>[^;&|\n]*)")
-HOOKS = re.compile(BEFORE + r"organum-claude\b|/organum:certify\b|\borganum[./\\]claude_code\b")
+UNSEEN = re.compile(BEFORE + r"organum(?:\.exe|\.cli)?[\"']?\s+(?:record|enter)\b[^;&|\n]*\s--u")
+HOOKS = re.compile(BEFORE + r"organum-claude\b|/organum:(?:certify|enter)\b|\borganum[./\\]claude_code\b")
 
 
 def project(cwd):
@@ -41,31 +43,65 @@ def note(p, **new):
     write(notes(p), json.dumps({**noted(p), **new}, ensure_ascii=False) + "\n")
 
 
+def confirmed(p, event, command, name, text, yes):
+    """Whether the person typed `yes` to exactly this, shown to them here a moment ago. If not, it is noted as shown now."""
+    before = noted(p).get("shown", {})
+    what = {"session": event.get("session_id"), "command": command, "name": name, "text": text}
+    if yes and {k: before.get(k) for k in what} == what and time.time() - before.get("when", 0) < LATE:
+        note(p, shown={})
+        return True
+    note(p, shown={**what, "when": time.time()})
+    return False
+
+
+def typed(event, command):
+    """The name the person typed after a command, whether `yes` follows it, and the project."""
+    from .project import Problem
+    words = event.get("command_args", "").split()
+    if not words or len(words) > 2 or (len(words) == 2 and words[1].lower() != "yes"): raise Problem(f"give one name: /organum:{command} NAME")
+    p = project(event["cwd"])
+    if not p: raise Problem("no organum.toml here. Open the project's folder in Claude Code")
+    if not p.submitter: raise Problem("organum.toml: say who you are, with `submitter`")
+    return words[0], len(words) == 2, p
+
+
+CHANGED = "This is not what you were last shown here, so nothing was {0}. Read it as it is now.\n"
+
+
 def certify(event):
     """What the person reads. The first command shows the challenge; the same one with `yes` keeps it, if it is still what was shown."""
     from . import challenges as chal
     from .cli import to_certify
     from .project import Problem
-    words = event.get("command_args", "").split()
-    if not words or len(words) > 2 or (len(words) == 2 and words[1].lower() != "yes"):
-        raise Problem("say which challenge: /organum:certify NAME")
-    p = project(event["cwd"])
-    if not p: raise Problem("no organum.toml here. Open the project's folder in Claude Code")
-    if not p.submitter: raise Problem("organum.toml: say who you are, with `submitter`")
-    index, ch, ids, helped = to_certify(p, words[0])
+    name, yes, p = typed(event, "certify")
+    index, ch, ids, helped = to_certify(p, name)
     text = chal.question(p, index, ch, helped)
     name = chal.brief(ch["name"]).removeprefix(p.name + ".")
     if len(text) > LONGEST: raise Problem(f"{name} is too long to show here in full. Certify it in a terminal of your own: organum certify {name}")
-    before = noted(p).get("shown", {})
-    same = before.get("session") == event.get("session_id") and before.get("text") == text and time.time() - before.get("when", 0) < LATE
-    if len(words) == 2 and same:
+    if confirmed(p, event, "certify", name, text, yes):
         c, f = chal.keep(p, index, ch, ids, helped=helped, through="Claude Code")
-        note(p, shown={})
         return f"✓ {name}: {chal.certifier(c)}\n  kept in {f.relative_to(p.root).as_posix()}; commit it with the challenge"
-    note(p, shown={"session": event.get("session_id"), "text": text, "when": time.time()})
-    first = "This is not what you were last shown here, so nothing was certified. Read it as it is now.\n" if len(words) == 2 else ""
-    return (f"{first}{text}\nDoes the Lean ask for exactly what the words say? If so, type:\n  /organum:certify {name} yes\n"
+    return (f"{CHANGED.format('certified') if yes else ''}{text}\nDoes the Lean ask for exactly what the words say? If so, type:\n  /organum:certify {name} yes\n"
             "If not, tell Claude what is wrong with it. Nothing is certified yet.")
+
+
+def enter(event):
+    """The same for data: the first command shows what would be entered, and with `yes` it becomes a record."""
+    from . import entering as ent, records as rec
+    from .cli import entered, reentered
+    from .project import Problem
+    name, yes, p = typed(event, "enter")
+    r = next((r for r in p.records if r.get("name") == name), None)           # a record that changed since somebody looked
+    if r and (not r.get("looked_by") or r["looked_at"] == rec.looked_hash(p, r)): raise Problem(f"{name} is a record already, and nothing about it waits for you")
+    new = r is None
+    if new: r = ent.draft(p, name)
+    text = ent.preview(p, r)
+    if len(text) > LONGEST: raise Problem(f"{name} is too long to show here in full. Enter it in a terminal of your own: organum {'enter ' + name if new else 'record'}")
+    if confirmed(p, event, "enter", name, text + rec.looked_hash(p, r), yes):
+        with contextlib.redirect_stdout(io.StringIO()): (entered if new else reentered)(p, ent.seen(p, r, p.submitter))
+        return f"✓ {name} is a record"
+    return (f"{CHANGED.format('entered') if yes else ''}{text}\n\n" + (f"An AI read this, and it can be wrong. Compare it with {r['originals'][0]}.\n" if r.get("read_by") else "") +
+            f"Is this right? If so, type:\n  /organum:enter {name} yes\nIf not, tell Claude what to change. Nothing is entered yet.")
 
 
 def refused(event):
@@ -75,11 +111,12 @@ def refused(event):
     if m := re.search(r"^(.*)/challenges/[^/]+\.json$", changed):
         if (Path(m[1]) / "organum.toml").is_file(): return "deny", "Only a person certifies a challenge, so don't write in challenges/. Ask them to type /organum:certify NAME"
     command = str(given.get("command", ""))
-    if HOOKS.search(command): return "deny", "Only the person types this, in Claude Code itself. Ask them to type /organum:certify NAME"
+    if HOOKS.search(command): return "deny", "Only the person types this, in Claude Code itself. Ask them to type it themselves"
     asked = [m["rest"] for m in PERSON.finditer(command)]
     if any("--ai" not in rest for rest in asked):
         return "deny", ("This says that a person read it. Ask them to type /organum:certify NAME, or for `organum compare` to run it in a terminal of their own. "
                         "Do it as an AI, with --ai and your name, only if they ask for that")
+    if UNSEEN.search(command): return "ask", "Claude would enter this data although nobody looked at it. The record would say so. To look first, decline and type /organum:enter NAME"
     if asked: return "ask", "Claude would certify or compare this as an AI. Readers will see that no person did."
 
 
@@ -114,8 +151,9 @@ def answer(event):
         return {"hookSpecificOutput": {"hookEventName": kind, "permissionDecision": r[0], "permissionDecisionReason": r[1]}} if r else {}
     find_lean()
     if kind == "UserPromptExpansion":
-        if event.get("command_name") != "organum:certify": return {}
-        try: text = certify(event)
+        do = {"organum:certify": certify, "organum:enter": enter}.get(event.get("command_name"))
+        if not do: return {}
+        try: text = do(event)
         except Problem as e: text = f"✗ {e}"
         return {"decision": "block", "reason": text, "hookSpecificOutput": {"hookEventName": kind, "suppressOriginalPrompt": True}}
     try:

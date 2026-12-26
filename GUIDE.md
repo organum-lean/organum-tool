@@ -153,25 +153,62 @@ The tool can't know whether someone had seen the results. It takes your word, ex
 
 ## Add an observation
 
-It may come from a program, an instrument, a person or a paper. The steps are the same. Save it as a table with
-one row per observation (`.csv`, `.tsv`, `.json` or `.jsonl`), for example `data/spring.csv`:
+An observation may come from a program, an instrument, a person or a paper. However it comes in, the same things happen:
+
+1. The tool brings it into the project's `data/` folder as a table, one row per observation, and **keeps the original** byte for byte.
+2. **You see it**: every row, where it came from, and the type of each column. Nothing is entered yet.
+3. You type `yes`, and it is a record. Or `no`, correct the table, and `organum enter NAME`.
+
+| What you have | What you type |
+| --- | --- |
+| a file (`.csv`, `.tsv`, `.json`, `.jsonl`), anywhere on your computer | `organum record ~/Downloads/spring.csv` |
+| an address of a public source | `organum record https://...` |
+| numbers in a notebook or in your head | `organum record --typed` |
+| a paper or a picture, and an AI you connected | `organum record smith2020.pdf --ask "each pond's mean number of frogs, from table 2"` |
+
+It asks what one row is, what it came from, and which one and how. You can also say it at once:
 
 ```
-pond,frogs
-north,5
-south,9
+organum record spring.csv --about "Frogs heard in spring, one row per visit" --from person --detail "counted by ear"
 ```
 
-Then enter it, saying what a row is and where it came from:
+`--from` is `program`, `instrument`, `person` or `paper`. An empty cell becomes `none`. The tool chooses each column's type and shows it. To choose
+yourself, answer `frogs=Rat` instead of `yes`, or give `--type frogs=Rat`. The types are `Nat`, `Int`, `Rat`, `Bool` and `String`.
+
+**The record says how it came in.** If it was fetched, from where and on which day. If an AI read it, which AI. If nobody looked (`--unseen`,
+for scripts), that nobody did. The table can change later: `organum record` alone shows you what it is now and enters it again. What was fetched, and
+the original of what an AI read, can't change without the check failing.
+
+**If the source gives something that isn't a flat table,** such as JSON with lists inside, keep it as the original and name a program that makes the
+table (`--made-by`, below), or have your AI read it with `--ask`.
+
+### Connect your AI
+
+No AI is needed, and none is built in. If you want one to read papers and pictures for you, connect any AI in one of two ways:
 
 ```
-organum record data/spring.csv --about "Frogs heard in spring, one row per visit" --from person --detail "counted by ear"
+organum ai add mine --command "PROGRAM" --model "which AI it is"
+organum ai add mine --address https://.../chat/completions --model MODEL --key MY_AI_KEY
+organum ai try
 ```
 
-If you leave these out, the tool asks. `--from` is `program`, `instrument`, `person` or `paper`. `--detail` says which one, and how. The tool chooses
-each column's type, and an empty cell becomes `none`. To choose a type yourself, add a line such as
-`types = { pond = "String" }` to the record's entry in `organum.toml`, then run `organum record`. The types are
-`Nat`, `Int`, `Rat`, `Bool` and `String`.
+* **A command** on your computer. It gets the question on standard input and prints the answer. It runs in an empty folder that holds only the file
+  to read, so it doesn't see your project. This is how you use a model on your own machine, or a program of your own.
+* **An address** that speaks the common chat format, which most providers and local servers offer. Text, pictures and PDFs are sent as they are; whether
+  the model can read them depends on the provider.
+
+**Your key stays yours.** `--key` is the *name* of an environment variable that holds it. The key is never written in the project, the log or the
+settings, and never shown in an error. The connection is kept in `~/.organum/ai.toml`, for you alone. A project can't choose an AI, so opening
+somebody else's project sends nothing anywhere. With `--ask`, the file goes to the AI you chose, and the tool says so.
+
+**An AI can misread.** It is asked to copy, never to calculate, and to say in a column `found_in` where each row stands. You see the rows beside that before they
+are entered, and the record names the AI that answered.
+
+**A subscription is not a key.** Providers have rules for using a plan you pay for from another program, and they change. Check your provider's before
+you connect a command that signs in with one. If your plan includes an assistant of its own, let that assistant use Organum
+instead, as with [Claude Code](#use-it-with-claude-code): it reads the paper, and hands over the table with `--originals smith2020.pdf --read-by "its name"`.
+
+### Tables made by a program, and comparing with the source
 
 **If a program made the table from other files,** such as saved replies, keep those files and name the program:
 
@@ -196,7 +233,8 @@ gives its name with `--ai NAME`. When the record changes, the new version counts
 optional: a record nobody compared works just the same, and the page says so.
 
 **Every row you enter becomes public if you push, and Organum's entries are permanent.** Leave out names and
-anything else that should stay private.
+anything else that should stay private. The originals aren't part of a push, but they are part of your project's folder. If you put that folder in
+a public repository, leave out papers you may not share (`.gitignore`); others then can't check those records against their originals.
 
 ## Add a claim
 
@@ -524,10 +562,14 @@ Install the tool first, as above, then type:
 | `/organum:challenge find me a pond where frogs are always heard` | Claude writes the challenge in Lean, and says what it added |
 | `/organum:certify LivelyPond` | you read the words, the Lean and the records |
 | `/organum:certify LivelyPond yes` | you certify exactly what you were shown |
+| `/organum:enter spring` | you see data Claude brought in: its rows, its source, and whether an AI read it |
+| `/organum:enter spring yes` | exactly what you were shown becomes a record |
 | `/organum:check` | Claude runs the check and says in plain words what holds |
 
 `/certify` works too, unless something else has a command of that name. You can also just talk: Claude knows how the project works. When it finishes
 and the project changed, `organum check` runs by itself, and Claude is sent back to whatever fails.
+
+**Entering data is yours too.** Claude can bring a file, an address or a table it read from a paper, but nothing is entered until you looked.
 
 **Certifying is yours.** Claude never receives that command: the connector stops it first, shows you the challenge, and writes your yes down. If
 the words, the Lean or the records changed since you were shown them, it shows them again and certifies nothing. Claude is refused when it tries to

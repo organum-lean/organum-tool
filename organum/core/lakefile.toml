@@ -9,6 +9,9 @@ rev = "e943e3451d23e7f2e976569267b3f97ba516f826"   # the commit whose Organum/Pl
 [[lean_lib]]
 name = "Shown"
 
+[[lean_lib]]
+name = "Entry"
+
 [[lean_exe]]
 name = "organum-platform"
 root = "Main"

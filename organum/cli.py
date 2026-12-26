@@ -1,7 +1,11 @@
 """organum: work on Organum entries on your own machine.
 
   organum new NAME         start a project in a new folder, with a small example
-  organum record [FILE]    enter a data file as a record (no FILE: enter again every file that changed)
+  organum record WHAT      enter data as a record, after you saw it: a file, an https address, or --typed for rows you type.
+                           With --ask "what to look for", your AI reads it from a paper or a picture.
+                           Without WHAT: enter again every file that changed
+  organum enter [NAME]     look again at data that is not entered yet, and enter it
+  organum ai               the AI you connected, to read papers and pictures for you
   organum compare NAME     say that you compared a record with its source
   organum retract NAME     say that a record is wrong, where readers of the project see it
   organum find [WORDS]     what is known here: claims, records, words and challenges that match
@@ -24,7 +28,7 @@ Everything stays on your machine; sending to Organum is not open yet.
 import argparse, datetime, difflib, json, re, sys
 from pathlib import Path
 
-from . import again, before as bef, challenges as chal, claims as cl, page as pg, plugins, records as rec, sentences, software, why
+from . import again, ai, before as bef, challenges as chal, claims as cl, entering as ent, page as pg, plugins, records as rec, sentences, software, why
 from .platform import Log, describe, files_hash, fingerprint, organum
 from .project import Problem, Project, build, find_lean, write
 from .push import prepare
@@ -57,38 +61,93 @@ def new(a):
 
 def record(a):
     p = Project()
-    if a.file:
-        try: file = Path(a.file).resolve().relative_to(p.root).as_posix()
-        except ValueError: raise Problem(f"{a.file} is outside the project; put it in {p.root / 'data'}")
-        name = a.name or re.sub(r"\W+", "_", Path(a.file).stem)
-        name = name[0].lower() + name[1:]
-        if any(r.get("name") == name for r in p.records):
-            raise Problem(f"there is a record {name} already. If its file changed, run `organum record` alone.")
-        a.about = ask(a.about, "What is one row")
-        if not a.origin:
-            a.origin = ask(None, "What did it come from", rec.ORIGINS)
-            if a.origin and not a.detail: a.detail = input("Which one, and how (Enter to skip): ").strip()
-        if not a.origin or not a.about: raise Problem("say what it is and what it came from: --about \"...\" --from " + "|".join(rec.ORIGINS))
-        r = {"name": name, "file": file, "about": a.about, "from": a.origin,
-             **{k: v for k, v in (("detail", a.detail), ("originals", a.originals), ("made_by", a.made_by), ("shape", a.shape)) if v}}
-        if a.made_by:
-            if Path(a.file).is_file() and not rec.same_table(p, r):
-                raise Problem(f"{file} is there already, and is not what `{a.made_by}` makes from the original files. Move it away to have it written")
-            write(p.root / file, rec.made(p, r))
-        rec.lean_text(p, r, "2000-01-01")                 # refuse a table we cannot read before noting it
-        toml = p.root / "organum.toml"
-        write(toml, toml.read_text(encoding="utf-8").rstrip() + "\n\n[[records]]\n" + "".join(f"{k} = {json.dumps(v, ensure_ascii=False)}\n" for k, v in r.items()))
-        p = Project()
-    done = rec.refresh(p)
+    if not a.file and not a.typed:
+        def again_seen(r):
+            if a.unseen: ent.seen(p, r)
+            elif not sys.stdin.isatty(): raise Problem(f"{ent.preview(p, r)}\n\n{r['name']} changed since {r['looked_by']} looked at it. {HOW_TO_LOOK.format('record', r['name'])}")
+            elif ent.look(p, r): ent.seen(p, r, p.submitter)
+            else: raise Problem(f"{r['name']} was left as it was. Correct {r['file']}, then run `organum record` again")
+        done = rec.refresh(p, again_seen)
+        enter(p, Log(p))
+        print("\n".join(f"wrote {f}" for f in done) or "nothing changed")
+        return 0
+    return settle(p, ent.begin(p, a, ask), a.unseen)
+
+
+HOW_TO_LOOK = ("Nothing is entered until a person has looked at it. In a terminal of your own: organum {0}\n"
+               "In Claude Code: /organum:enter {1}\n"
+               "If nobody will look, add --unseen, and the record will say so")
+
+
+def enter_draft(a):
+    """Look at a draft again, as it is now, and enter it."""
+    p = Project()
+    if not a.name:
+        print("Waiting for somebody to look: " + (", ".join(ent.waiting(p)) or "nothing"))
+        return 0
+    return settle(p, ent.draft(p, a.name), a.unseen)
+
+
+def settle(p, r, unseen):
+    """Show a draft to the person, and make it a record if they say so."""
+    if unseen: print(ent.preview(p, r)); print(); entered(p, ent.seen(p, r)); return 0
+    if not p.submitter: raise Problem("organum.toml: say who you are, with `submitter`")
+    if not sys.stdin.isatty(): raise Problem(ent.preview(p, r) + "\n\n" + HOW_TO_LOOK.format("enter " + r["name"], r["name"]))
+    if ent.look(p, r): entered(p, ent.seen(p, r, p.submitter)); return 0
+    ent.save(p, r)
+    print(f"Nothing is entered. The table is {r['file']}: correct it, then `organum enter {r['name']}`. Or drop it: `organum remove {r['name']}`")
+    return 1
+
+
+def entered(p, r):
+    """Make a draft a record. Lean refuses it if something that must be known is not."""
+    rec.lean_text(p, r, "2000-01-01")
+    toml = p.root / "organum.toml"
+    write(toml, toml.read_text(encoding="utf-8").rstrip() + "\n\n" + rec.entry(r))
+    ent.drop(p, r["name"])
+    p = Project(p.root)
+    rec.refresh(p)
     enter(p, Log(p))
-    print("\n".join(f"wrote {f}" for f in done) or "nothing changed")
-    if a.file: print(f"use it with `import {p.lean[0]}.Data.{rec.capital(name)}`, as `{name}.value`")
+    print(f"✓ {r['name']} is a record. Use it with `import {p.lean[0]}.Data.{rec.capital(r['name'])}`, as `{r['name']}.value`")
+
+
+def reentered(p, r):
+    """Write a record again that changed, after somebody looked at what it is now."""
+    rec.note_look(p, r)
+    p = Project(p.root)
+    rec.refresh(p)
+    enter(p, Log(p))
+
+
+def connect(a):
+    """The person's own AIs: show them, add one, choose one, or try one."""
+    all_, use = ai.known()
+    if a.do == "add":
+        if not a.name or not re.fullmatch(r"[A-Za-z][\w-]*", a.name, re.ASCII) or a.name == "use": raise Problem("give it a name of one word: organum ai add mine ...")
+        c = {k.rstrip("_"): v for k in ("command_", "address", "model", "key") if (v := getattr(a, k))}
+        ai.sound(c)
+        ai.keep(all_ | {a.name: c}, a.name)
+        print(f"✓ {a.name} is connected, and is the one in use. It's kept in {ai.settings()}, for you alone. Try it: organum ai try")
+    elif a.do in ("use", "remove"):
+        if a.name not in all_: raise Problem(f"no AI called {a.name}. There are: {', '.join(all_) or 'none'}")
+        if a.do == "remove": del all_[a.name]; use = use if use in all_ else next(iter(all_), "")
+        else: use = a.name
+        ai.keep(all_, use)
+        print(f"in use: {use or 'none'}")
+    elif a.do == "try":
+        c = ai.chosen(a.name)
+        print(f"Asking {ai.where(c)} for one word ...", flush=True)
+        said, who = ai.ask(c, "This is a test of the connection. Answer with the one word: ready")
+        print(f"✓ {who} answered: {ent.plain(said.strip(), 200)}")
+    elif all_:
+        for n, c in all_.items(): print(f"{'*' if n == use else ' '} {n}: {c.get('model')}, through {ai.where(c)}" + (f", key in {c['key']}" if c.get("key") else ""))
+    else: print("No AI is connected, and none is needed: only `organum record FILE --ask` uses one.\n" + ai.HOW)
 
 
 def ids(p):
     """The current id and origin of each record entered from a data file, by name."""
     return {r["name"]: (r["name"] + "@" + fingerprint(rec.lean_file(p, r).read_text(encoding="utf-8")),
-                        r["from"] + (f": {r['detail']}" if r.get("detail") else "")) for r in p.records if rec.lean_file(p, r).is_file()}
+                        rec.origin(p, r)) for r in p.records if rec.lean_file(p, r).is_file()}
 
 
 def enter(p, log, more=()):
@@ -147,6 +206,9 @@ def compare(a):
 
 def remove(a):
     p = Project()
+    if a.name in ent.waiting(p) and not any(r.get("name") == a.name for r in p.records):
+        r = ent.draft(p, a.name); ent.drop(p, a.name)
+        print(f"dropped the draft {a.name}; {', '.join([r['file'], *r.get('originals', [])])} is still there"); return
     print(f"took {a.name} out of the project; {rec.remove(p, a.name)} is still there")
 
 
@@ -200,6 +262,7 @@ def check(a):
     ok = all(r["ok"] for r in results)
     answer = log.do({"check": {"files": hashed, "passed": ok, "records": sorted(set(by_name.values())),
                                "claims": [[c["name"], [by_name[r] for r in c["records"] if r in by_name]] for c in claims]}})
+    if left := ent.waiting(p): print(f"  not entered yet: {', '.join(left)} (organum enter NAME)")
     if a.claims or len(claims) <= 12:
         print("\nClaims, and the records each rests on:")
         for c in claims: print(f"  {c['name'].removeprefix('Organum.')}: {', '.join(r.rsplit('.', 1)[-1] for r in c['records']) or 'no record'}")
@@ -414,7 +477,17 @@ def main():
     c.add_argument("--detail", help="which program, instrument, person or paper, and how")
     c.add_argument("--originals", action="append", help="the files the table was made from, such as \"data/originals/*.json\"; may be repeated")
     c.add_argument("--made-by", help="the program that makes the table: it gets their paths, one per line, and prints CSV")
+    c.add_argument("--typed", action="store_true", help="type the rows yourself")
+    c.add_argument("--ask", metavar="WHAT", help="have your AI read the file, and say what to look for: \"each group's size and mean, from table 2\"")
+    c.add_argument("--ai", metavar="NAME", help="with --ask: which of your AIs, if not the one in use")
+    c.add_argument("--read-by", metavar="AI", help="an AI already read this table from the --originals; the record will say so")
+    c.add_argument("--type", action="append", metavar="COLUMN=TYPE", help="a column's type, if not the one chosen for it: Nat, Int, Rat, Bool or String; may be repeated")
+    c.add_argument("--unseen", action="store_true", help="enter it although nobody looks at it; the record will say so")
     c.add_argument("--shape", help="the Lean structure its rows have, if a claim was written before the data")
+    c = sub.add_parser("enter"); c.add_argument("name", nargs="?"); c.add_argument("--unseen", action="store_true"); c.set_defaults(run=enter_draft)
+    c = sub.add_parser("ai"); c.add_argument("do", nargs="?", choices=("add", "use", "try", "remove")); c.add_argument("name", nargs="?"); c.set_defaults(run=connect)
+    c.add_argument("--command", dest="command_", help="a program that reads a question on standard input and prints the answer"); c.add_argument("--address", help="an address that speaks the common chat format, ending in /chat/completions")
+    c.add_argument("--model", help="which AI it is; records name it"); c.add_argument("--key", metavar="VARIABLE", help="the name of the environment variable that holds your key, never the key")
     c = sub.add_parser("find"); c.add_argument("words", nargs="*"); c.set_defaults(run=find)
     c = sub.add_parser("show"); c.add_argument("names", nargs="*"); c.set_defaults(run=show_statement)
     c.add_argument("--json", action="store_true", help="for a program that draws it"); c.add_argument("--text", action="store_true", help="read an answer in Markdown and check its links to statements")
