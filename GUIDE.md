@@ -1,6 +1,6 @@
 # Using organum
 
-Install it, add things, check them, push once at the end. Everything happens on your own machine.
+Install it, add things, check them, push once at the end. Everything happens on your own machine until you send it.
 
 ## Install
 
@@ -554,8 +554,20 @@ Run `organum check` first, then:
 organum push
 ```
 
-It copies your files into the form Organum takes, runs Organum's own checks on the copy, and lists what
-would be published. **For now it stops there and sends nothing.** You can use it to find out early what Organum would refuse.
+It copies your files into the form Organum takes, runs Organum's own checks on the copy, and lists what would be published. It sends nothing.
+When you're happy with it, sending takes two steps, because what was public once can have been copied, even if it is removed later.
+
+**First in private.** `organum push --send` puts the files in a private place of your own, a private repository called `organum-drafts` in your GitHub account. If you have none yet,
+it gives the page where you make it. The tool stops if that place turns out to be open to everybody. Then you let one of Organum's maintainers in, and they tell you
+whether something shouldn't be public, such as personal data.
+
+**Then in public.** `organum push --publish` works only for exactly the files you sent. It asks once more, puts them in your public copy of Organum, and opens a page on GitHub.
+You press **Create pull request** there yourself. Organum's checks run, and a maintainer adds it.
+
+Git signs you in the way it always does. The tool never sees your password.
+
+You can send again later. What is in Organum already is left out, so only new files go. A file that is there can't be changed this way: put the new version in a file
+of its own, with names of its own. If a record in it was wrong, `organum retract` it first, and the retraction is sent along.
 
 It publishes nothing from your log, the private list of what you did here. `organum log` shows that list. To
 publish some steps, pick them with `organum push --show 3,5`, or `--show all`.
@@ -678,7 +690,6 @@ machine, but it can't get a false proof into Organum, which checks every proof a
 
 ## Not switched on yet
 
-* Sending to Organum. Contributions are not open yet.
 * A shared store for original files. They stay in your project, so keep them there.
 * Keeping where data came from in Organum's own field. Organum takes only `manual` there from a person, so a push
   keeps your `--from` and `--detail` as a comment beside it.

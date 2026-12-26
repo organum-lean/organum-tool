@@ -25,6 +25,7 @@ They ask in plain words. You write that as a *challenge*, a Lean definition that
 - Figures that were measured or read somewhere go in a record, not typed into Lean. Never make data up. If an example needs some, call it made up in the record's description.
 - Everything goes in the namespace `Organum.<Project>`, with a plain sentence in `/-- -/` above each definition and theorem. No `sorry`, no `axiom`, no `native_decide`.
 - For decidable claims about records, `by unfold Name; decide +kernel` often works.
+- Sending is theirs: `organum push` prepares and checks, and only the person runs `organum push --send` (a private look first) and `--publish`.
 - Say what a result does not show. A score on recorded cases is measured, not proved for new ones.
 
 The full guide: https://github.com/organum-lean/organum-tool/blob/main/GUIDE.md

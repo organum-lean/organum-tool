@@ -1,8 +1,8 @@
 # organum: work locally first
 
 A command-line tool for working on Organum entries on your own machine. You enter data, write
-claims, check everything, and push once at the end. First version; sending to Organum is
-not open yet, so `organum push` only prepares and checks the files.
+claims, check everything, and push once at the end. First version. Nothing leaves your machine until you type
+`organum push --send` and confirm, and nothing is public until `organum push --publish`.
 
 ```
 pip install "git+https://github.com/organum-lean/organum-tool"

@@ -19,12 +19,13 @@
   organum page             the last check as one page to read: what is claimed, and what it rests on
   organum remove NAME      take a record out of the project
   organum log              what has been done here (private unless you publish it)
-  organum push             put the project in Organum's form and run Organum's own checks on it
+  organum push             put the project in Organum's form and run Organum's own checks on it; with --send, have it looked at
+                           in private, and with --publish, make it public
 
 A project can add its own commands, file readers and languages: see "Plug-ins" in the guide,
 https://github.com/organum-lean/organum-tool/blob/main/GUIDE.md
 
-Everything stays on your machine; sending to Organum is not open yet.
+Everything stays on your machine until you type `organum push --send` and confirm.
 """
 import argparse, datetime, difflib, json, re, sys
 from pathlib import Path
@@ -33,7 +34,7 @@ from . import again, ai, before as bef, challenges as chal, claims as cl, enteri
 from .platform import Log, describe, files_hash, fingerprint, organum
 from .project import Problem, Project, build, find_lean, write
 from .push import prepare
-from . import show as showing
+from . import send as sending, show as showing
 from .template import template
 
 STANDARD = chal.STANDARD
@@ -449,6 +450,8 @@ def show(a):
 def push(a):
     p = Project()
     log = Log(p)
+    if a.send and a.publish: raise Problem("--send comes first, and --publish after somebody has looked")
+    if (a.send or a.publish) and not sys.stdin.isatty(): raise Problem("only a person sends: run this in a terminal of your own")
     n, public = len(log.steps), set(log.ask()["published"])
     acts = [next(iter(s["did"].items())) for s in log.steps]
     used = next((v["records"] for k, v in reversed(acts) if k == "check"), [])
@@ -459,18 +462,44 @@ def push(a):
     answer = log.ask({"push": {"files": files_hash(p), "records": used, "shown": shown}})      # nothing is kept
     print("Preparing a push and running Organum's own checks on it ...", flush=True)
     where = {r["id"]: r["name"] for r in (json.loads(p.last_check.read_text(encoding="utf-8"))["records"] if p.last_check.is_file() else [])}
-    wrong = [(where[v["id"]], v["reason"]) for i, (k, v) in enumerate(acts) if i in told and v["id"] in where]
+    wrong = [(where[v["id"]], v["reason"]) for i, (k, v) in enumerate(acts) if i in told - public and v["id"] in where]
     box, names, errors = prepare(p, answer["lean"] if shown else "", n, wrong)
     if errors:
         print(f"✗ Organum would refuse it ({len(errors)} problems):\n" + "\n".join("  " + e for e in errors[:30]))
         return 1
-    print(f"✓ Organum's checks pass. A push would publish {len(names)} files:")
+    if not names: print("✓ all of it is in Organum already"); return 0
+    print(f"✓ Organum's checks pass. {again.count(len(names), 'file', 'files')} to publish:")
     for f, source in list(names.items())[:12]: print(f"  {source}")
     if len(names) > 12: print(f"  and {len(names) - 12} more")
     if shown: print("with these steps of your log:\n" + "\n".join(f"  {i:4} {describe(log.steps[i])}" for i in shown))
     else: print("and nothing from your log. `organum log` lists its steps; pick any to add with --show 3,5.")
     print(f"Read this first: {pg.make(p, files_hash(p)).relative_to(p.root).as_posix()}")
-    print(f"They are in {box.relative_to(p.root).as_posix()}/Organum. Nothing was sent: contributions to Organum are not open yet.")
+    print(f"They are in {box.relative_to(p.root).as_posix()}/Organum.")
+    if not (a.send or a.publish): print("Nothing was sent. To have it looked at in private first: organum push --send"); return 0
+    looked = p.root / ".organum" / "sent.json"
+    if a.publish and (not looked.is_file() or {k: v for k, v in json.loads(looked.read_text(encoding="utf-8")).items() if k != "branch"} != {"files": files_hash(p), "shown": shown}):
+        raise Problem("nobody of Organum has looked at exactly this, as it is now. First: organum push --send")
+    me = f"{p.who} ({p.submitter})"
+    if a.send:
+        url, then = sending.private(p, box)
+        print(f"\nThis goes to a private place of your own, under the name {me}. Only you and the people you let in can read it.")
+        if not agreed("Send it there?"): return 1
+        branch = sending.put(p, box, url)
+        write(looked, json.dumps({"files": files_hash(p), "shown": shown, "branch": branch}) + "\n")
+        print(f"✓ It's there, as {branch}, and still private. Now {then}")
+        return 0
+    url, page = sending.public(p, box)
+    print(f"\nAnybody will be able to read these files, under the name {me}, and may copy them before anything can be removed. Leave out names and personal data.")
+    if not agreed("Did Organum say that they may be public, and do you want that?"): return 1
+    page = page.replace("{branch}", sending.put(p, box, url))
+    log.do({"push": {"files": files_hash(p), "records": used, "shown": shown}})
+    print(f"✓ They are public in your copy of Organum. One step is left, and it's yours: press \"Create pull request\" on this page\n  {sending.show(page)}")
+
+
+def agreed(question):
+    if input(f'{question} Type "yes": ').strip().lower() == "yes": return True
+    print("Nothing was sent.")
+    return False
 
 
 def added(word, args, own):
@@ -529,6 +558,8 @@ def main():
     c = sub.add_parser("check"); c.add_argument("--claims", action="store_true", help="list every claim, however many"); c.set_defaults(run=check)
     c = sub.add_parser("log"); c.set_defaults(run=show)
     c = sub.add_parser("push"); c.add_argument("--show", help="steps of your log to publish too: 3,5 or all"); c.set_defaults(run=push)
+    c.add_argument("--send", action="store_true", help="send it to a private place, where Organum can look at it first")
+    c.add_argument("--publish", action="store_true", help="make it public and offer it to Organum, after somebody has looked at it")
     word = sys.argv[1] if len(sys.argv) > 1 else None
     try:
         if word is None: ap.print_help(); sys.exit(0)

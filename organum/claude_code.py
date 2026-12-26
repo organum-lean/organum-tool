@@ -17,6 +17,7 @@ LATE = 3600         # seconds after which a challenge is shown again before it i
 BEFORE = r"(?:^|[\s;&|(/\\\"'`])"
 PERSON = re.compile(BEFORE + r"organum(?:\.exe|\.cli)?[\"']?\s+(?:certify|compare)\b(?P<rest>[^;&|\n]*)")
 UNSEEN = re.compile(BEFORE + r"organum(?:\.exe|\.cli)?[\"']?\s+(?:record|enter)\b[^;&|\n]*\s--u")
+SENDS = re.compile(BEFORE + r"organum(?:\.exe|\.cli)?[\"']?\s+push\b[^;&|\n]*\s--(?:s(?!h)|p)")
 HOOKS = re.compile(BEFORE + r"organum-claude\b|/organum:(?:certify|enter)\b|\borganum[./\\]claude_code\b")
 
 
@@ -112,6 +113,7 @@ def refused(event):
         if (Path(m[1]) / "organum.toml").is_file(): return "deny", "Only a person certifies a challenge, so don't write in challenges/. Ask them to type /organum:certify NAME"
     command = str(given.get("command", ""))
     if HOOKS.search(command): return "deny", "Only the person types this, in Claude Code itself. Ask them to type it themselves"
+    if SENDS.search(command): return "deny", "Only the person sends work to Organum. Ask them to run it in a terminal of their own"
     asked = [m["rest"] for m in PERSON.finditer(command)]
     if any("--ai" not in rest for rest in asked):
         return "deny", ("This says that a person read it. Ask them to type /organum:certify NAME, or for `organum compare` to run it in a terminal of their own. "

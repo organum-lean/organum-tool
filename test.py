@@ -728,5 +728,59 @@ theorem answer : Heard (mine.value.headD 0) := by unfold Heard; decide
     edit(claims, "def Heard (n : Nat) : Prop := 7 < n", "def Heard (n : Nat) : Prop := frogsSharedB.value.headD 0 < n")
     expect("a challenge that breaks its own limits", tool("certify", "Heard", "--ai", "Robot", cwd=P), 1, "no answer could ever count", "github:333")
 
+with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as d:
+    # sending, to a copy of Organum on this computer
+    tool("new", "Ponds", "--submitter", "github:1", "--called", "tester", cwd=d)
+    P, D = Path(d) / "Ponds", Path(d)
+    claims = P / "Ponds/Claims.lean"
+    git = lambda *a: subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@example.com", *a], cwd=D, check=True, capture_output=True, text=True, encoding="utf-8").stdout
+    old = os.environ.get("ORGANUM_GIT")
+    git("clone", "-q", "--bare", old or "https://github.com/organum-lean/Organum", "home.git"); git("clone", "-q", "--bare", "home.git", "mine.git"); git("init", "-q", "--bare", "drafts.git")
+    os.environ.update(ORGANUM_GIT=(D / "home.git").as_uri(), ORGANUM_COPY=(D / "mine.git").as_uri(), ORGANUM_DRAFTS=(D / "drafts.git").as_uri())
+    def person(said, *args):
+        code = ("import io, sys\nclass Terminal(io.StringIO):\n    def isatty(self): return True\n"
+                f"sys.stdin = Terminal({said!r})\nfrom organum.cli import main\nmain()")
+        out = subprocess.run([sys.executable, "-c", code, *args], cwd=P, capture_output=True, text=True, encoding="utf-8")
+        return out.returncode, out.stdout + out.stderr
+    def branches(where="mine.git"): return {b.strip("* ") for b in git("-C", where, "branch").splitlines()}
+    first = branches()
+    tool("check", cwd=P)
+    expect("nobody at a terminal, so not sent", tool("push", "--send", cwd=P), 1, "only a person sends")
+    expect("the person says no", person("no\n", "push", "--send"), 1, "2 files to publish", "github:1", "Nothing was sent.")
+    expect("so nothing left", (len(branches("drafts.git")), ""), 0)
+    expect("not public before somebody looked", person("yes\n", "push", "--publish"), 1, "First: organum push --send")
+    expect("in private first", person("yes\n", "push", "--send"), 0, "still private")
+    expect("only there", (len(branches("drafts.git")) * 10 + len(branches() - first), ""), 10)
+    expect("with a step of the log nobody looked at", person("yes\n", "push", "--publish", "--show", "0"), 1, "exactly this")
+    expect("then in public", person("yes\n", "push", "--publish"), 0, "They are public in your copy of Organum", "it's yours")
+    expect("the log knows", tool("log", cwd=P), 0, "pushed")
+    [branch] = branches() - first
+    expect("what was sent", (0, git("-C", "mine.git", "diff", "--name-status", f"main...{branch}")), 0, "A\tOrganum/PondsClaims.lean", "A\tOrganum/PondsDataCounts.lean")
+    git("-C", "home.git", "fetch", "-q", (D / "mine.git").as_uri(), f"{branch}:taken")      # as if a maintainer had added it, on an earlier day
+    git("clone", "-q", "home.git", "merge"); git("-C", "merge", "merge", "-q", "origin/taken")
+    for f in (D / "merge/Organum").glob("Ponds*.lean"):
+        f.write_text(re.sub(r'entered := "[\d-]+"', 'entered := "2026-12-01"', f.read_text(encoding="utf-8")), encoding="utf-8", newline="\n")
+    # a record's name holds the day too, so it is named again, as it would have been on that day
+    subprocess.run(["lake", "build", "-q"], cwd=D / "merge", check=True, capture_output=True)
+    subprocess.run([sys.executable, "scripts/check.py", "name", "Organum/PondsDataCounts.lean"], cwd=D / "merge", check=True, capture_output=True, env={**os.environ, "PYTHONUTF8": "1"})
+    name = re.search(r"def (R[0-9a-f]{16})", (D / "merge/Organum/PondsDataCounts.lean").read_text(encoding="utf-8"))[1]
+    f = D / "merge/Organum/PondsClaims.lean"
+    f.write_text(re.sub(r"R[0-9a-f]{16}", name, f.read_text(encoding="utf-8")), encoding="utf-8", newline="\n")
+    git("-C", "merge", "add", "Organum"); git("-C", "merge", "commit", "-qm", "taken"); git("-C", "merge", "push", "-q", "origin", "HEAD:main")
+    expect("nothing new to send", person("yes\n", "push", "--send"), 0, "all of it is in Organum already")
+    (P / "Ponds/More.lean").write_text("import Ponds.Claims\n\nnamespace Organum.Ponds\n\n/-- more than one frog was heard on average. -/\ntheorem several : 1 < mean frogs := by decide +kernel\n\nend Organum.Ponds\n", encoding="utf-8", newline="\n")
+    tool("check", cwd=P)
+    expect("only what is new", person("yes\n", "push", "--send"), 0, "1 file to publish", "Ponds/More.lean")
+    (P / "Ponds/More.lean").write_text((P / "Ponds/More.lean").read_text(encoding="utf-8").replace("more than", "over"), encoding="utf-8", newline="\n"); tool("check", cwd=P)
+    expect("changed since somebody looked", person("yes\n", "push", "--publish"), 1, "as they are now")
+    edit(claims, "five frogs were heard", "Five frogs were heard")
+    tool("check", cwd=P)
+    expect("what is there can't be changed", person("yes\n", "push", "--send"), 1, "Ponds/Claims.lean is in Organum already, and is different here")
+    del os.environ["ORGANUM_COPY"], os.environ["ORGANUM_GIT"], os.environ["ORGANUM_DRAFTS"]
+    if old: os.environ["ORGANUM_GIT"] = old
+    out = subprocess.run([sys.executable, "-c", "from organum.claude_code import main; main()"], cwd=D, capture_output=True, text=True, encoding="utf-8",
+                         input=json.dumps({"hook_event_name": "PreToolUse", "session_id": "one", "cwd": str(P), "tool_input": {"command": "cd Ponds && organum push --send"}}))
+    expect("Claude sends", (out.returncode, out.stdout), 0, "deny", "Only the person sends")
+
 print("all passed" if not fails else f"{fails} failed")
 sys.exit(bool(fails))

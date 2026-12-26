@@ -67,8 +67,10 @@ def prepare(p, steps_lean, number, wrong=()):
     renamed = {m: flat(p, m) for m in mods}
     names = {}
     for m, f in mods.items():
+        there = box / "Organum" / f"{renamed[m]}.lean"
+        kept = re.search(r'_intake : (?:Organum\.)?Intake :=\s*\{ [^}]*entered := "([\d-]+)"', there.read_text(encoding="utf-8")) if there.is_file() else None
         names[f"Organum/{renamed[m]}.lean"] = f.relative_to(p.root).as_posix()
-        write(box / "Organum" / f"{renamed[m]}.lean", entry(f.read_text(encoding="utf-8"), renamed[m], renamed, p, day))
+        write(there, entry(f.read_text(encoding="utf-8"), renamed[m], renamed, p, kept[1] if kept else day))      # one that is there already keeps its day
     log = f"{p.name}Log{number}"
     if steps_lean and not (box / "Organum" / "Platform.lean").is_file():     # the platform's own words, until Organum has them
         text = re.sub(r'entered := "[^"]*"', f'entered := "{day}"', (organum() / "Organum" / "Platform.lean").read_text(encoding="utf-8"))
@@ -116,8 +118,18 @@ def retraction{number}_{i} : Retraction :=
         write(f, re.sub(rf'"{REASON}(\d+)"', lambda m: json.dumps(wrong[int(m[1]) - 1][1], ensure_ascii=False), f.read_text(encoding="utf-8")))
     build(box)
     git(box, "add", "-A")
-    git(box, "-c", f"user.name={p.who}", "-c", f"user.email={p.who}@users.noreply.github.com", "commit", "-qm", f"Add {p.name}")
+    now = dict(reversed(l.split("\t", 1)) for l in git(box, "diff", "--cached", "--name-status", "--no-renames").splitlines())
+    if changed := [names.get(f, f) for f, s in now.items() if s != "A"]:
+        return box, names, [f"{f} is in Organum already, and is different here. Put what is new in a file of its own, with names of its own, and leave this one as it was" for f in changed]
+    names = {f: s for f, s in names.items() if f in now}      # the rest is there already
+    if not names: return box, names, []
+    git(box, "-c", f"user.name={p.who}", "-c", f"user.email={mail(p)}@users.noreply.github.com", "commit", "-qm", f"Add {p.name}")
     return box, names, local(gate(box, "check", BASE_SHA=base, PR_AUTHOR=p.who, PR_AUTHOR_ID=p.submitter.removeprefix("github:")))
+
+
+def mail(p):
+    """The address GitHub knows an account by without showing theirs."""
+    return (p.submitter.removeprefix("github:") + "+" if trust.GITHUB.fullmatch(p.submitter) else "") + re.sub(r"[^\w.-]+", "-", p.who, flags=re.ASCII)
 
 
 def name_records(box, names, log):
