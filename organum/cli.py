@@ -15,7 +15,7 @@
   organum claims           the claims of the paper, how each is tested and where it stands
   organum freeze CLAIM     save a claim as it is, just before its test runs
   organum check            check data, proofs, challenges, software and the paper's sentences
-  organum certify NAME     say that a challenge's Lean asks for what its words say
+  organum certify NAME     say that a challenge's Lean asks for what its words say; with --explain, your AI puts the Lean in plain words first
   organum answer NAME FILE check somebody's answer to a challenge, and keep it if it is right
   organum who              your number and name in Organum, to give to others and to use on another computer
   organum page             the last check as one page to read: what is claimed, and what it rests on
@@ -32,7 +32,7 @@ Everything stays on your machine until you type `organum publish`.
 import argparse, datetime, difflib, json, re, sys
 from pathlib import Path
 
-from . import again, ai, before as bef, challenges as chal, claims as cl, entering as ent, me, page as pg, plugins, records as rec, sentences, share, software, trust, why
+from . import again, ai, before as bef, challenges as chal, claims as cl, entering as ent, explain as exp, me, page as pg, plugins, records as rec, sentences, share, software, trust, why
 from .platform import Log, describe, files_hash, fingerprint, organum
 from .project import Problem, Project, build, find_lean, short as whose, write
 from .push import prepare
@@ -166,7 +166,7 @@ def connect(a):
         print(f"✓ {who} answered: {ent.plain(said.strip(), 200)}")
     elif all_:
         for n, c in all_.items(): print(f"{'*' if n == use else ' '} {n}: {c.get('model')}, through {ai.where(c)}" + (f", key in {c['key']}" if c.get("key") else ""))
-    else: print("No AI is connected, and none is needed: only `organum record FILE --ask` uses one.\n" + ai.HOW)
+    else: print("No AI is connected, and none is needed: only `organum record FILE --ask` and `organum certify NAME --explain` use one.\n" + ai.HOW)
 
 
 def ids(p):
@@ -441,7 +441,11 @@ def certify(a):
         earlier = a.by or p.who, day.isoformat(), a.evidence
     elif a.by or a.evidence: raise Problem("--by and --evidence are for a challenge that was certified before: say when, with --earlier DAY")
     index, ch, by_name, helped = to_certify(p, a.challenge)
-    c, f = chal.certify(p, index, ch, by_name, a.ai, earlier, helped)
+    explained = None
+    if a.explain:
+        print("Asking for an explanation ...", flush=True)
+        explained = exp.explain(p, ch, chal.lean_text(p, index, ch))
+    c, f = chal.certify(p, index, ch, by_name, a.ai, earlier, helped, explained)
     print(f"✓ {chal.certifier(c)}\n  kept in {f.relative_to(p.root).as_posix()}; commit it with the challenge")
 
 
@@ -587,6 +591,7 @@ def main():
     c.add_argument("--note", help="why it changed, or where its test's rules were fixed")
     c = sub.add_parser("certify"); c.add_argument("challenge"); c.set_defaults(run=certify)
     c.add_argument("--ai", metavar="NAME", help="an AI is certifying, not a person; the challenge will show it")
+    c.add_argument("--explain", action="store_true", help="have your AI say in plain words what the Lean asks for, before you answer")
     c.add_argument("--earlier", metavar="DAY", help="it was certified before, on this day (2026-12-25); it keeps that day")
     c.add_argument("--by", help="with --earlier: who certified it, if not you"); c.add_argument("--evidence", help="with --earlier: where that can be seen, such as a commit")
     c = sub.add_parser("answer"); c.add_argument("challenge"); c.add_argument("file"); c.set_defaults(run=answer)

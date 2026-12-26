@@ -68,24 +68,26 @@ def lean_text(p, index, ch):
     return out
 
 
-def question(p, index, ch, helped=()):
+def question(p, index, ch, helped=(), explained=None):
     """What a person reads before certifying: the words, the Lean, what it is made of, and its records. `helped` are lines to read before answering."""
     unfinished = [e["name"] for e in index if e["name"] in ch["meaning"] and "sorryAx" in e["axioms"]]
     if unfinished: raise Problem(f"{ch['name']} is not finished: {', '.join(unfinished)} uses `sorry`")
     own = lean_text(p, index, ch)
     show = lambda t: "\n".join("  " + l for l in t.splitlines())
+    if explained: explained = f"\nWhat {explained[1]} says that the Lean asks for (an explanation by a program, which can be wrong; it didn't see the words above):\n{show(explained[0])}\n"
     return (f"\nIn words:\n{show(ch['says'])}\n\nIn Lean:\n{show(own[0])}\n"
             + ("\nmade of these words:\n" + "\n\n".join(show(t) for t in own[1:]) + "\n" if own[1:] else "")
+            + (explained or "")
             + (f"\nIt is about the records: {', '.join(n.rsplit('.', 1)[-1] for n in ch['records'])}\n" if ch["records"] else
                "\n! It names no record. Any data it needs is typed in or comes with the answer, and its source isn't kept here.\n")
             + "\n" + "\n".join(trust.lines(p, ch["limits"])) + "\n"
             + ("\nBefore you answer:\n" + "\n".join("  " + l for l in helped) + "\n" if helped else ""))
 
 
-def certify(p, index, ch, ids, ai, earlier=None, helped=()):
+def certify(p, index, ch, ids, ai, earlier=None, helped=(), explained=None):
     """Show a challenge and ask the person. `earlier` is (who, day, where it can be seen) for one already certified elsewhere:
     it keeps its own person and day, and says when and by whom it was entered here."""
-    shown = question(p, index, ch, helped)
+    shown = question(p, index, ch, helped, explained)
     if not ai and not sys.stdin.isatty():
         raise Problem("a challenge is certified by the person who asks it: run this in a terminal and answer yourself.\n"
                       "An AI must say that it is one, with --ai NAME, and the challenge will show it")
@@ -96,16 +98,16 @@ def certify(p, index, ch, ids, ai, earlier=None, helped=()):
                           'Does the Lean ask for exactly what the words say? Type "yes": ')
         except EOFError: said = ""
         if said.strip().lower() != "yes": raise Problem("not certified. Change the Lean or the words, then try again")
-    return keep(p, index, ch, ids, ai, earlier, helped)
+    return keep(p, index, ch, ids, ai, earlier, helped, explained=explained)
 
 
-def keep(p, index, ch, ids, ai=None, earlier=None, helped=(), through=None):
+def keep(p, index, ch, ids, ai=None, earlier=None, helped=(), through=None, explained=None):
     """Write a certification down. `through` says where the person gave it, if not in a terminal."""
     now = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
     me = {"by": ai or p.who, "ai": bool(ai), "when": now, **({"through": through} if through else {})}
     c = {"challenge": ch["name"], **({"by": earlier[0], "ai": False, "when": earlier[1], "entered": {**me, "evidence": earlier[2]}} if earlier else me),
          "says": ch["says"], "lean": lean_text(p, index, ch), "records": {n: ids[n] for n in ch["records"]}, "fingerprint": ch["fingerprint"], **({"limits": ch["limits"]} if ch["limits"] else {}),
-         **({"read_before": list(helped)} if helped else {})}
+         **({"read_before": list(helped)} if helped else {}), **({"explained": {"by": explained[1], "says": explained[0]}} if explained else {})}
     f = folder(p) / f"{ch['name'].removeprefix('Organum.').removeprefix(p.name + '.')}.json"
     write(f, json.dumps(c, indent=1, ensure_ascii=False) + "\n")
     return c, f

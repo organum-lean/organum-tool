@@ -302,6 +302,21 @@ answer in `challenges/LivelyPond.json`. Commit that file with the challenge. If 
 `organum check` fails until you certify it again. Correcting a record doesn't undo it, since what you ask for stays the same;
 the check says that the data was corrected.
 
+**If you don't read Lean,** let an AI put it in plain words first. [Connect yours](#connect-your-ai) once, then:
+
+```
+organum certify LivelyPond --explain
+```
+
+It says what an answer must deliver and what the Lean leaves open. It gets the Lean without your words above it, so it can't just repeat what you hoped for. It can be wrong, so the text is marked as an
+AI's, the Lean stays beside it, and `challenges/LivelyPond.json` keeps which AI explained it and what it said. In Claude Code you can simply ask Claude. To use a program of your own instead, name it in `organum.toml`.
+It reads the question and prints the explanation:
+
+```toml
+[explain]
+run = "python tools/explain.py"
+```
+
 **Anyone can answer it,** a person or an AI, with a small Lean file:
 
 ```lean
