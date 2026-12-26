@@ -301,32 +301,6 @@ It then shows both days: when it was certified, and when it was entered here. Ad
 anywhere else. Windows and macOS have no such thing here, and the tool says so each time. The proof is checked just the
 same, so for your own files it makes no difference.
 
-## Use it inside Claude Code
-
-In [Claude Code](https://code.claude.com/docs), in the terminal or in VS Code, a plugin puts all this in the conversation.
-Install the tool first, as above, then type:
-
-```
-/plugin install organum --marketplace organum-lean/organum-tool
-```
-
-| You type | What happens |
-| --- | --- |
-| `/organum:challenge find me a pond where frogs are always heard` | Claude writes the challenge in Lean, and says what it added |
-| `/organum:certify LivelyPond` | you read the words, the Lean and the records |
-| `/organum:certify LivelyPond yes` | you certify exactly what you were shown |
-| `/organum:check` | Claude runs the check and says in plain words what holds |
-
-`/certify` works too, unless another plugin has a command of that name. You can also just talk: Claude knows how the project works. When it finishes
-and the project changed, `organum check` runs by itself, and Claude is sent back to whatever fails.
-
-**Certifying is yours.** Claude never receives that command: the plugin stops it first, shows you the challenge, and writes your yes down. If
-the words, the Lean or the records changed since you were shown them, it shows them again and certifies nothing. Claude is refused when it tries to
-certify for you or to write in `challenges/`. If it certifies as an AI, you are asked first and readers will see it.
-
-This stops an AI that follows its instructions or makes a mistake. It isn't a lock: a program that runs under your account can do what you can.
-Look at the commit when it matters, and don't give an AI you don't trust an unrestricted terminal.
-
 ## Put an answer to use
 
 An answer can be something that does a job for you, not only a value. The challenge says what it must do, so any method will do,
@@ -384,7 +358,7 @@ The proof covers what the challenge says and no more. If the challenge doesn't a
 questions may be useless.
 
 **A program that asks an AI can't be put to use here,** since nothing proves what it will do. It can have a measured score, as above. You can run it as a
-[command](#plugins), and its results count for nothing until Lean has checked them.
+[command](#plug-ins), and its results count for nothing until Lean has checked them.
 
 ## Link your software
 
@@ -512,9 +486,59 @@ would be published. **For now it stops there and sends nothing.** You can use it
 It publishes nothing from your log, the private list of what you did here. `organum log` shows that list. To
 publish some steps, pick them with `organum push --show 3,5`, or `--show all`.
 
-## Plugins
+## Use it with Claude Code
 
-A plugin is a small program, in any language, that you name in `organum.toml`. There are three kinds.
+Organum is the memory and the check. Whoever does the reasoning, an AI or a person, works around them, and Lean decides what counts.
+
+* A **connector** lets a reasoner use Organum. Claude Code's is the first. Everything it offers is an ordinary `organum` command, so another one needs little more.
+* A **plug-in** adds something to Organum, such as a reader for a new kind of file, and works with every reasoner. See [Plug-ins](#plug-ins).
+
+```
+ Claude Code, another AI or a person
+          │  connector
+       Organum: records, challenges, Lean's check
+          │  plug-ins
+ readers, commands, answers put to use
+```
+
+In [Claude Code](https://code.claude.com/docs), in the terminal or in VS Code, a connector puts all this in the conversation.
+Install the tool first, as above, then type:
+
+```
+/plugin install organum --marketplace organum-lean/organum-tool
+```
+
+**What the reasoner can do:**
+
+| | |
+| --- | --- |
+| see what is known | `organum find frogs` |
+| ask for data it needs | it tells you which record is missing and why; you decide where it comes from |
+| submit an answer | `organum answer LivelyPond north.lean` |
+| read why it isn't proved, and try again | the same command says which part is false |
+
+**What you type:**
+
+| You type | What happens |
+| --- | --- |
+| `/organum:challenge find me a pond where frogs are always heard` | Claude writes the challenge in Lean, and says what it added |
+| `/organum:certify LivelyPond` | you read the words, the Lean and the records |
+| `/organum:certify LivelyPond yes` | you certify exactly what you were shown |
+| `/organum:check` | Claude runs the check and says in plain words what holds |
+
+`/certify` works too, unless something else has a command of that name. You can also just talk: Claude knows how the project works. When it finishes
+and the project changed, `organum check` runs by itself, and Claude is sent back to whatever fails.
+
+**Certifying is yours.** Claude never receives that command: the connector stops it first, shows you the challenge, and writes your yes down. If
+the words, the Lean or the records changed since you were shown them, it shows them again and certifies nothing. Claude is refused when it tries to
+certify for you or to write in `challenges/`. If it certifies as an AI, you are asked first and readers will see it.
+
+This stops an AI that follows its instructions or makes a mistake. It isn't a lock: a program that runs under your account can do what you can.
+Look at the commit when it matters, and don't give an AI you don't trust an unrestricted terminal.
+
+## Plug-ins
+
+A plug-in is a small program, in any language, that you name in `organum.toml`. There are three kinds.
 
 ```toml
 [read]                                      # read another kind of file
@@ -559,15 +583,15 @@ used = {r for c in last["claims"] for r in c["records"]}
 print("Records no claim rests on:", [r["name"] for r in last["records"] if r["name"] not in used])
 ```
 
-To share a plugin, share its file, or publish it as a program people can install and name it the same way. `python`
-means the Python the tool runs on. A project's GitHub check needs whatever its plugins need, so install that
-in `.github/workflows/check.yml` too. A plugin runs on your machine with your rights, so read one before you use it.
+To share a plug-in, share its file, or publish it as a program people can install and name it the same way. `python`
+means the Python the tool runs on. A project's GitHub check needs whatever its plug-ins need, so install that
+in `.github/workflows/check.yml` too. A plug-in runs on your machine with your rights, so read one before you use it.
 
-### What a plugin can't do
+### What a plug-in can't do
 
 It hands text to the tool and decides nothing. Lean still checks every proof, the tool still compares every answer, and
-Organum's rules still say what may be pushed. A plugin can't replace one of the tool's own commands or file formats,
-and it never sees Lean's answers. A record read by a plugin says so in its description, and the check runs the
+Organum's rules still say what may be pushed. A plug-in can't replace one of the tool's own commands or file formats,
+and it never sees Lean's answers. A record read by a plug-in says so in its description, and the check runs the
 reader again and fails if the rows differ.
 
 A reader can still read a file wrongly, as a person can type it in wrongly, so look at the record it wrote. And any

@@ -1,9 +1,9 @@
-"""What the Claude Code plugin in claude-code/ calls. Claude Code sends one event as JSON; the answer is JSON too.
+"""The connector to Claude Code, called by the files in connectors/claude-code/. Claude Code sends one event as JSON; the answer is JSON too.
 
   UserPromptExpansion  the person typed /organum:certify. The challenge is shown to them, and once they type `yes` it is
                        kept. The command is always stopped here, so Claude takes no part in it.
   PreToolUse           Claude wants to certify, or to change a certification: refused.
-  SessionStart         remember the project as it is, so that only later changes are checked.
+  SessionStart         remember the project as it is, so that only later changes are checked, and name its plug-ins.
   Stop                 Claude is done: check the project if it changed, and send Claude back to what fails.
 
 This keeps an AI from certifying by mistake or by habit. It is no lock: a program that runs as you can do what you can."""
@@ -121,7 +121,11 @@ def answer(event):
     try:
         if kind == "SessionStart":
             from .platform import files_hash
-            if p := project(event["cwd"]): note(p, files=files_hash(p))
+            if p := project(event["cwd"]):
+                note(p, files=files_hash(p))
+                added = [f"organum {c}" for c in p.commands] + [f"it can record .{k} files" for k in p.readers]
+                return {"hookSpecificOutput": {"hookEventName": kind, "additionalContext":
+                        f"{p.root} is the Organum project {p.name}." + (f" Its plug-ins add: {'; '.join(added)}." if added else "")}}
         if kind == "Stop": return checked(event)
     except Problem as e: return {"systemMessage": f"organum: {e}"}
     return {}

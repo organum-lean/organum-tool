@@ -431,15 +431,17 @@ end Organum.Ponds""")
             ("Claude certifies as an AI", {"command": "organum certify LivelyPond --ai Claude"}, "ask"),
             ("an ordinary command", {"command": "organum check && grep -r certify ."}, "nothing"), ("an ordinary file", {"file_path": str(claims)}, "nothing")]:
         expect(label, event("PreToolUse", tool_input=text), 0, said)
-    event("SessionStart")
+    expect("Claude learns where it is", event("SessionStart"), 0, "is the Organum project Ponds")
     expect("nothing changed, so nothing to check", event("Stop"), 0, "nothing")
     edit(claims, "end Organum.Ponds", "/-- wrong. -/\ntheorem wrong : 1 + 1 = 3 := by decide\nend Organum.Ponds")
     expect("what fails goes back to Claude", event("Stop"), 0, "`organum check` fails", "wrong")
     expect("once", event("Stop"), 0, "nothing")
     edit(claims, "/-- wrong. -/\ntheorem wrong : 1 + 1 = 3 := by decide\n", "")
     expect("put right", event("Stop"), 0, "organum check passed", "✓ proofs")
+    expect("what is known", tool("find", "frogs", "mean", cwd=P), 0, "claim Ponds.mean_frogs", "rests on: counts", "challenge Ponds.LivelyPond", "record Ponds.counts")
+    expect("what isn't", tool("find", "toads", cwd=P), 0, "It isn't known in this project")
     if claude := shutil.which("claude"):                      # the real one; no account is needed, since nothing reaches the model
-        here = Path(__file__).resolve().parent / "claude-code"
+        here = Path(__file__).resolve().parent / "connectors" / "claude-code"
         chat = subprocess.run([claude, "-p", "--verbose", "--input-format", "stream-json", "--output-format", "stream-json", "--plugin-dir", str(here)], cwd=P, capture_output=True, text=True, encoding="utf-8",
                               input="".join(json.dumps({"type": "user", "message": {"role": "user", "content": c}}) + "\n" for c in ("/organum:certify LivelyPond", "/certify LivelyPond yes")))
         said = [json.loads(l) for l in chat.stdout.splitlines() if l.startswith("{")]

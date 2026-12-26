@@ -4,6 +4,7 @@
   organum record [FILE]    enter a data file as a record (no FILE: enter again every file that changed)
   organum compare NAME     say that you compared a record with its source
   organum retract NAME     say that a record is wrong, where readers of the project see it
+  organum find [WORDS]     what is known here: claims, records, words and challenges that match
   organum claims           the claims of the paper, how each is tested and where it stands
   organum freeze CLAIM     save a claim as it is, just before its test runs
   organum check            check data, proofs, challenges, software and the paper's sentences
@@ -14,7 +15,7 @@
   organum log              what has been done here (private unless you publish it)
   organum push             put the project in Organum's form and run Organum's own checks on it
 
-A project can add its own commands, file readers and languages: see "Plugins" in the guide,
+A project can add its own commands, file readers and languages: see "Plug-ins" in the guide,
 https://github.com/organum-lean/organum-tool/blob/main/GUIDE.md
 
 Everything stays on your machine; sending to Organum is not open yet.
@@ -231,6 +232,25 @@ def built(p):
     return index, cl.read(p, index)[1]
 
 
+def find(a):
+    """What the last check found that matches, best first."""
+    p = Project()
+    if not p.last_check.is_file(): raise Problem("no finished check to look in. Run `organum check` first")
+    last, wanted = json.loads(p.last_check.read_text(encoding="utf-8")), [w.lower() for w in a.words]
+    rows = ([("claim", c["name"], c["doc"], [c["says"], "rests on: " + (", ".join(r.rsplit(".", 1)[-1] for r in c["records"]) or "no record")]) for c in last["claims"]]
+            + [("challenge", c["name"], c["says"], [c["certified"]]) for c in last["challenges"]]
+            + [("record", r["name"], r["doc"], [r["id"]]) for r in last["records"]]
+            + [("word", w["name"], w["doc"], []) for w in last["words"] if w["name"] not in {c["name"] for c in last["challenges"]}])
+    score = lambda r: sum(w in " ".join([*r[:3], *r[3]]).lower() for w in wanted)
+    found = sorted((r for r in rows if not wanted or score(r)), key=lambda r: -score(r))
+    if last["files"] != files_hash(p): print("! The project changed since this check. Run `organum check` for what holds now.")
+    if not last["passed"]: print("! The last check did not pass.")
+    for kind, name, doc, more in found[:20]:
+        print(f"{kind} {chal.brief(name)}: {' '.join(doc.split())}\n" + "\n".join(f"    {chal.said(p, m)}" for m in more))
+    if len(found) > 20: print(f"and {len(found) - 20} more. Use more words")
+    if not found: print("nothing here matches. It isn't known in this project")
+
+
 def claims(a):
     p = Project()
     if not p.claims: raise Problem("no [[claims]] in organum.toml yet. Start with the main claim; the guide shows how, under \"Start from your claims\"")
@@ -381,6 +401,7 @@ def main():
     c.add_argument("--originals", action="append", help="the files the table was made from, such as \"data/originals/*.json\"; may be repeated")
     c.add_argument("--made-by", help="the program that makes the table: it gets their paths, one per line, and prints CSV")
     c.add_argument("--shape", help="the Lean structure its rows have, if a claim was written before the data")
+    c = sub.add_parser("find"); c.add_argument("words", nargs="*"); c.set_defaults(run=find)
     c = sub.add_parser("claims"); c.set_defaults(run=claims)
     c = sub.add_parser("freeze"); c.add_argument("claim"); c.set_defaults(run=freeze)
     c.add_argument("--results", choices=("unseen", "seen"), help="whether anyone has seen the results of its test")
