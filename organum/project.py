@@ -93,11 +93,13 @@ def run(cmd, cwd, **kw):
         raise Problem(f"`{cmd[0]}` not found. " + ("Install Lean: https://lean-lang.org/install/" if cmd[0] == "lake" else ""))
 
 
-def build(cwd, explain=None):
-    """`lake build`, showing only what went wrong; `explain` may say it in words."""
+def build(cwd, explain=None, instead=None):
+    """`lake build`, showing only what went wrong; `explain` may say it in words. What `instead` says, if it says anything,
+    takes the place of all that."""
     out = run(["lake", "build"], cwd)
     if out.returncode:
         text = (out.stdout + out.stderr).splitlines()
+        if instead and (told := instead("\n".join(text))): raise Problem(told)
         said, all_of_it = explain(cwd, "\n".join(text)) if explain else ([], False)
         if said: said = ["Lean does not accept these claims:", *said]
         if all_of_it: raise Problem("\n".join(said))

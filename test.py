@@ -368,8 +368,26 @@ end Organum.Ponds""")
     expect("checked", tool("check", cwd=P), 0, "Answers.Own.answer")
     expect("Organum would take them", tool("push", cwd=P), 0, "Organum's checks pass")
     edit(data, "north,4,0\nnorth,7", "north,5,0\nnorth,6")
+    edit(claims, "end Organum.Ponds", """/-- four visits. -/
+theorem visits : counts.value.length = 4 := by decide +kernel
+/-- a pond was visited. -/
+theorem some_pond : ∃ r ∈ counts.value, r.frogs = 5 := ⟨⟨"north", 5, 0⟩, by decide +kernel, rfl⟩
+/-- the mean is not four. -/
+theorem not_four : mean frogs ≠ 4 := by rw [mean_frogs]; decide +kernel
+/-- mathematics. -/
+theorem sum : 1 + 1 = 2 := rfl
+
+end Organum.Ponds""")
     tool("record", cwd=P)
-    expect("a correction leaves the challenge certified", tool("check", cwd=P), 0, "corrected since it was certified: counts")
+    expect("a correction leaves the challenge certified", tool("check", cwd=P), 0, "corrected counts: ", "claims rest on it, and Lean proved each again", "corrected since it was certified: counts")
+    expect("nothing to say of it twice", (0, str("corrected counts" in tool("check", cwd=P)[1])), 0, "False")
+    right = data.read_text(encoding="utf-8")
+    edit(data, "north,5,0", "north,9,0")
+    tool("record", cwd=P)
+    expect("every claim after a correction", tool("check", cwd=P), 1, "counts was corrected. Of the 6 claims resting on it", "3 still hold: ", "Ponds.Answers.North.answer",
+           "2 are false now", "mean frogs is 6", "1 needs a new proof", "not_four (Ponds/Claims.lean", "It is true when run")
+    data.write_text(right, encoding="utf-8", newline="\n")
+    tool("record", cwd=P)
     expect("a retracted record", tool("retract", "counts", "--reason", "north was 6", cwd=P), 0)
     expect("no answer may rest on it", answer("late", north), 1, "✗ refused: it rests on counts, which was retracted")
     edit(claims, "at least 4 frogs", "at least 3 frogs")

@@ -21,7 +21,7 @@ Everything stays on your machine; sending to Organum is not open yet.
 import argparse, datetime, difflib, json, re, sys
 from pathlib import Path
 
-from . import challenges as chal, claims as cl, page as pg, plugins, records as rec, sentences, software, why
+from . import again, challenges as chal, claims as cl, page as pg, plugins, records as rec, sentences, software, why
 from .platform import Log, describe, files_hash, fingerprint, organum
 from .project import Problem, Project, build, find_lean, write
 from .push import prepare
@@ -112,6 +112,7 @@ def retract(a):
     log = Log(p)
     found = [i for i in log.entered() if i == a.name or i.split("@")[0] == a.name]
     if not found: raise Problem(f"no record {a.name}")
+    if (now := ids(p).get(a.name, ("",))[0]) in found: found.append(now)      # a file put back as it was has an older id
     answer = log.do({"retract": {"id": found[-1], "reason": a.reason}})
     print(f"retracted {found[-1]}")
     for claim, i in answer["flagged"]:
@@ -132,14 +133,17 @@ def check(a):
         bad = rec.stale(p)
         if bad: raise Problem("\n".join(bad) + "\nrun `organum record`")
         if p.records: print(f"✓ data      {len(p.records)} records match their files")
-        build(p.root, why.explain)
-        index = p.index(organum() / "scripts" / "Entries.lean")
+        entries = organum() / "scripts" / "Entries.lean"
+        build(p.root, why.explain, lambda out: again.report(p, out, entries, lambda index: record_ids(p, index)[0]))
+        index = p.index(entries)
         extra = [f"{e['name']} uses {', '.join(sorted(set(e['axioms']) - STANDARD))}" for e in index if set(e["axioms"]) - STANDARD]
         if extra: raise Problem("not proved from Lean's three axioms alone:\n" + "\n".join(extra))
         claims = [e for e in index if e["kind"] == "claim"]
         print(f"✓ proofs    {len(claims)} claims hold")
         told, stated = cl.read(p, index, chal.saved(p))
         by_name, more = record_ids(p, index)
+        before = again.last(p)
+        if before and (line := again.held(before, by_name, claims)): print(line)
         asked = chal.state(p, told, by_name)
         late = [f"{s['name']} changed since it was {s['certified']}. Change it back, or read it again: organum certify {s['name'].removeprefix('Organum.')}"
                 for s in asked if not s["same"]]
@@ -153,6 +157,7 @@ def check(a):
     except Problem:
         failed(); raise
     enter(p, log, more)
+    again.keep(p, by_name, claims)
     results, loose = [], []
     if p.software or p.links:
         try: loose = software.load(p); results = software.compare(p, index)
