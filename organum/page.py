@@ -52,7 +52,7 @@ def make(p, files):
         out.append("<h2>Challenges, and what answers them</h2>")
         for q in c["challenges"]:
             out.append(f"<article><p><b>{e(q['says'])}</b></p>{p_(p.label(q['name']), 'small')}{p_(q['certified'][0].upper() + q['certified'][1:] + '.', 'warn' if q['doubt'] else 'small')}"
-                       + p_("Answered by " + names(q["answers"]) + "." if q["answers"] else "No answer yet.", "small")
+                       + ("".join(p_(f"Answered by {n.rsplit('.', 1)[-1]}: {q['said'][n]}", "small") for n in q["answers"]) or p_("No answer yet.", "small"))
                        + p_(q["corrected"] and f"Corrected since it was certified: {names(q['corrected'])}.", "small") + lean(words.get(q["name"], {}).get("lean")) + "</article>")
     if c["sentences"]:
         out.append("<h2>Sentences of the paper, and the claims behind them</h2>")

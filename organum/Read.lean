@@ -57,6 +57,16 @@ partial def literals : Expr → Nat
   | .mdata _ e | .proj _ _ e => literals e
   | _ => 0
 
+/-- the most figures and texts in one list written out. -/
+partial def inOneList (e : Expr) : Nat :=
+  if e.isAppOfArity ``List.cons 3 then literals e
+  else match e with
+  | .app f a => max (inOneList f) (inOneList a)
+  | .lam _ t b _ | .forallE _ t b _ => max (inOneList t) (inOneList b)
+  | .letE _ t v b _ => max (inOneList t) (max (inOneList v) (inOneList b))
+  | .mdata _ e | .proj _ _ e => inOneList e
+  | _ => 0
+
 def equals (e : Expr) : Array String :=
   if e.isAppOfArity ``Eq 3 then ((#[·]) <$> number? e.appArg! <|> list? e.appArg!).getD #[] else #[]
 
@@ -123,7 +133,7 @@ partial def definition (env : Environment) (mods : Array Nat) (closed : Bool) (n
   for m in ci.type.getUsedConstants ++ ((value.map Expr.getUsedConstants).getD #[]) ++ more do definition env mods closed m
 
 /-- whether a statement that names no record holds typed-in data: it speaks of definite things and has figures in it, or in
-    a value it uses. One figure in a rule about everything, such as a limit, is not data. -/
+    a value it uses. Single figures in a rule about everything, such as limits, are not data; a list of them is. -/
 def typedIn (env : Environment) (mods : Array Nat) (t : Expr) : Bool :=
   let ((), said) := (reach env t).run {}
   let data := said.toList.filterMap fun n => do
@@ -132,7 +142,7 @@ def typedIn (env : Environment) (mods : Array Nat) (t : Expr) : Bool :=
     guard (mods.contains idx.toNat && ci matches .defnInfo _ && !ci.type.isForall)
     ci.value?
   !(said.toList.any fun n => (env.find? n).any (·.type.isAppOf `Organum.Record)) &&
-    (literals t > (if t.isForall then 2 else 0) || data.any (literals · > 0))
+    ((if t.isForall then inOneList t > 2 else literals t > 0) || data.any (literals · > 0))
 
 unsafe def main (args : List String) : IO Unit := do
   initSearchPath (← findSysroot)

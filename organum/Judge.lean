@@ -9,7 +9,7 @@ nothing in the answer runs, and nothing it declares can change how the challenge
 that states the challenge, the kernel is asked whether its proof proves that.
 
 Prints one JSON line: `ok`, `why` if not, and `answers`: for each, the `theorem`, what it `says`, the `axioms` and
-`records` that the challenge and the proof rest on, and the words `defined` in the answer that its statement uses. -/
+`records` that the challenge and the proof rest on, the records that the answer's own statement is `about`, and the words `defined` in the answer that its statement uses. -/
 
 /-- every constant reachable from `n`, through types, values and proofs. -/
 partial def reach (env : Environment) (n : Name) : StateM NameSet Unit := do
@@ -55,9 +55,11 @@ unsafe def main (args : List String) : IO Unit := do
     if let .error _ := env.toKernelEnv.addDecl {} d then return ← refuse s!"{n} does not prove what it says"
     let ((), seen) := (reach env n).run {}
     let ((), inSays) := (t.type.getUsedConstants.forM (reach env)).run {}
+    let ((), inArgs) := (says.getAppArgs.forM fun (a : Expr) => a.getUsedConstants.forM (reach env)).run {}
     let names (p : ConstantInfo → Bool) (s : NameSet) := toJson ((s.toList.filter fun m => (env.find? m).any p).map toString)
     found := found.push <| Json.mkObj [("theorem", n.toString), ("says", ← shown clean env says),
       ("axioms", names (· matches .axiomInfo _) seen), ("records", names (·.type.isAppOf `Organum.Record) seen),
+      ("about", names (·.type.isAppOf `Organum.Record) inArgs),
       ("defined", names (fun ci => own.contains ci.name && !(ci matches .thmInfo _ | .ctorInfo _ | .recInfo _)) inSays)]
   if found.isEmpty then return ← refuse (if near.isEmpty then "no theorem in it states the challenge" else near)
   IO.println (Json.mkObj [("ok", true), ("answers", toJson found)]).compress

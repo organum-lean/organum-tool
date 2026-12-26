@@ -99,6 +99,19 @@ def certify(p, index, ch, ids, ai, earlier=None, helped=()):
     return c, f
 
 
+def said(p, statement):
+    """A statement with the project's own names cut short."""
+    s = re.sub(rf"(?<![\w.])Organum\.(?:{re.escape(p.name)}\.)?(?:Answers\.\w+\.)?", "", " ".join(statement.split()))
+    return s if len(s) <= 200 else s[:200] + " ..."
+
+
+def basis(records, asked):
+    """What an answer's own statement speaks of, where the challenge names no record. A result on recorded cases is not a proof about others."""
+    if asked: return ""
+    short = ", ".join(n.rsplit(".", 1)[-1] for n in records)
+    return f" (measured: true of what {short} recorded, not proved for other cases)" if records else " (rests on no record)"
+
+
 def state(p, told, ids, all_here=True):
     """Each certified challenge, whether it is still what was certified, and what answers it. One that left the project is a mistake,
     unless not `all_here`: then it is passed over."""
@@ -107,11 +120,12 @@ def state(p, told, ids, all_here=True):
         if full not in told and not all_here: continue
         if full not in told: raise Problem(f"the challenge {full} was certified, but is no longer in the project. Put it back, or delete its file in challenges/")
         ch = about(told, full)
-        answers = [d["name"] for d in told.values() for a in d.get("about", [])
-                   if a["claim"] == full and a["holds"] and a["fixed"] and not a["assumes"] and not a["from"]]
+        found = [(d["name"], d["says"], a["records"]) for d in told.values() for a in d.get("about", [])
+                 if a["claim"] == full and a["holds"] and a["fixed"] and not a["assumes"] and not a["from"]]
+        answers = [n for n, *_ in found]
         moved = [n for n in ch["records"] if n in c.get("records", {}) and ids.get(n) != c["records"][n]]
         out.append({"name": full, "says": ch["says"], "by": c["by"], "doubt": doubt(c), "when": c["when"], "certified": certifier(c),
-                    "same": c["fingerprint"] == ch["fingerprint"], "answers": answers, "records": ch["records"], "corrected": moved})
+                    "same": c["fingerprint"] == ch["fingerprint"], "answers": answers, "said": {n: said(p, x) + basis(rs, ch["records"]) for n, x, rs in found}, "records": ch["records"], "corrected": moved})
     return out
 
 
@@ -119,7 +133,8 @@ def lines(stated):
     short = brief
     for s in stated:
         yield f"  {short(s['name'])}: {' '.join(s['says'].split())}"
-        yield f"    {'! ' if s['doubt'] else ''}{s['certified']}; " + (f"answered by {', '.join(map(short, s['answers']))}" if s["answers"] else "no answer yet")
+        yield f"    {'! ' if s['doubt'] else ''}{s['certified']}" + ("" if s["answers"] else "; no answer yet")
+        for n in s["answers"]: yield f"    answered by {short(n)}: {s['said'][n]}"
         if s["corrected"]: yield f"    corrected since it was certified: {', '.join(n.rsplit('.', 1)[-1] for n in s['corrected'])}"
 
 

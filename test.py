@@ -432,6 +432,9 @@ def AsksAgain (ask : List Report → List String) : Prop :=
 /-- Name a number above three. -/
 def Big (n : Nat) : Prop := 3 < n
 
+/-- Keep the reports few, and none without words. -/
+def Few (most : Nat) (l : List Report) : Prop := (∀ r ∈ l, r.missing ≠ "") ∧ l.length ≤ most
+
 /-- asks whatever it likes, and nothing is proved about it. -/
 def loose (_ : List Report) : List String := ["trust me"]
 
@@ -452,6 +455,13 @@ theorem answer : AsksAgain ask := by
 """, encoding="utf-8", newline="\n")
     tool("certify", "AsksAgain", "--ai", "Robot", cwd=P)
     expect("a function with a proof is an answer like any other", tool("answer", "AsksAgain", str(D / "ask.lean"), cwd=P), 0, "✓ accepted: AsksAgain", "defines ask")
+    # a score on recorded cases, a wrong one, and one on cases typed in
+    tool("certify", "Few", "--ai", "Robot", cwd=P)
+    def few(name, statement): (D / f"{name}.lean").write_text(f"import Ponds.Data.Reports\ntheorem answer : {statement} := by unfold Few; decide +kernel\n", encoding="utf-8", newline="\n"); return tool("answer", "Few", str(D / f"{name}.lean"), cwd=P)
+    expect("a score is called measured", few("score", "Few 5 reports.value"), 0, "✓ accepted: Few 5 reports.value", "rests on: reports", "measured: ")
+    expect("a better score than there is, and which condition fails", few("toolow", "Few 4 reports.value"), 1, "✗ refused", "where this is false: reports.value.length ≤ 4", "reports.value.length is 5")
+    expect("a score on cases typed in says so", few("typed", 'Few 1 [⟨"a", "b"⟩]'), 0, "rests on: no record", "no source is kept")
+    expect("the check tells them apart", tool("check", cwd=P), 0, "Few 5 reports.value (measured: true of what reports recorded, not proved for other cases)", "(rests on no record)")
     before = toml.read_text(encoding="utf-8")
     def use(*xs): toml.write_text(before + "\n[before]\ncertify = " + json.dumps(list(xs)) + "\n", encoding="utf-8", newline="\n")
     use("ask reports.value")

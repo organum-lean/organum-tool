@@ -273,6 +273,17 @@ The file is compiled apart from your project. Then Lean's kernel says whether it
 it. An answer that is accepted becomes part of the project, and later work can use it. A refused one leaves
 nothing behind.
 
+**A score is not a proof about new cases.** Some challenges can only be measured, such as "make at most 80 mistakes on 50
+new requests". Then the results are a record, and the challenge takes them as an input. An answer proves the score *on that record*:
+
+```lean
+theorem answer : Understands 80 tries.value := by unfold Understands; decide +kernel
+```
+
+The tool calls it **measured**, here, in the check and on the page. It is true of what was recorded, and it says
+nothing certain about other cases. Say in the record's description which method was tried, with its version, and how the
+cases were chosen. Lean can't check those. An answer whose data is typed in is marked as resting on no record.
+
 **Only a person certifies.** The command wants somebody typing in a terminal. An AI that certifies gives its name with
 `--ai NAME`, and the check, the page and every answer then say that no person did. The tool can't tell when
 an AI pretends to be you.
@@ -346,7 +357,7 @@ certifying goes on without it. `organum check` lists what runs, and what it was 
 The proof covers what the challenge says and no more. If the challenge doesn't ask for useful questions, the
 questions may be useless.
 
-**A program that asks an AI can't be put to use here,** since nothing proves what it will do. You can run it as a
+**A program that asks an AI can't be put to use here,** since nothing proves what it will do. It can have a measured score, as above. You can run it as a
 [command](#plugins), and its results count for nothing until Lean has checked them.
 
 ## Link your software

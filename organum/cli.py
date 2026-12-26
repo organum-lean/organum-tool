@@ -306,9 +306,11 @@ def answer(a):
     except Problem:
         place.unlink(); raise
     for x in r["answers"]:
-        print(f"✓ accepted: {x['says'].removeprefix('Organum.').removeprefix(p.name + '.')}")
+        print(f"✓ accepted: {chal.said(p, x['says'])}")
         if x["defined"]: print(f"  ! the answer itself defines {', '.join(n.rsplit('.', 1)[-1] for n in x['defined'])}. Read what that means")
         print(f"  rests on: {', '.join(n.rsplit('.', 1)[-1] for n in x['records']) or 'no record'}")
+        if not ch["records"] and x["about"]: print("  measured: this is true of what was recorded there. It isn't proved for other cases")
+        elif not ch["records"]: print("  ! If the challenge is about results, this shows nothing about them: no source is kept for its data")
     if chal.doubt(kept[full]): print(f"  ! the challenge was {chal.certifier(kept[full])}")
     print(f"  kept as {place.relative_to(p.root).as_posix()}")
 
