@@ -13,6 +13,9 @@ STANDARD = {"propext", "Classical.choice", "Quot.sound"}
 STEM = "OrganumAnswer"
 
 
+def brief(name): return name.removeprefix("Organum.")
+
+
 def folder(p): return p.root / "challenges"
 
 
@@ -65,9 +68,9 @@ def lean_text(p, index, ch):
     return out
 
 
-def certify(p, index, ch, ids, ai, earlier=None):
+def certify(p, index, ch, ids, ai, earlier=None, helped=()):
     """Show a challenge and ask the person. `earlier` is (who, day, where it can be seen) for one already certified elsewhere:
-    it keeps its own person and day, and says when and by whom it was entered here."""
+    it keeps its own person and day, and says when and by whom it was entered here. `helped` are lines to read before the question."""
     unfinished = [e["name"] for e in index if e["name"] in ch["meaning"] and "sorryAx" in e["axioms"]]
     if unfinished: raise Problem(f"{ch['name']} is not finished: {', '.join(unfinished)} uses `sorry`")
     if not ai and not sys.stdin.isatty():
@@ -80,6 +83,7 @@ def certify(p, index, ch, ids, ai, earlier=None):
     if own[1:]: print("\nmade of these words:\n" + "\n\n".join(show(t) for t in own[1:]))
     print(f"\nIt is about the records: {', '.join(n.rsplit('.', 1)[-1] for n in ch['records'])}\n" if ch["records"] else
           "\n! It names no record. Any data it needs is typed in or comes with the answer, and its source isn't kept here.\n")
+    if helped: print("Before you answer:\n" + "\n".join("  " + l for l in helped) + "\n")
     if not ai:
         try: said = input(f'Is this exactly what {earlier[0]} certified on {earlier[1]}? Type "yes": ' if earlier else
                           'Does the Lean ask for exactly what the words say? Type "yes": ')
@@ -88,16 +92,19 @@ def certify(p, index, ch, ids, ai, earlier=None):
     now = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
     me = {"by": ai or p.submitter, "ai": bool(ai), "when": now}
     c = {"challenge": ch["name"], **({"by": earlier[0], "ai": False, "when": earlier[1], "entered": {**me, "evidence": earlier[2]}} if earlier else me),
-         "says": ch["says"], "lean": own, "records": {n: ids[n] for n in ch["records"]}, "fingerprint": ch["fingerprint"]}
+         "says": ch["says"], "lean": own, "records": {n: ids[n] for n in ch["records"]}, "fingerprint": ch["fingerprint"],
+         **({"read_before": list(helped)} if helped else {})}
     f = folder(p) / f"{ch['name'].removeprefix('Organum.').removeprefix(p.name + '.')}.json"
     write(f, json.dumps(c, indent=1, ensure_ascii=False) + "\n")
     return c, f
 
 
-def state(p, told, ids):
-    """Each certified challenge, whether it is still what was certified, and what answers it."""
+def state(p, told, ids, all_here=True):
+    """Each certified challenge, whether it is still what was certified, and what answers it. One that left the project is a mistake,
+    unless not `all_here`: then it is passed over."""
     out = []
     for full, c in saved(p).items():
+        if full not in told and not all_here: continue
         if full not in told: raise Problem(f"the challenge {full} was certified, but is no longer in the project. Put it back, or delete its file in challenges/")
         ch = about(told, full)
         answers = [d["name"] for d in told.values() for a in d.get("about", [])
@@ -109,7 +116,7 @@ def state(p, told, ids):
 
 
 def lines(stated):
-    short = lambda n: n.removeprefix("Organum.")
+    short = brief
     for s in stated:
         yield f"  {short(s['name'])}: {' '.join(s['says'].split())}"
         yield f"    {'! ' if s['doubt'] else ''}{s['certified']}; " + (f"answered by {', '.join(map(short, s['answers']))}" if s["answers"] else "no answer yet")

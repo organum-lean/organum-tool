@@ -22,7 +22,7 @@ Everything stays on your machine; sending to Organum is not open yet.
 import argparse, datetime, difflib, json, re, sys
 from pathlib import Path
 
-from . import again, challenges as chal, claims as cl, page as pg, plugins, records as rec, sentences, software, why
+from . import again, before as bef, challenges as chal, claims as cl, page as pg, plugins, records as rec, sentences, software, why
 from .platform import Log, describe, files_hash, fingerprint, organum
 from .project import Problem, Project, build, find_lean, write
 from .push import prepare
@@ -207,6 +207,7 @@ def check(a):
         if rest := [n.rsplit(".", 1)[-1] for n in by_name if n not in seen]: print(f"  not yet: {again.names(rest)}")
     if told_of: print("\nRetracted:\n" + "\n".join(f"  {rec.retracted_as(t)}" for t in told_of.values()))
     if asked: print("\nChallenges:\n" + "\n".join(chal.lines(asked)))
+    if p.before: print("\nAnswers put to use:\n" + "\n".join(bef.used(p, asked)))
     if stated: print("\n" + cl.tree(stated))
     for claim, i in answer["flagged"]: print(f"! {claim} rests on {i}, which was retracted")
     # for commands the project adds; the tool never reads it
@@ -263,8 +264,11 @@ def certify(a):
     build(p.root, why.explain)
     index = p.index(organum() / "scripts" / "Entries.lean")
     full = chal.find(index, a.challenge)["name"]
-    told = cl.tell(p, [full])
-    c, f = chal.certify(p, index, chal.about(told, full), record_ids(p, index)[0], a.ai, earlier)
+    kept = [n for n in chal.saved(p) if any(e["name"] == n for e in index)] if p.before else []
+    told = cl.tell(p, {full, *kept})
+    by_name = record_ids(p, index)[0]
+    helped = list(bef.lines(bef.run(p, "certify", chal.state(p, told, by_name, all_here=False)))) if p.before else []
+    c, f = chal.certify(p, index, chal.about(told, full), by_name, a.ai, earlier, helped)
     print(f"✓ {chal.certifier(c)}\n  kept in {f.relative_to(p.root).as_posix()}; commit it with the challenge")
 
 

@@ -290,6 +290,65 @@ It then shows both days: when it was certified, and when it was entered here. Ad
 anywhere else. Windows and macOS have no such thing here, and the tool says so each time. The proof is checked just the
 same, so for your own files it makes no difference.
 
+## Put an answer to use
+
+An answer can be something that does a job for you, not only a value. The challenge says what it must do, so any method will do,
+as long as it comes with a proof. This one asks about whatever people missed before:
+
+```lean
+/-- somebody says that an accepted answer wasn't what they wanted. -/
+structure Report where
+  challenge : String
+  missing : String
+
+/-- Whatever was missing in at least two reports is asked about, and nothing else is. -/
+def AsksAgain (ask : List Report → List String) : Prop :=
+  ∀ reports m, m ∈ ask reports ↔ 2 ≤ (reports.map (·.missing)).count m
+```
+
+Certify it. Then an answer is a function with its proof, accepted by `organum answer AsksAgain ask.lean`:
+
+```lean
+/-- whatever was missing twice. -/
+def ask (reports : List Report) : List String :=
+  let missing := reports.map (·.missing)
+  missing.eraseDups.filter (2 ≤ missing.count ·)
+
+/-- it asks what it should. -/
+theorem answer : AsksAgain ask := by
+  intro reports m
+  simp only [ask, List.mem_filter, List.mem_eraseDups, decide_eq_true_eq]
+  exact ⟨(·.2), fun h => ⟨List.count_pos_iff.mp (by omega), h⟩⟩
+```
+
+The reports themselves are an ordinary record: `organum record data/reports.csv --shape Report`. Say in `organum.toml` when the
+answer runs, and on which data:
+
+```toml
+[before]
+certify = "ask reports.value"          # or a list of these
+```
+
+From then on, `organum certify` shows what it says, after the words and the Lean and before the question:
+
+```
+Before you answer:
+  ask: visits in the rain
+```
+
+To use another method, get another answer accepted and name it here instead. For now, `certify` is the only moment, and
+the answer must give a list of texts.
+
+**It can't weaken a check.** It runs only while a theorem says that it meets a challenge that is still certified as it
+stands. What it says is text for you to read, and it never counts as a yes or as a proof. One that can't run is named, and
+certifying goes on without it. `organum check` lists what runs, and what it was proved to do.
+
+The proof covers what the challenge says and no more. If the challenge doesn't ask for useful questions, the
+questions may be useless.
+
+**A program that asks an AI can't be put to use here,** since nothing proves what it will do. You can run it as a
+[command](#plugins), and its results count for nothing until Lean has checked them.
+
 ## Link your software
 
 Name the Lean definition a Python function should compute:
@@ -522,6 +581,7 @@ Add `.organum/` to `.gitignore`. Records you already wrote in Lean are found wit
 | not saved as UTF-8 | In Excel: Save as, CSV UTF-8 |
 | printed ... it must print one answer for each | The program skipped an input or printed something extra |
 | is false ... It says ... but | The claim is false. Below it is the value Lean gets |
+| was not run: no theorem says ... | Get the method accepted as an answer first, or certify its challenge again if that changed |
 | changed since it was certified | Change the challenge back, or read it again and run `organum certify` |
 | changed since version 1 was frozen | Change the claim back, or freeze it again with `--note` |
 | the paper does not say | The sentence and the paper differ, often in a number |

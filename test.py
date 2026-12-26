@@ -408,5 +408,64 @@ end Organum.Ponds""")
     expect("new words need a new certification", tool("check", cwd=P), 1, "LivelyPond changed since it was certified")
     expect("and take no answer until then", answer("late", north), 1, "Certify it again first")
 
+with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as d:
+    # an answer put to use
+    tool("new", "Ponds", "--submitter", "tester", cwd=d)
+    P, D = Path(d) / "Ponds", Path(d)
+    claims, toml = P / "Ponds/Claims.lean", P / "organum.toml"
+    (P / "Ponds/Reports.lean").write_text("""import Organum.Core
+
+/-! What people say was missing from an answer. -/
+
+namespace Organum.Ponds
+
+/-- somebody says that an accepted answer wasn't what they wanted. -/
+structure Report where
+  challenge : String
+  missing : String
+  deriving Repr, DecidableEq
+
+/-- Whatever was missing in at least two reports is asked about, and nothing else is. -/
+def AsksAgain (ask : List Report → List String) : Prop :=
+  ∀ reports m, m ∈ ask reports ↔ 2 ≤ (reports.map (·.missing)).count m
+
+/-- Name a number above three. -/
+def Big (n : Nat) : Prop := 3 < n
+
+/-- asks whatever it likes, and nothing is proved about it. -/
+def loose (_ : List Report) : List String := ["trust me"]
+
+end Organum.Ponds
+""", encoding="utf-8", newline="\n")
+    (P / "data/reports.csv").write_text("challenge,missing\nLively,visits in the rain\nLively,visits in the rain\nBig,only this year\nBig,\x1b[2Jodd\nBig,\x1b[2Jodd\n", encoding="utf-8", newline="\n")
+    expect("reports are an ordinary record", tool("record", "data/reports.csv", "--about", "One report", "--from", "person", "--shape", "Report", cwd=P), 0, "Reports.lean")
+    (D / "ask.lean").write_text("""/-- whatever was missing twice. -/
+def ask (reports : List Report) : List String :=
+  let missing := reports.map (·.missing)
+  missing.eraseDups.filter (2 ≤ missing.count ·)
+
+/-- it asks what it should. -/
+theorem answer : AsksAgain ask := by
+  intro reports m
+  simp only [ask, List.mem_filter, List.mem_eraseDups, decide_eq_true_eq]
+  exact ⟨(·.2), fun h => ⟨List.count_pos_iff.mp (by omega), h⟩⟩
+""", encoding="utf-8", newline="\n")
+    tool("certify", "AsksAgain", "--ai", "Robot", cwd=P)
+    expect("a function with a proof is an answer like any other", tool("answer", "AsksAgain", str(D / "ask.lean"), cwd=P), 0, "✓ accepted: AsksAgain", "defines ask")
+    before = toml.read_text(encoding="utf-8")
+    def use(*xs): toml.write_text(before + "\n[before]\ncertify = " + json.dumps(list(xs)) + "\n", encoding="utf-8", newline="\n")
+    use("ask reports.value")
+    got = tool("certify", "Big", "--ai", "Robot", cwd=P)
+    expect("it speaks up after the Lean", got, 0, "Before you answer:", "ask: visits in the rain")
+    expect("only with what it was asked for", (int("only this year" in got[1]) + int("\x1b" in got[1]) + int(got[1].index("def Big") > got[1].index("Before you")), got[1]), 0)
+    expect("the check says what it was proved to do", tool("check", cwd=P), 0, "before certify: ask reports.value, proved to meet Ponds.AsksAgain, certified by an AI")
+    use("loose reports.value", "3 + 4", "nothing here", "ask reports.value")
+    expect("without a proof it isn't run, and nothing stops", tool("certify", "Big", "--ai", "Robot", cwd=P), 0, "! loose reports.value was not run: no theorem says", "! 3 + 4 was not run", "! nothing here was not run", "ask: visits in the rain", "✓ certified")
+    use("ask reports.value")
+    edit(P / "Ponds/Reports.lean", "and nothing else is.", "and nothing else.")
+    expect("nor when its challenge changed", tool("certify", "Big", "--ai", "Robot", cwd=P), 0, "! ask reports.value was not run", "✓ certified")
+    toml.write_text(before + "\n[before]\npush = \"ask reports.value\"\n", encoding="utf-8", newline="\n")
+    expect("no other moment", tool("check", cwd=P), 1, "the only moment under [before] is `certify`")
+
 print("all passed" if not fails else f"{fails} failed")
 sys.exit(bool(fails))

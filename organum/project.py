@@ -37,6 +37,8 @@ class Project:
         self.links = t.get("follows", [])
         self.claims = t.get("claims", [])               # what the paper claims, see claims.py
         self.paper = t.get("paper", {})                 # its text and sentences, see sentences.py
+        self.before = t.get("before", {})               # answers put to use, see before.py
+        if not isinstance(self.before, dict) or set(self.before) - {"certify"}: raise Problem("organum.toml: the only moment under [before] is `certify`")
         self.last_check = self.root / ".organum" / "check.json"
 
     def modules(self):
