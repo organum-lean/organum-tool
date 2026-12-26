@@ -579,7 +579,7 @@ What you declare is published with your work:
 Know this before you say yes:
 
 * The attestation stays in a public log for good, also after you delete the repository. It holds the repository's name, your account and a fingerprint. Your data is not in it.
-* Copies that others made stay with them.
+* Copies that others made stay with them, and still count for their work. Only a block by Organum reaches those.
 * No check knows whether a record is true, or whether what you declared is. You answer for what you publish. Organum blocks repositories that break these rules, by number.
 
 To say that a record was wrong, use `organum retract NAME --reason "..."`, then publish again: whoever uses it is told. To take everything back, delete the repository.
@@ -602,10 +602,19 @@ import Used.Ponds_4827105936
 theorem below : Ponds_4827105936.mean Ponds_4827105936.frogs < 6 := by ...
 ```
 
-`organum check` shows whose records your claims rest on, and says so when one no longer stands, because its author marked it as wrong or it is gone. Commit the folders `used` and `Used` with your
+**Answer what somebody asks.** `organum find --published` lists challenges first, with who certified each and whether an answer was published. Take the project in, then:
+
+```
+organum answer Ponds_4827105936.LivelyPond north.lean
+```
+
+The answer is checked against the challenge as its author certified it, and becomes part of your project. Publish yours, and it is found beside the challenge.
+
+`organum check` shows whose records your claims rest on, and says so when one no longer stands, because its author marked it as wrong or Organum blocked it. If an author only deleted their repository, your copy still counts, since it is signed, and you see a note that its source is gone. Commit the folders `used` and `Used` with your
 work: they hold the very version you use, so nothing changes until you ask for a newer one.
 
 * **Nothing of theirs runs on your computer.** What comes in is data, and Lean's kernel checks every proof in it again. Their programs, build files and plug-ins never come along.
+* **Use, don't copy.** If you copy somebody's project folder and enter its records again, they carry your number, as if you had seen the frogs. With `organum use` they stay theirs.
 * **An AI can't choose for you.** It sees only work of numbers you have allowed, since anybody can write anything in a description.
 * Both projects must be on the same version of Lean, and what is published can rest on Lean and Organum only, not on other Lean libraries such as Mathlib.
 

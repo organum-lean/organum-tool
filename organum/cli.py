@@ -88,6 +88,10 @@ def record(a):
             elif not sys.stdin.isatty(): raise Problem(f"{ent.preview(p, r)}\n\n{r['name']} changed since {r['looked_by']} looked at it. {HOW_TO_LOOK.format('record', r['name'])}")
             elif ent.look(p, r): ent.seen(p, r, p.who)
             else: raise Problem(f"{r['name']} was left as it was. Correct {r['file']}, then run `organum record` again")
+        for r in p.records:      # a copied project: its records would pass as this person's
+            f = rec.lean_file(p, r)
+            if f.is_file() and (m := re.search(r'submitter := "([^"]*)"', f.read_text(encoding="utf-8"))) and m[1] != p.submitter:
+                print(f"! {r['name']} was entered by {m[1]}, and will now say that {p.submitter} entered it. If that isn't you too, don't: take their project in with `organum use`, and the record stays theirs")
         done = rec.refresh(p, again_seen)
         enter(p, Log(p))
         print("\n".join(f"wrote {f}" for f in done) or "nothing changed")
@@ -240,6 +244,7 @@ def remove(a):
 def check(a):
     p = Project()
     p.last_check.unlink(missing_ok=True)
+    heard = share.heed(p)
     log, hashed, after = Log(p), files_hash(p), {}
     (p.root / ".organum" / "again.json").unlink(missing_ok=True)
     def failed(): log.do({"check": {"files": hashed, "passed": False, "records": [], "claims": []}})
@@ -256,11 +261,12 @@ def check(a):
         if extra: raise Problem("not proved from Lean's three axioms alone:\n" + "\n".join(extra))
         claims = [e for e in index if e["kind"] == "claim"]
         print(f"✓ proofs    {len(claims)} claims hold")
-        told, stated = cl.read(p, index, chal.saved(p))
+        others = share.asked(p)
+        told, stated = cl.read(p, index, {**chal.saved(p), **others})
         by_name, more = record_ids(p, index)
         before = again.last(p)
         if before and (line := again.held(before, by_name, claims)): print(line)
-        asked = chal.state(p, told, by_name, index)
+        asked = chal.state(p, told, by_name, index) + chal.theirs(p, told, others)
         late = [f"{s['name']} changed since it was {s['certified']}. Change it back, or read it again: organum certify {s['name'].removeprefix('Organum.')}"
                 for s in asked if not s["same"]]
         if late: raise Problem("\n".join(late))
@@ -279,7 +285,7 @@ def check(a):
     for i, note in told_of.items():
         if i in log.entered() and i not in log.ask()["retracted"]: log.do({"retract": {"id": i, "reason": note["reason"]}})
     seen = {n: rec.compared_by(c) for n, i in by_name.items() if (c := rec.notes(p, "compared").get(i))}
-    lost = share.fallen(p, {r for c in claims for r in c["records"]})
+    lost, gone = share.standing(p, {r for c in claims for r in c["records"]})
     results, loose = [], []
     if p.software or p.links:
         try: loose = software.load(p); results = software.compare(p, index)
@@ -308,6 +314,8 @@ def check(a):
     for c in claims:
         for r in c["records"]:
             if r in lost: print(f"! {c['name'].removeprefix('Organum.')} rests on {whose(r)}, which no longer stands: {lost[r]}")
+    for r, at in gone.items(): print(f"  The source of {whose(r)} is gone: {at} doesn't publish it any more. The copy here is signed, so it still counts")
+    for line in heard: print(line)
     for claim, i in answer["flagged"]: print(f"! {claim} rests on {i}, which was retracted")
     # for commands the project adds; the tool never reads it
     mods = p.modules()
@@ -319,7 +327,7 @@ def check(a):
         "records": [{"name": n, "id": i, "doc": told.get(n, {}).get("doc", ""), "compared": seen.get(n, "")} for n, i in by_name.items()]
                    + [{"name": d["name"], "id": d["name"], "doc": share.one_line(k.bundle["words"].get(d["name"], "")), "compared": ""} for k in theirs.values() for d in k.bundle["listing"]
                       if d["kind"] == "record" and any(d["name"] in c["records"] for c in claims)],
-        "fallen": lost,
+        "fallen": lost, "gone": gone,
         "words": [{"name": n, "doc": told.get(n, {}).get("doc", ""), "lean": t} for n, t in lines.items()],
         "stated": stated, "challenges": asked, "sentences": said, "retracted": sorted({i for _, i in answer["flagged"]}), "retractions": [rec.retracted_as(t) for t in told_of.values()],
         "software": [{"text": r["text"], "agrees": r["ok"]} for r in results]}, indent=1, ensure_ascii=False) + "\n")
@@ -449,20 +457,24 @@ def answer(a):
     if bad := rec.stale(p): raise Problem("\n".join(bad) + "\nrun `organum record`")
     build(p.root, why.explain)
     index = p.index(organum() / "scripts" / "Entries.lean")
-    entry, kept = chal.find(index, a.challenge), chal.saved(p)
+    kept, others = chal.saved(p), share.asked(p)
+    their = [n for n in others if n.removeprefix("Organum.") == a.challenge.removeprefix("Organum.")]
+    entry = {"name": their[0], "module": others[their[0]]["module"]} if their else chal.find(index, a.challenge)
     full, short = entry["name"], entry["name"].removeprefix("Organum.").removeprefix(p.name + ".")
+    if their: kept[full] = {"ai": others[full]["doubt"]}
     if full not in kept: raise Problem(f"nobody has certified {short} yet, so an answer to it would mean nothing: organum certify {short}")
     told = cl.tell(p, [full])
     by_name, _ = record_ids(p, index)
-    ch = chal.about(told, full, trust.limits(p, index, [full]).get(full))
-    if ch["fingerprint"] != kept[full]["fingerprint"]: raise Problem(f"{short} changed since it was {chal.certifier(kept[full])}. Certify it again first")
+    if their: told[full]["doc"] = others[full]["says"]
+    ch = chal.about(told, full, trust.limits(p, [{"name": n} for n in others[full]["beside"]] if their else index, [full]).get(full))
+    if not their and ch["fingerprint"] != kept[full]["fingerprint"]: raise Problem(f"{short} changed since it was {chal.certifier(kept[full])}. Certify it again first")
     try: text = file.read_text(encoding="utf-8-sig")
     except UnicodeDecodeError: raise Problem(f"{a.file} is not saved as UTF-8")
     r, whole, seal = chal.judge(p, file, text, entry["module"], full, stem)
     gone = {*Log(p).ask()["retracted"], *rec.notes(p, "retractions")}
     if r["ok"] and (old := sorted({n.rsplit(".", 1)[-1] for x in r["answers"] for n in x["records"] if by_name.get(n) in gone})):
         r = {"ok": False, "why": f"it rests on {', '.join(old)}, which was retracted"}
-    if r["ok"] and (old := share.fallen(p, {n for x in r["answers"] for n in x["records"]})):
+    if r["ok"] and (old := share.standing(p, {n for x in r["answers"] for n in x["records"]})[0]):
         r = {"ok": False, "why": "; ".join(f"it rests on {whose(n)}, which no longer stands: {w}" for n, w in old.items())}
     if seal is False: print("! compiled without a sealed-off space, which this computer doesn't offer. That matters only for a file from someone you don't trust.")
     if not r["ok"]:
@@ -484,7 +496,8 @@ def answer(a):
         print(f"  rests on: {', '.join(whose(n) for n in x['records']) or 'no record'}")
         if not ch["records"] and x["about"]: print("  measured: this is true of what was recorded there. It isn't proved for other cases")
         elif not ch["records"]: print("  ! If the challenge is about results, this shows nothing about them: no source is kept for its data")
-    if chal.doubt(kept[full]): print(f"  ! the challenge was {chal.certifier(kept[full])}")
+    if chal.doubt(kept[full]): print(f"  ! the challenge was {others[full]['certified'] if their else chal.certifier(kept[full])}")
+    if their: print(f"  the challenge was {others[full]['certified']}. When you publish this project, the answer is found with it")
     print(f"  kept as {place.relative_to(p.root).as_posix()}")
 
 

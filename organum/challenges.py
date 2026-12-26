@@ -143,6 +143,22 @@ def state(p, told, ids, index, all_here=True):
     return out
 
 
+def theirs(p, told, asked):
+    """The challenges of other people that this project answers, as `state` gives its own. `asked` are those of share.asked."""
+    out, there = [], [n for n in asked if n in told]
+    limits = trust.limits(p, [{"name": n} for c in asked.values() for n in c["beside"]], there)
+    for full in there:
+        c = asked[full]
+        found = [(d["name"], d["says"], a["records"]) for d in told.values() for a in d.get("about", [])
+                 if a["claim"] == full and a["holds"] and a["fixed"] and not a["assumes"] and not a["from"]]
+        if not found: continue
+        no = trust.refusals(p, [(n, limits.get(full)) for n, *_ in found])
+        found = [x for x in found if x[0] not in no]
+        out.append({"name": full, "says": c["says"], "by": c["by"], "doubt": c["doubt"], "when": "", "certified": c["certified"], "same": True, "answers": [n for n, *_ in found], "refused": no,
+                    "allows": trust.lines(p, limits[full]) if limits.get(full) else [], "said": {n: said(p, x) + basis(rs, told[full]["uses"]) for n, x, rs in found}, "records": told[full]["uses"], "corrected": []})
+    return out
+
+
 def lines(stated):
     for s in stated:
         yield f"  {brief(s['name'])}: {' '.join(s['says'].split())}"
@@ -213,7 +229,7 @@ def judge(p, file, text, module, challenge, stem):
     title = challenge.rsplit(".", 1)[-1]
     full, after, added = wrapped(p, text, stem, module, title)
     no = lambda reason, seal=None: ({"ok": False, "why": reason}, full, seal)
-    if bad := text_rules(text, {*p.modules(), *(f"Used.{f.stem}" for f in (p.root / "used").glob("*.zip"))}): return no("Organum doesn't take such a file: " + "; ".join(bad))
+    if bad := text_rules(text, p.all_modules()): return no("Organum doesn't take such a file: " + "; ".join(bad))
     with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as d:
         d = Path(d).resolve()
         src, out = d / f"{STEM}.lean", d / f"{STEM}.olean"

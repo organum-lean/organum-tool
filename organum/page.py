@@ -46,6 +46,7 @@ def make(p, files):
                                                             "or that a record is true. Those are yours to read.")]
     if not c["passed"]: out.append(p_("The last check found software that does not follow its definition.", "warn"))
     for r, why in c.get("fallen", {}).items(): out.append(p_(f"A claim rests on {short(r)}, which no longer stands: {why}", "warn"))
+    for r, at in c.get("gone", {}).items(): out.append(p_(f"The source of {short(r)} is gone: {at} doesn't publish it any more. The copy here is signed, so it still counts.", "small"))
     for r in c["retracted"]: out.append(p_(f"A claim rests on {r}, which was retracted.", "warn"))
     for head, items in cl.sections(c["stated"]):
         out += [f"<h2>{e(head)}</h2>", *(stated(s, d, words) for d, s in items)]

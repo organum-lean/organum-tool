@@ -16,7 +16,7 @@ question, also what a reader is told about each, in `shown` and `asked`: a name,
 With `"drafts": [draft, ...]`, what the record of each says about how it came in, and why it may not be entered yet (or null).
 With `"limits"` and `"origins"`, in `refusals`, why an answer that rests on these records is refused.
 With `"publication"`, why it may not be published; with `"policy"` and `"offers"`, for each, why nobody may use it and why this person may not.
-With `"library"`, the records in `"rests"` that no longer stand, and the library after the removals in `"removals"`, or why one is refused.
+With `"library"`, the records in `"rests"` that no longer stand, those whose source is gone, and the library after the removals in `"removals"`, or why one is refused.
 Every `shown` counts the records in `"fallen"` as gone too. -/
 
 deriving instance ToJson, FromJson for Action
@@ -66,7 +66,8 @@ def sharing (j : Json) : Except String (List (String × Json)) := do
   if let some l ← given (α := Library) j "library" then
     let removals := (← given (α := Array Taking) j "removals").getD #[]
     let l ← removals.toList.foldlM (fun l t => l.remove t.who t.time t.name t.how) l
-    out := out ++ [("library", toJson l), ("fallen", toJson (l.fallen ((← given j "rests").getD [])))]
+    let rests := (← given j "rests").getD []
+    out := out ++ [("library", toJson l), ("fallen", toJson (l.fallen rests)), ("gone", toJson (l.goneFrom rests))]
   return out
 
 def answer (input : String) : Except String Json := do

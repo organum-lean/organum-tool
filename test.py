@@ -862,6 +862,8 @@ inductive Pond where
     expect("publish needs a check", there("publish", cwd=P, says=YES), 1, "organum check")
     expect("the project checks", tool("check", cwd=P), 0)
     expect("work must be committed", there("publish", cwd=P, says=YES), 1, "commit your work first", "lake-manifest.json")
+    expect("a challenge", tool("certify", "Many", "--earlier", "2026-12-20", "--evidence", "test", "--by", "Ann Lee", "--ai", "Robot", cwd=P), 0)
+    expect("the project checks", tool("check", cwd=P), 0)
     commit(P)
     expect("an AI does not publish", there("publish", cwd=P), 1, "only a person publishes")
     expect("somebody else's data", there("publish", cwd=P, says="CC-BY-4.0|no|yes|yes|yes"), 1, "right to share")
@@ -874,7 +876,7 @@ inductive Pond where
     expect("a second version", there("publish", cwd=P, says=YES), 0, "version 2 is sent")
 
     expect("an AI is not shown a stranger's words", there("find", "--published", "frogs", cwd=D), 0, "1 more project matches", "A person can see")
-    expect("a person is", there("find", "--published", "frogs", cwd=D, says="-"), 0, "Ponds by Ann Lee (number 1111111111, GitHub account ann)", "organum use ann/ponds", "claim mean_frogs")
+    expect("a person is", there("find", "--published", "frogs", cwd=D, says="-"), 0, "Ponds by Ann Lee (number 1111111111, GitHub account ann)", "organum use ann/ponds", "claim mean_frogs", "open: no answer published yet")
     expect("nothing matches", there("find", "--published", "granite", cwd=D, says="-"), 0, "nothing published matches")
 
     # another person builds on it
@@ -906,10 +908,19 @@ end Organum.Rain""")
     expect("the person's own don't", there("answer", "Heard", str(own), cwd=R), 1, "entered by 2222222222")
     expect("the statement is shown", there("check", cwd=R), 0) ; expect("with whose record", there("show", "below", cwd=R), 0, "counts (Ponds, by 1111111111)", "✓ Proved")
 
+    # and answers what she asks
+    six = D / "six.lean"
+    six.write_text(f"theorem answer : {PONDS}.Many 6 := by unfold {PONDS}.Many; decide\n", encoding="utf-8")
+    expect("somebody else's challenge is answered", there("answer", f"{PONDS}.Many", str(six), cwd=R), 0, "accepted", "certified by Ann Lee", "in Ponds by Ann Lee (number 1111111111")
+    six.write_text(f"theorem answer : {PONDS}.Many 4 := by unfold {PONDS}.Many; decide\n", encoding="utf-8")
+    expect("a wrong answer isn't taken", there("answer", f"{PONDS}.Many", str(six), "--name", "four", cwd=R), 1, "refused")
+    expect("the check lists it", there("check", cwd=R), 0, f"{PONDS}.Many: find a number of frogs above a limit", "answered by Rain.Answers.Six.answer")
+
     # work on work on work
     commit(R)
     expect("Ben publishes too", there("publish", cwd=R, says=YES), 0, "version 1 is sent")
     expect("it passes with Ann's inside", github("ben/rain", 1), 0)
+    expect("found with who builds on it", there("find", "--published", cwd=D, says="-"), 0, "used by ben/rain", "challenge Many: find a number of frogs", "answered in ben/rain", f"answers {PONDS}.Many", "challenge Heard")
     S = project("cat", "Snow", "3333333333", "Cat")
     expect("both authors are asked about", there("use", "ben/rain", cwd=S, says="yes|no"), 1, "nothing was taken in")
     expect("and both come in", there("use", "ben/rain", cwd=S, says="yes|yes"), 0, "Rain is in this project")
@@ -927,8 +938,17 @@ end Organum.Rain""")
     (R / "Rain/Answers/Ans.lean").unlink()
     expect("no new answer on it", there("answer", "Heard", str(ans), cwd=R), 1, "no longer stands")
     shutil.rmtree(H / "ann/ponds.git"); shutil.move(H / "ann/ponds", H / "ann/gone")
-    expect("Ann deletes everything", there("use", cwd=S), 0, "gone: ann/ponds doesn't publish it any more")
-    expect("Cat's claim lost its ground, and still builds", there("check", cwd=S), 0, "! Snow.again rests on counts (Ponds, by 1111111111), which no longer stands: ann/ponds doesn't")
+    expect("Ann deletes everything", there("use", cwd=S), 0, "its source is gone: ann/ponds doesn't publish it any more")
+    expect("Cat's copy still counts, with a note", there("check", cwd=S), 0, "The source of counts (Ponds, by 1111111111) is gone")
+    expect("and a check mark", there("show", "again", cwd=S), 0, "✓ Proved", "Its source is gone: ann/ponds")
+    expect("what was wrong before stays wrong", there("check", cwd=R), 0, "! Rain.below rests on counts")
+    (H / "blocklist.txt").write_text(f"{sum(b'ann/ponds')}\n", encoding="utf-8")
+    expect("a block reaches copies in use", there("check", cwd=S), 0, "! Snow.again rests on counts (Ponds, by 1111111111), which no longer stands: Organum blocks")
+    (H / "blocklist.txt").unlink()
+    expect("and stays when the list can't be read", there("check", cwd=S), 0, "! Snow.again rests on", "blocklist can't be read now")
+    (H / "blocklist.txt").write_text("999\n", encoding="utf-8")
+    lifted = there("check", cwd=S)
+    expect("until it is lifted", (lifted[0] or int("no longer stands" in lifted[1]), lifted[1]), 0, "Snow.again: counts")
     expect("needed by Ben's work", there("remove", PONDS, cwd=S), 1, f"{RAIN} needs it")
     expect("imported", there("remove", RAIN, cwd=S), 1, "Snow/Claims.lean imports it")
 

@@ -41,7 +41,7 @@ def find(index, name, what):
                   ". Write it in Lean, or give the claim `words` if Lean cannot state it"))
 
 
-def tell(p, names): return {d["name"]: d for d in p.lean_json(HERE / "Read.lean", *p.modules(), "--", *names)}
+def tell(p, names): return {d["name"]: d for d in p.lean_json(HERE / "Read.lean", *p.all_modules(), "--", *names)}
 
 
 def typed(told, claims, stated):

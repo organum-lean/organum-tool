@@ -13,7 +13,7 @@ TAG = re.compile(r"[1-9]\d{9}|[a-z][a-z0-9-]*:[A-Za-z0-9][\w.@-]*", re.ASCII)   
 ENDS = {"people": "_people", "sources": "_sources"}
 
 
-def whose(p, names): return {d["name"]: d for d in p.lean_json(HERE / "Whose.lean", *p.modules(), "--", *names)} if names else {}
+def whose(p, names): return {d["name"]: d for d in p.lean_json(HERE / "Whose.lean", *p.all_modules(), "--", *names)} if names else {}
 
 
 def limits(p, index, challenges):

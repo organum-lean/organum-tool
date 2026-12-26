@@ -143,24 +143,52 @@ def install(root, packages):
     lake = root / "lakefile.toml"
     if not lake.is_file(): raise Problem("this project has no lakefile.toml, so the tool can't add what others published. Projects of `organum new` have one")
     text = lake.read_text(encoding="utf-8")
-    if not re.search(r'(?m)^name\s*=\s*"Used"', text): write(lake, text.rstrip() + '\n\n[[lean_lib]]      # what other people published, see `organum use`\nname = "Used"\nglobs = ["Used.+"]\n')
+    if not re.search(r'(?m)^name\s*=\s*"Used"', text):
+        text = re.sub(r'(?m)^(defaultTargets\s*=\s*\[(?!\s*"Used"\]).*?)\]', r'\1, "Used"]', text)      # so that it is built with the project
+        write(lake, text.rstrip() + '\n\n[[lean_lib]]      # what other people published, see `organum use`\nname = "Used"\nglobs = ["Used.+"]\n')
 
 
-def fallen(p, records):
-    """Which of these records of other people no longer stand, and why."""
+def asked(p):
+    """The challenges in what this project uses, each as its author certified it. They can't have changed since: the file is signed."""
+    return {n: {"says": one_line(k.bundle["words"].get(n, "")), "certified": f"{one_line(c)}, in {k.project} by {k.by()}", "by": one_line(k.bundle["called"]), "doubt": "by an AI" in c,
+                "module": f"Used.{k.key}", "beside": [d["name"] for d in k.bundle["listing"]]} for k in used(p).values() for n, c in k.bundle["challenges"].items()}
+
+
+def standing(p, records):
+    """Of these records, those of other people that no longer stand, each with why, and those whose source is gone, each with where it was."""
     here, news = used(p), notes(p)["news"]
     theirs = [r for r in records if (m := re.match(r"Organum\.([A-Z]\w*_\d{10})\.", r)) and m[1] in here]
-    if not theirs: return {}
-    items, why = [], {}
+    if not theirs: return {}, {}
+    items, why, at = [], {}, {}
     for key, k in here.items():
         n = news.get(key, {})
         for d in k.bundle["listing"]:
             if d["kind"] != "record": continue
             wrong = {**k.bundle["wrong"], **n.get("wrong", {})}.get(d["name"])
-            if n.get("gone"): why[d["name"]] = n["gone"]; continue
-            if wrong: why[d["name"]] = f"its author said it is wrong: {one_line(wrong)}"
-            items.append({"name": d["name"], "owner": k.number, "on": [], "wrong": wrong, "withdrawn": False})
-    return {r: why.get(r, "it isn't there") for r in shared(library={"items": items, "notices": [], "admins": []}, rests=theirs)["fallen"]}
+            why[d["name"]] = "Organum blocks where it was published" if n.get("blocked") else f"its author said it is wrong: {one_line(wrong)}" if wrong else "it isn't there"
+            at[d["name"]] = k.facts["at"]
+            items.append({"name": d["name"], "owner": k.number, "on": [], "wrong": wrong, "withdrawn": False, "blocked": bool(n.get("blocked")), "gone": bool(n.get("gone"))})
+    said = shared(library={"items": items, "notices": [], "admins": []}, rests=theirs)
+    return {r: why.get(r, "it isn't there") for r in said["fallen"]}, {r: at[r] for r in said["gone"] if r not in said["fallen"]}
+
+
+def heed(p):
+    """Read the blocklist again for what is in use already, since a block must reach the copies people have. Says so if it can't be read."""
+    here = used(p)
+    if not here: return []
+    listed, n = blocklist(), notes(p)
+    if listed is None: return ["! The blocklist can't be read now, so work that was blocked lately may still count here. Check again when you're online"]
+    for key, k in here.items():
+        news = n["news"].setdefault(key, {})
+        news.pop("blocked", None)
+        if k.facts["repository"] in listed: news["blocked"] = True
+    keep(p, n)
+    return []
+
+
+def keep(p, n):
+    f, text = p.root / "used" / "packages.json", json.dumps(n, indent=1, ensure_ascii=False) + "\n"
+    if not f.is_file() or f.read_text(encoding="utf-8") != text: write(f, text)
 
 
 # ---------------------------------------------------------------- making a file to publish: on GitHub, first the author's project, then without it
@@ -328,17 +356,21 @@ def publish(p, ask, yes):
           f"  Once the check is green, anybody can use it: organum use {at}")
 
 
-def described(k, words=()):
-    """What a package holds, for a person to read. The words are its author's."""
+def described(k, words=(), answers=None):
+    """What a package holds, for a person to read. The words are its author's. `answers`, if known, are the projects that answer each challenge."""
     b, out = k.bundle, []
-    for d in sorted(b["listing"], key=lambda d: ("claim", "word", "record").index(d["kind"])):
+    asks = {n for u in [k, *k.uses()] for n in u.bundle["challenges"]}
+    for d in b["listing"]:
         kind = "challenge" if d["name"] in b["challenges"] else d["kind"]
         text = [f"  {kind} {d['name'].removeprefix(f'Organum.{k.key}.')}: {one_line(b['words'].get(d['name'], ''))}"]
-        if d["kind"] == "claim": text.append(f"      {one_line(d['says']).replace(f'Organum.{k.key}.', '').replace('Organum.', '')}")
-        if kind == "challenge": text.append(f"      {one_line(b['challenges'][d['name']])}")
+        if kind == "claim": text.append(f"      {one_line(d['says']).replace(f'Organum.{k.key}.', '').replace('Organum.', '')}")
+        if d.get("states") in asks: text.append(f"      answers {d['states'].removeprefix(f'Organum.{k.key}.').removeprefix('Organum.')}")
+        if kind == "challenge":
+            text.append(f"      {one_line(b['challenges'][d['name']])}")
+            if answers is not None: text.append("      answered in " + ", ".join(sorted(answers[d["name"]])) if answers.get(d["name"]) else "      open: no answer published yet")
         if d["name"] in b["wrong"]: text.append(f"      ! its author says it is wrong: {one_line(b['wrong'][d['name']])}")
-        if not words or any(w in " ".join([k.project, *text]).lower() for w in words): out.append((kind != "word" and kind != "claim", text))
-    return [l for _, t in sorted(out, key=lambda x: not x[0]) for l in t]
+        if not words or any(w in " ".join([k.project, *text]).lower() for w in words): out.append((("challenge", "claim", "record", "word").index(kind), text))
+    return [l for _, t in sorted(out, key=lambda x: x[0]) for l in t]
 
 
 def use(p, at, yes):
@@ -376,7 +408,7 @@ def use(p, at, yes):
     for u in came.values():
         (p.root / "used" / f"{u.key}.zip").write_bytes(u.zip)
         n["news"].pop(u.key, None)
-    write(p.root / "used" / "packages.json", json.dumps(n, indent=1, ensure_ascii=False) + "\n")
+    keep(p, n)
     build_used(p, came)
     print(f"✓ {k.project} is in this project, as it was at {k.facts['commit'][:10]}. Use it with `import Used.{k.key}`:\n" + "\n".join(described(k)[:40])
           + f"\n  Their names start with `Organum.{k.key}.`. Commit the folders used and Used with your work")
@@ -389,20 +421,19 @@ def build_used(p, keys):
 
 def refresh(p):
     """Ask again about everything in use: whether it is still there, what its author says is wrong now, and whether there is a newer version."""
-    here, n, blocked, out = used(p), notes(p), blocklist(), []
+    out, here, n = heed(p), used(p), notes(p)
     if not here: return ["This project uses nobody else's work. `organum find --published` shows what there is"]
-    if blocked is None: out.append("! The blocklist can't be read now")
     for key, k in here.items():
-        at, news = k.facts["at"], {}
-        now = None if versions(at) is None else newest(at)
-        if blocked and k.facts["repository"] in blocked: news["gone"] = "Organum blocks its repository"
-        elif not now: news["gone"] = f"{at} doesn't publish it any more"
-        elif now.key == key and now.facts and now.facts["account"] == k.facts["account"]: news["wrong"] = now.bundle["wrong"]
+        at, news = k.facts["at"], {x: v for x, v in n["news"].get(key, {}).items() if x != "gone"}
+        now = None if news.get("blocked") or versions(at) is None else newest(at)
+        if not news.get("blocked") and not now: news["gone"] = True
+        elif now and now.key == key and now.facts and now.facts["account"] == k.facts["account"]: news["wrong"] = now.bundle["wrong"]
         n["news"][key] = news
-        out.append(f"{k.project} by {k.by()}: " + (f"! gone: {news['gone']}. What rests on its records no longer stands" if "gone" in news else
+        out.append(f"{k.project} by {k.by()}: " + ("! Organum blocks where it was published. What rests on its records no longer stands" if news.get("blocked") else
+                   f"its source is gone: {at} doesn't publish it any more. Your copy is signed, so it still counts" if news.get("gone") else
                    f"a newer version is there: organum use {at}" if now.digest != k.digest else "up to date"))
         out += [f"  ! {r.rsplit('.', 1)[-1]}: its author says it is wrong: {one_line(w)}" for r, w in news.get("wrong", {}).items()]
-    write(p.root / "used" / "packages.json", json.dumps(n, indent=1, ensure_ascii=False) + "\n")
+    keep(p, n)
     return out
 
 
@@ -419,15 +450,22 @@ def find(words, allowed, person):
     """Lines about what is published and matches. A person sees everything that passed; an AI only work of numbers the person allowed,
     since anybody can write anything in a description."""
     names, total = search()
-    blocked, out, hidden = blocklist(), [], 0
+    blocked, out, hidden, passed = blocklist(), [], 0, []
     if blocked is None: raise Problem("the blocklist could not be read, so nothing new is shown. Try again later")
     for at in names:
         try: k = newest(at)
         except Problem: k = None
         if not k or shared(policy={"checks": CHECKS, "blocked": blocked, "accounts": [[n, x["account"]] for n, x in allowed.items()], "allowed": []}, offers=[k.offer()])["unused"][0][0]: continue
-        if not (lines := described(k, words)): continue
+        passed.append(k)
+    answers, users = {}, {}
+    for k in passed:
+        for d in k.bundle["listing"]:
+            if d.get("states"): answers.setdefault(d["states"], set()).add(k.facts["at"])
+        for u in k.bundle["used"]: users.setdefault(u, set()).add(k.facts["at"])
+    for k in passed:
+        if not (lines := described(k, words, answers)): continue
         if not person and k.number not in allowed: hidden += 1; continue
-        out += [f"{k.project} by {k.by()}: organum use {k.facts['at']}", *lines[:12], *([f"  and {len(lines) - 12} lines more"] if len(lines) > 12 else [])]
+        out += [f"{k.project} by {k.by()}: organum use {k.facts['at']}", *([f"  used by {', '.join(sorted(users[k.key]))}"] if k.key in users else []), *lines[:12], *([f"  and {len(lines) - 12} lines more"] if len(lines) > 12 else [])]
     if hidden: out.append(f"{hidden} more {'project matches' if hidden == 1 else 'projects match'}, by people whose work isn't used here yet. A person can see them in a terminal: organum find --published")
     if total > len(names): out.append(f"These are from the {len(names)} projects that changed last, of {total}")
     return out or ["nothing published matches"]

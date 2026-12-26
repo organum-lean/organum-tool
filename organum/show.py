@@ -100,6 +100,7 @@ def drawn(p, v, told, asked, claims, records, ids, after, retracted, kept, last)
         bad = ids.get(r) in retracted
         fixed = r in after.get("corrected", [])
         lines.append(["!" if bad or fixed else "▪", short(r) + ((", no longer stands" if r in last.get("fallen", {}) else ", retracted") if bad else ", corrected" if fixed else ""), bad or fixed])
+        if r in last.get("gone", {}): lines.append(["", f"Its source is gone: {last['gone'][r]}. The copy here is signed", False])
         if doc and v["kind"] != "record": lines.append(["", doc, False])
         seen = records.get(r, {}).get("compared") if not fixed else ""
         lines.append(["", f"Compared with its source: {seen}" if seen else "Not yet compared with its source", not seen])

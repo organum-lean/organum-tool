@@ -56,6 +56,10 @@ class Project:
                 out[".".join(f.relative_to(self.root).with_suffix("").parts)] = f
         return out
 
+    def all_modules(self):
+        """The project's modules, and those that `organum use` took in."""
+        return [*self.modules(), *(f"Used.{f.stem}" for f in sorted((self.root / "used").glob("*.zip")))]
+
     def paper_files(self):
         """The paper's text and the list of its sentences."""
         text, listed = self.paper.get("text", []), self.paper.get("sentences")
