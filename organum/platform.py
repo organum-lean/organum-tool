@@ -1,13 +1,13 @@
 """The thin layer around the platform's Lean program (Organum's `Organum.Platform`, compiled with core/Main.lean). It keeps the log on disk,
 fingerprints files, and asks the program before every action. It decides nothing itself."""
-import datetime, hashlib, json, os, re, shutil
+import datetime, functools, hashlib, json, os, re, shutil, sys
 from pathlib import Path
 
 from . import plugins, records
 from .project import HERE, Problem, build, run
 
 CORE = HERE / "core"
-FILES = ("Main.lean", "lakefile.toml", "lean-toolchain")
+FILES = ("Main.lean", "Shown.lean", "Entry.lean", "Trust.lean", "lakefile.toml", "lean-toolchain")
 
 
 def program():
@@ -16,7 +16,7 @@ def program():
     home = Path.home() / ".organum" / f"platform-{version}"
     exe = home / ".lake" / "build" / "bin" / ("organum-platform.exe" if os.name == "nt" else "organum-platform")
     if not exe.is_file():
-        print("Building the platform (first use only) ...", flush=True)
+        print("Building the platform (first use only) ...", file=sys.stderr, flush=True)
         home.mkdir(parents=True, exist_ok=True)
         for f in FILES:
             shutil.copy(CORE / f, home / f)
@@ -27,6 +27,26 @@ def program():
 def organum():
     """The copy of Organum the program was built from: its rules, and its script that reads declarations."""
     return Path(program()).parents[3] / ".lake" / "packages" / "organum"
+
+
+@functools.lru_cache(maxsize=None)
+def draft(facts):
+    """What a record says about how it came in, and why it may not be entered yet, if it may not (core/Entry.lean). `facts` is JSON."""
+    return says('"drafts": [' + facts + "]")["drafts"][0]
+
+
+@functools.lru_cache(maxsize=None)
+def allowed(limits, origins):
+    """Why an answer that rests on these records is refused by a challenge with these limits (core/Trust.lean). Both are JSON."""
+    return says(f'"limits": {limits}, "origins": {origins}')["refusals"]
+
+
+def says(question):
+    """What the platform says about something that no log is needed for."""
+    out = run([program()], HERE, input='{"log": [], ' + question + "}")
+    answer = json.loads(out.stdout or '{"error": "no answer"}')
+    if "error" in answer: raise Problem(f"the platform program failed: {answer['error']} {out.stderr.strip()}")
+    return answer
 
 
 class Log:
@@ -47,6 +67,14 @@ class Log:
         if "error" in answer:
             raise Problem(f"not allowed: {answer['error']}")
         return answer
+
+    def told(self, found, certified=()):
+        """What a reader is told about these statements, and about who certified these challenges: [name, words, whether it holds] each."""
+        out = run([program()], self.p.root, input=json.dumps({"log": self.steps, "shown": found, "asked": certified}))
+        answer = json.loads(out.stdout or '{"error": "no answer"}')
+        if "error" in answer: raise Problem(f"the platform program failed: {answer['error']} {out.stderr.strip()}")
+        if len(answer["shown"]) != len(found) or len(answer["asked"]) != len(certified): raise Problem("the platform program did not understand the question")
+        return answer["shown"], answer["asked"]
 
     def step(self, action):
         now = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")

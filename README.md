@@ -4,18 +4,25 @@ A command-line tool for working on Organum entries on your own machine. You ente
 claims, check everything, and push once at the end. First version; sending to Organum is
 not open yet, so `organum push` only prepares and checks the files.
 
+On Windows, in PowerShell:
+
 ```
-pip install "git+https://github.com/organum-lean/organum-tool"
+powershell -ExecutionPolicy ByPass -c "irm https://raw.githubusercontent.com/organum-lean/organum-tool/main/install.ps1 | iex"
 ```
 
-It needs [Lean](https://lean-lang.org/install/), Git and Python 3.11 or later
-([older Python](GUIDE.md#install)). The first command also
-compiles the platform's Lean program, once.
+On macOS and Linux:
+
+```
+curl -LsSf https://raw.githubusercontent.com/organum-lean/organum-tool/main/install.sh | sh
+```
+
+This also installs [Lean](https://lean-lang.org/install/) and [uv](https://docs.astral.sh/uv/) if you don't have them ([other ways](GUIDE.md#install)).
+Then open a new terminal. The first command also compiles the platform's Lean program, once.
 
 ## Try it
 
 ```
-organum new Ponds --submitter <your GitHub login>
+organum new Ponds --called "Your name"
 cd Ponds
 organum check
 ```
@@ -35,6 +42,26 @@ Claims, and the records each rests on:
 **[The guide](GUIDE.md)** covers the rest: starting a paper from its claims, adding data and claims, certifying challenges, checking their answers and putting them to use, linking software, correcting mistakes, pushing,
 and what isn't switched on yet.
 
+## Bring in your data
+
+```
+organum record ~/Downloads/spring.csv                       # a file from anywhere
+organum record https://...                                  # a public source
+organum record --typed                                      # rows you type
+organum record smith2020.pdf --ask "the means in table 2"   # a paper or picture, read by an AI you connected
+```
+
+You see every row before it is entered, the original is kept, and the record says if an AI read it. No AI is built in:
+[connect any](GUIDE.md#connect-your-ai), with a command on your computer or with an address and your key.
+
+## With Claude Code
+
+```
+/plugin install organum --marketplace organum-lean/organum-tool
+```
+
+Ask for something in plain words, certify the Lean with `/organum:certify`, and the check runs by itself. [More](GUIDE.md#use-it-with-claude-code).
+
 ## The platform is Lean
 
 This repository holds only what is not in [Organum](https://github.com/organum-lean/Organum). The rest is used
@@ -42,13 +69,18 @@ from there, at the commit named in `organum/core/lakefile.toml`:
 
 * `Organum/Platform.lean` says what a user can do, when it is allowed, and what it makes public. The program
   every command asks is compiled from it. It is [proposed as an entry](https://github.com/organum-lean/Organum/pull/5).
+* `organum/core/Shown.lean`, not in Organum yet, says what a reader is told about a statement and when it may have a check mark.
+* `organum/core/Entry.lean`, not in Organum yet, says what must be known before data becomes a record, and what the record says about how it came in.
+  Proved: what is entered has a source, somebody was asked to look, and the original is kept of what was fetched or read by an AI; a record an AI read names it.
+* `organum/core/Trust.lean`, not in Organum yet, says when an answer is refused because of whose records it rests on.
+  Proved: an accepted answer rests only on records of the people, and from the sources, that the challenge allows.
 * `scripts/Entries.lean` reads what your files declare, and which records each claim rests on.
 * `scripts/check.py` is what `organum push` runs, from Organum's latest version.
 
 Proved in the platform's rules:
 
 * an action adds one step to the log and changes no earlier one;
-* nothing is published without a push, and what is public stays public;
+* no step of the log is published without a push, and no later step hides it again;
 * a push is of exactly the files last checked, and that check passed;
 * a published record that its author retracted has its retraction public too;
 * a retraction reaches every standing claim that rests on the record.

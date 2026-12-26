@@ -4,22 +4,31 @@ Install it, add things, check them, push once at the end. Everything happens on 
 
 ## Install
 
-You need three things first:
+One line installs the tool and what it needs, without an administrator. It leaves alone what you already have.
 
-1. [Lean](https://lean-lang.org/install/)
-2. [Git](https://git-scm.com/downloads)
-3. [Python](https://www.python.org/downloads/) 3.11 or later
+On Windows, in PowerShell:
 
-Then, in a terminal (on Windows, PowerShell):
+```
+powershell -ExecutionPolicy ByPass -c "irm https://raw.githubusercontent.com/organum-lean/organum-tool/main/install.ps1 | iex"
+```
+
+On macOS and Linux:
+
+```
+curl -LsSf https://raw.githubusercontent.com/organum-lean/organum-tool/main/install.sh | sh
+```
+
+Then open a new terminal and run `organum --help`. To update, run the same line again.
+
+**By hand.** You need [Lean](https://lean-lang.org/install/), [Git](https://git-scm.com/downloads) and [Python](https://www.python.org/downloads/) 3.11 or later. Then:
 
 ```
 pip install "git+https://github.com/organum-lean/organum-tool"
-organum --help
 ```
 
-To update, run the first line again with `--upgrade --force-reinstall`.
+To update, add `--upgrade --force-reinstall`.
 
-**If your Python is older than 3.11** (`python3 --version` tells you), or you don't want to touch it, use
+**If your Python is older than 3.11** (`python3 --version` tells you), or you don't want to touch it, do what the one line does and use
 [uv](https://docs.astral.sh/uv/getting-started/installation/) in place of `pip`. It gets its own copy of Python and
 leaves your system's alone:
 
@@ -34,12 +43,13 @@ them: add `--with numpy`, for example, once per package. To update, run `uv tool
 ## Start a project
 
 ```
-organum new Ponds --submitter <your GitHub login>
+organum new Ponds --called "Your name"
 cd Ponds
 organum check
 ```
 
-The name is one capitalised word. The first run downloads Organum and compiles the platform's program, so it
+The project's name is one capitalised word. Your own name is what people read beside your work; the first time, the tool also draws you a
+random number, which every record you enter carries ([why](#choose-whose-records-count)). The first run downloads Organum and compiles the platform's program, so it
 is slower than later ones.
 
 | File | What it is |
@@ -50,8 +60,9 @@ is slower than later ones.
 | `Ponds/Claims.lean` | your definitions and claims. Add more files beside it as you like |
 | `analysis.py` | software that follows a Lean definition |
 
-When you no longer need the example, delete what uses it in `Claims.lean` and `analysis.py`, then run
-`organum remove counts`. Do the same for any record you haven't published. Your data file stays where it is.
+When you no longer need the example, run `organum remove --example`. It takes out the frogs and leaves everything you wrote yourself.
+`organum push` asks for this, so that the example never travels with your work. To take out a record of your own that you haven't published,
+delete what uses it, then run `organum remove NAME`. Your data file stays where it is.
 
 Commands work from any folder inside the project.
 
@@ -153,25 +164,62 @@ The tool can't know whether someone had seen the results. It takes your word, ex
 
 ## Add an observation
 
-It may come from a program, an instrument, a person or a paper. The steps are the same. Save it as a table with
-one row per observation (`.csv`, `.tsv`, `.json` or `.jsonl`), for example `data/spring.csv`:
+An observation may come from a program, an instrument, a person or a paper. However it comes in, the same things happen:
+
+1. The tool brings it into the project's `data/` folder as a table, one row per observation, and **keeps the original** byte for byte.
+2. **You see it**: every row, where it came from, and the type of each column. Nothing is entered yet.
+3. You type `yes`, and it is a record. Or `no`, correct the table, and `organum enter NAME`.
+
+| What you have | What you type |
+| --- | --- |
+| a file (`.csv`, `.tsv`, `.json`, `.jsonl`), anywhere on your computer | `organum record ~/Downloads/spring.csv` |
+| an address of a public source | `organum record https://...` |
+| numbers in a notebook or in your head | `organum record --typed` |
+| a paper or a picture, and an AI you connected | `organum record smith2020.pdf --ask "each pond's mean number of frogs, from table 2"` |
+
+It asks what one row is, what it came from, and which one and how. You can also say it at once:
 
 ```
-pond,frogs
-north,5
-south,9
+organum record spring.csv --about "Frogs heard in spring, one row per visit" --from person --detail "counted by ear"
 ```
 
-Then enter it, saying what a row is and where it came from:
+`--from` is `program`, `instrument`, `person` or `paper`. An empty cell becomes `none`. The tool chooses each column's type and shows it. To choose
+yourself, answer `frogs=Rat` instead of `yes`, or give `--type frogs=Rat`. The types are `Nat`, `Int`, `Rat`, `Bool` and `String`.
+
+**The record says how it came in.** If it was fetched, from where and on which day. If an AI read it, which AI. If nobody looked (`--unseen`,
+for scripts), that nobody did. The table can change later: `organum record` alone shows you what it is now and enters it again. What was fetched, and
+the original of what an AI read, can't change without the check failing.
+
+**If the source gives something that isn't a flat table,** such as JSON with lists inside, keep it as the original and name a program that makes the
+table (`--made-by`, below), or have your AI read it with `--ask`.
+
+### Connect your AI
+
+No AI is needed, and none is built in. If you want one to read papers and pictures for you, connect any AI in one of two ways:
 
 ```
-organum record data/spring.csv --about "Frogs heard in spring, one row per visit" --from person --detail "counted by ear"
+organum ai add mine --command "PROGRAM" --model "which AI it is"
+organum ai add mine --address https://.../chat/completions --model MODEL --key MY_AI_KEY
+organum ai try
 ```
 
-If you leave these out, the tool asks. `--from` is `program`, `instrument`, `person` or `paper`. `--detail` says which one, and how. The tool chooses
-each column's type, and an empty cell becomes `none`. To choose a type yourself, add a line such as
-`types = { pond = "String" }` to the record's entry in `organum.toml`, then run `organum record`. The types are
-`Nat`, `Int`, `Rat`, `Bool` and `String`.
+* **A command** on your computer. It gets the question on standard input and prints the answer. It runs in an empty folder that holds only the file
+  to read, so it doesn't see your project. This is how you use a model on your own machine, or a program of your own.
+* **An address** that speaks the common chat format, which most providers and local servers offer. Text, pictures and PDFs are sent as they are; whether
+  the model can read them depends on the provider.
+
+**Your key stays yours.** `--key` is the *name* of an environment variable that holds it. The key is never written in the project, the log or the
+settings, and never shown in an error. The connection is kept in `~/.organum/ai.toml`, for you alone. A project can't choose an AI, so opening
+somebody else's project sends nothing anywhere. With `--ask`, the file goes to the AI you chose, and the tool says so.
+
+**An AI can misread.** It is asked to copy, never to calculate, and to say in a column `found_in` where each row stands. You see the rows beside that before they
+are entered, and the record names the AI that answered.
+
+**A subscription is not a key.** Providers have rules for using a plan you pay for from another program, and they change. Check your provider's before
+you connect a command that signs in with one. If your plan includes an assistant of its own, let that assistant use Organum
+instead, as with [Claude Code](#use-it-with-claude-code): it reads the paper, and hands over the table with `--originals smith2020.pdf --read-by "its name"`.
+
+### Tables made by a program, and comparing with the source
 
 **If a program made the table from other files,** such as saved replies, keep those files and name the program:
 
@@ -195,8 +243,9 @@ The tool asks you to confirm, and keeps it in `compared/`. The check and the pag
 gives its name with `--ai NAME`. When the record changes, the new version counts as not compared yet. This is
 optional: a record nobody compared works just the same, and the page says so.
 
-**Every row you enter becomes public if you push, and Organum's entries are permanent.** Leave out names and
-anything else that should stay private.
+**Every row you enter becomes public if you push, and others may have copied it before it can be removed.** Leave out names and
+anything else that should stay private. The originals aren't part of a push, but they are part of your project's folder. If you put that folder in
+a public repository, leave out papers you may not share (`.gitignore`); others then can't check those records against their originals.
 
 ## Add a claim
 
@@ -301,6 +350,44 @@ It then shows both days: when it was certified, and when it was entered here. Ad
 anywhere else. Windows and macOS have no such thing here, and the tool says so each time. The proof is checked just the
 same, so for your own files it makes no difference.
 
+## Choose whose records count
+
+Nobody decides for everybody which records can be trusted. Every record carries the **tag** of who entered it, a number such as `4827105936`, and
+you say in your challenge whose records an answer may rest on. Put a list beside the challenge, with its name and `_people`:
+
+```lean
+/-- the people of our lab. -/
+def lab : List String := ["4827105936", "7310462958"]
+
+/-- whose records may show it. -/
+def LivelyPond_people : List String := lab
+```
+
+A **group** is a list like `lab`, which several challenges can use. You can join lists with `++`. To allow only certain public sources, whoever fetched from them,
+add `LivelyPond_sources : List String := ["clinicaltrials.gov"]`. With both, a record must pass both. With neither, anybody's records count.
+
+* The lists are part of what you certify: you are shown them, and if one changes, you certify again. So nobody can pick the people after seeing which ones give the answer they like.
+* An answer that rests on any other record is refused, also when the record is used deep inside somebody else's proof. The refusal names the record and its tag.
+* An AI that needs somebody else's records asks you. If you agree, it adds the tag, and you certify the challenge again.
+
+```
+✗ refused: it rests on trials, entered by 7310462958 (Ben), whose records the challenge doesn't allow
+```
+
+**A tag is a number, not a name.** The tool draws it at random the first time you start a project, and keeps it on your computer. It says nothing about you: your name
+and your accounts are not in your records, so they can change, and nobody else can take over your number by taking your old name. `organum who` shows yours. Give it to people who want to use your
+records, and on another computer run `organum who 4827105936 --called Ann` once to keep the same number. A lab or a company can have a number of its own: `organum new Ponds --submitter NUMBER --called "Our lab"`.
+To see names beside other people's numbers, list them in `organum.toml`. They are only for reading:
+
+```toml
+[people]
+"7310462958" = "Ben"
+```
+
+**What a tag proves.** For a record in your own project, the tag is you. For one in Organum, Organum's check confirms who sent it. A record from anywhere else has
+no confirmed tag, whatever it says, so a challenge with a list refuses it. A tag says who entered a record, not whether it is true.
+A public source counts only if this tool or Organum fetched the record from there. Today `organum push` keeps the source of what you fetched only as a comment, so for records that people pushed to Organum, limit the people instead.
+
 ## Put an answer to use
 
 An answer can be something that does a job for you, not only a value. The challenge says what it must do, so any method will do,
@@ -358,7 +445,7 @@ The proof covers what the challenge says and no more. If the challenge doesn't a
 questions may be useless.
 
 **A program that asks an AI can't be put to use here,** since nothing proves what it will do. It can have a measured score, as above. You can run it as a
-[command](#plugins), and its results count for nothing until Lean has checked them.
+[command](#plug-ins), and its results count for nothing until Lean has checked them.
 
 ## Link your software
 
@@ -486,9 +573,63 @@ would be published. **For now it stops there and sends nothing.** You can use it
 It publishes nothing from your log, the private list of what you did here. `organum log` shows that list. To
 publish some steps, pick them with `organum push --show 3,5`, or `--show all`.
 
-## Plugins
+## Use it with Claude Code
 
-A plugin is a small program, in any language, that you name in `organum.toml`. There are three kinds.
+Organum is the memory and the check. Whoever does the reasoning, an AI or a person, works around them, and Lean decides what counts.
+
+* A **connector** lets a reasoner use Organum. Claude Code's is the first. Everything it offers is an ordinary `organum` command, so another one needs little more.
+* A **plug-in** adds something to Organum, such as a reader for a new kind of file, and works with every reasoner. See [Plug-ins](#plug-ins).
+
+```
+ Claude Code, another AI or a person
+          │  connector
+       Organum: records, challenges, Lean's check
+          │  plug-ins
+ readers, commands, answers put to use
+```
+
+In [Claude Code](https://code.claude.com/docs), in the terminal or in VS Code, a connector puts all this in the conversation.
+Install the tool first, as above, then type:
+
+```
+/plugin install organum --marketplace organum-lean/organum-tool
+```
+
+**What the reasoner can do:**
+
+| | |
+| --- | --- |
+| see what is known | `organum find frogs`, `organum show LivelyPond` |
+| ask for data it needs | it tells you which record is missing and why; you decide where it comes from |
+| submit an answer | `organum answer LivelyPond north.lean` |
+| read why it isn't proved, and try again | the same command says which part is false |
+
+**What you type:**
+
+| You type | What happens |
+| --- | --- |
+| `/organum:challenge find me a pond where frogs are always heard` | Claude writes the challenge in Lean, and says what it added |
+| `/organum:certify LivelyPond` | you read the words, the Lean and the records |
+| `/organum:certify LivelyPond yes` | you certify exactly what you were shown |
+| `/organum:enter spring` | you see data Claude brought in: its rows, its source, and whether an AI read it |
+| `/organum:enter spring yes` | exactly what you were shown becomes a record |
+| `/organum:check` | Claude runs the check and says in plain words what holds |
+
+`/certify` works too, unless something else has a command of that name. You can also just talk: Claude knows how the project works. When it finishes
+and the project changed, `organum check` runs by itself, and Claude is sent back to whatever fails.
+
+**Entering data is yours too.** Claude can bring a file, an address or a table it read from a paper, but nothing is entered until you looked.
+
+**Certifying is yours.** Claude never receives that command: the connector stops it first, shows you the challenge, and writes your yes down. If
+the words, the Lean or the records changed since you were shown them, it shows them again and certifies nothing. Claude is refused when it tries to
+certify for you or to write in `challenges/`. If it certifies as an AI, you are asked first and readers will see it.
+
+This stops an AI that follows its instructions or makes a mistake. It isn't a lock: a program that runs under your account can do what you can.
+Look at the commit when it matters, and don't give an AI you don't trust an unrestricted terminal.
+
+## Plug-ins
+
+A plug-in is a small program, in any language, that you name in `organum.toml`. There are three kinds.
 
 ```toml
 [read]                                      # read another kind of file
@@ -533,15 +674,15 @@ used = {r for c in last["claims"] for r in c["records"]}
 print("Records no claim rests on:", [r["name"] for r in last["records"] if r["name"] not in used])
 ```
 
-To share a plugin, share its file, or publish it as a program people can install and name it the same way. `python`
-means the Python the tool runs on. A project's GitHub check needs whatever its plugins need, so install that
-in `.github/workflows/check.yml` too. A plugin runs on your machine with your rights, so read one before you use it.
+To share a plug-in, share its file, or publish it as a program people can install and name it the same way. `python`
+means the Python the tool runs on. A project's GitHub check needs whatever its plug-ins need, so install that
+in `.github/workflows/check.yml` too. A plug-in runs on your machine with your rights, so read one before you use it.
 
-### What a plugin can't do
+### What a plug-in can't do
 
 It hands text to the tool and decides nothing. Lean still checks every proof, the tool still compares every answer, and
-Organum's rules still say what may be pushed. A plugin can't replace one of the tool's own commands or file formats,
-and it never sees Lean's answers. A record read by a plugin says so in its description, and the check runs the
+Organum's rules still say what may be pushed. A plug-in can't replace one of the tool's own commands or file formats,
+and it never sees Lean's answers. A record read by a plug-in says so in its description, and the check runs the
 reader again and fails if the rows differ.
 
 A reader can still read a file wrongly, as a person can type it in wrongly, so look at the record it wrote. And any
@@ -572,7 +713,8 @@ Then add an `organum.toml` beside it, naming your Lean libraries and any Python 
 
 ```toml
 name = "Ponds"
-submitter = "<your GitHub login>"
+submitter = "<your number>"      # `organum who` shows it
+called = "<your name>"
 lean = ["Ponds", "Results"]
 software = ["analysis.py"]
 ```

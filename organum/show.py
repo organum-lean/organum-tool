@@ -1,0 +1,132 @@
+"""One statement as a reader should see it, wherever it is drawn. What each state means, and its words, are Lean's (core/Shown.lean);
+this only finds the facts. A connector draws `lines` and decides nothing.
+
+An AI links a sentence to its statement with `[sentence](organum:NAME)`. The link counts only once `linked` has checked it."""
+import json, re
+
+from . import challenges as chal
+from .platform import Log, files_hash
+from .project import Problem
+
+LINK = re.compile(r"\[((?:[^\[\]]|\[[^\[\]]*\])*)\]\(organum:([^\s()]*)\)")
+CODE = re.compile(r"(```.*?(?:```|\Z)|~~~.*?(?:~~~|\Z)|`[^`\n]*`)", re.S)
+ADDRESS = "https://organum.invalid/"          # a name nobody can own; a connector catches the press
+
+
+def saved(p, name):
+    try: return json.loads((p.root / ".organum" / name).read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError): return {}
+
+
+def facts(p):
+    """The last check that passed Lean, what a correction since did, and whether the files are still what was read."""
+    last, after, files = saved(p, "last.json"), saved(p, "again.json"), files_hash(p)
+    if not last: raise Problem("no finished check to look in. Run `organum check` first")
+    if after.get("files") != files: after = {}
+    return last, after, bool(after) or p.last_check.is_file() and last["files"] == files
+
+
+def pick(names, name):
+    full = [n for n in names if n == name] or [n for n in names if n.endswith("." + name)]
+    return full[0] if len(full) == 1 else None          # none, or more than one: not a statement we can show
+
+
+def unchanged(p, c):
+    """Whether all the Lean somebody certified is still written in the project, for when no check has read it since."""
+    lean = "\n".join(f.read_text(encoding="utf-8") for f in p.modules().values())
+    return all(t in lean for t in c["lean"])
+
+
+def views(p, names):
+    last, after, current = facts(p)
+    claims, records = {c["name"]: c for c in last["claims"]}, {r["name"]: r for r in last["records"]}
+    asks = {c["name"]: c for c in last["challenges"]}
+    answers = {n: c for c in asks.values() for n in c["answers"]}
+    ids = {**{n: r["id"] for n, r in records.items()}, **after.get("records", {})}
+    retracted, kept = set(Log(p).ask()["retracted"]), chal.saved(p)
+    found, certified = [], []
+
+    def fact(n):
+        c, now = claims.get(n), after.get("claims", {}).get(n)
+        rests = (now or c or {"records": []})["records"]
+        q = answers.get(n)
+        found.append({"verdict": "absent" if not c or after and not now else now["verdict"] if now else "proved", "current": current,
+                      "records": [ids[r] for r in rests if r in ids], "score": bool(q and not q["records"] and rests), "typed": bool(c and not rests and (c["typed"] or q))})
+        return len(found) - 1
+
+    out = []
+    for name in names:
+        full = pick({*claims, *records, *asks}, name)
+        q = asks.get(full) or answers.get(full)
+        v = {"name": chal.brief(full) if full else name, "kind": "record" if full in records else "challenge" if full in asks else "claim", "q": q, "full": full}
+        if v["kind"] == "claim": v["own"] = fact(full)
+        if v["kind"] == "challenge": v["answers"] = [(n, fact(n)) for n in q["answers"]]
+        if q:
+            c = kept.get(q["name"])
+            certified.append([c["ai"] if c else None, bool(c) and q["same"] and (p.last_check.is_file() and current or unchanged(p, c))]); v["asked"] = len(certified) - 1
+        v["rests"] = [full] if full in records else (after.get("claims", {}).get(full) or claims.get(full) or q or {"records": []})["records"]
+        v["also"] = [(n, fact(n)) for n, c in claims.items() if set(c["records"]) & set(v["rests"]) and n != full and n not in (q or {}).get("answers", [])]
+        out.append(v)
+    told, asked = Log(p).told(found, certified)
+    return [drawn(p, v, told, asked, claims, records, ids, after, retracted, kept) for v in out]
+
+
+def drawn(p, v, told, asked, claims, records, ids, after, retracted, kept):
+    """The view as lines to draw: [mark, text, whether it is a doubt]. The title is always `Organum`."""
+    state = told[v["own"]] if "own" in v else None
+    lines, more = [], after.get("claims", {})
+    mark = lambda s: "✓" if s[2] else "✗" if s[0] == "refuted" else "!"
+    says = lambda n: chal.said(p, claims[n]["says"]) if n in claims else ""
+    def claim(n, s, named):
+        text = f"{named}{says(n)}" if s[2] or not says(n) else f"{s[1]}: {named}{says(n)}"
+        lines.append([mark(s), text, not s[2]])
+        lines.extend(["", f"{b} now", False] for b in more.get(n, {}).get("but", []))
+    out = {"title": "Organum", "name": v["name"], "kind": v["kind"], "found": bool(v["full"]), "holds": bool(state and state[2]), "state": state[0] if state else "missing" if not v["full"] else v["kind"],
+           "words": state[1] if state else "", "says": "", "lean": says(v["full"]), "lines": lines}
+    if not v["full"]:
+        out["words"] = told[v["own"]][1]; lines.append(["!", out["words"], True]); return out
+    q = v["q"]
+    out["says"] = q["says"] if q else records[v["full"]]["doc"] if v["kind"] == "record" else claims[v["full"]]["doc"]
+    if q:
+        a, c = asked[v["asked"]], kept.get(q["name"])
+        lines.append(["✓" if a[2] else "!", a[1] + (f": {chal.certifier(c).removeprefix('certified by an AI, not a person: ').removeprefix('certified by ')}" if c else ""), not a[2]])
+    if state: claim(v["full"], state, "") if not state[2] else lines.append(["✓", f"{state[1]}: {says(v['full'])}", False])
+    for n, i in v.get("answers", []):
+        lines.append([mark(told[i]), f"{told[i][1]}: {says(n)}", not told[i][2]])
+    if v["kind"] == "challenge" and not v["answers"]: lines.append(["!", "No answer yet", True])
+    if v["kind"] != "record": lines.append(["#", "Records it rests on" if v["rests"] else "It rests on no record", False])
+    for r in v["rests"]:
+        doc = records.get(r, {}).get("doc", "")
+        bad = ids.get(r) in retracted
+        fixed = r in after.get("corrected", [])
+        lines.append(["!" if bad or fixed else "▪", r.rsplit(".", 1)[-1] + (", retracted" if bad else ", corrected" if fixed else ""), bad or fixed])
+        if doc and v["kind"] != "record": lines.append(["", doc, False])
+        seen = records.get(r, {}).get("compared") if not fixed else ""
+        lines.append(["", f"Compared with its source: {seen}" if seen else "Not yet compared with its source", not seen])
+    if v["also"]:
+        lines.append(["#", f"Also resting on {', '.join(r.rsplit('.', 1)[-1] for r in v['rests'])}", False])
+        for n, i in v["also"][:12]: claim(n, told[i], chal.brief(n).removeprefix(p.name + ".") + ": ")
+        if len(v["also"]) > 12: lines.append(["", f"and {len(v['also']) - 12} more", False])
+    return out
+
+
+def text(v):
+    head = f"{v['name']}\n  {' '.join(v['says'].split())}" if v["says"] else v["name"]
+    return head + "\n" + "\n".join(f"\n  {t}" if m == "#" else f"  {m or ' '} {t}" for m, t, _ in v["lines"])
+
+
+def linked(p, answer):
+    """An answer with its links checked. A statement that holds gets a check mark, one that doesn't says so, and a name that
+    isn't there loses its link, so that writing a link can't make anything look proved."""
+    parts = CODE.split(answer)                          # links inside code are left alone
+    names = list(dict.fromkeys(n for t in parts[::2] for _, n in LINK.findall(t)))
+    if not names: return {"text": answer, "links": {}}
+    seen, links = dict(zip(names, views(p, names))), {}
+    def one(m):
+        v = seen[m[2]]
+        if not v["found"]: return f"{m[1]} (✗ {v['words'].lower()}: `{m[2] or 'no name'}`)"
+        sign = "✓" if v["holds"] else "" if v["kind"] != "claim" else f"✗ {v['words'].lower()}"
+        to = f"{ADDRESS}{v['name']}?{len(links) + 1}"
+        links[to] = {**v, "sentence": m[1]}                # Lean can't say that they mean the same, so a reader sees both
+        return f"[{m[1]}{' ' + sign if sign else ''}]({to})"
+    return {"text": "".join(LINK.sub(one, t) if i % 2 == 0 else t for i, t in enumerate(parts)), "links": links}

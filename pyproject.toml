@@ -11,6 +11,7 @@ license = "Apache-2.0"
 
 [project.scripts]
 organum = "organum.cli:main"
+organum-claude = "organum.claude_code:main"      # what the Claude Code plugin calls
 
 [tool.setuptools]
 packages = ["organum", "organum.core"]

@@ -111,7 +111,7 @@ def retraction{number}_{i} : Retraction :=
         write(f, re.sub(rf'"{REASON}(\d+)"', lambda m: json.dumps(wrong[int(m[1]) - 1][1], ensure_ascii=False), f.read_text(encoding="utf-8")))
     build(box)
     git(box, "add", "-A")
-    git(box, "-c", f"user.name={p.submitter}", "-c", f"user.email={p.submitter}@users.noreply.github.com", "commit", "-qm", f"Add {p.name}")
+    git(box, "-c", f"user.name={p.who}", "-c", f"user.email={p.submitter}@organum.invalid", "commit", "-qm", f"Add {p.name}")
     return box, names, local(gate(box, "check", BASE_SHA=base, PR_AUTHOR=p.submitter))
 
 

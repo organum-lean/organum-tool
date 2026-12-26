@@ -1,0 +1,19 @@
+{
+  "hooks": {
+    "UserPromptExpansion": [
+      { "matcher": "organum:certify|organum:enter", "hooks": [
+        { "type": "command", "command": "organum-claude", "args": [], "timeout": 1800, "onFailure": "block", "statusMessage": "Reading the project" } ] }
+    ],
+    "PreToolUse": [
+      { "matcher": "Bash|PowerShell|Edit|Write", "hooks": [
+        { "type": "command", "command": "organum-claude", "args": [], "timeout": 20 } ] }
+    ],
+    "SessionStart": [
+      { "hooks": [ { "type": "command", "command": "organum-claude", "args": [], "timeout": 60 } ] }
+    ],
+    "Stop": [
+      { "hooks": [
+        { "type": "command", "command": "organum-claude", "args": [], "timeout": 1800, "statusMessage": "organum check" } ] }
+    ]
+  }
+}

@@ -1,0 +1,16 @@
+---
+name: challenge
+description: Turn what the person wants into an Organum challenge in Lean, ready for them to certify.
+argument-hint: what you want, in your own words
+---
+The person wants: $ARGUMENTS
+
+Write it as an Organum challenge in this project. The organum skill has the rules.
+
+1. Run `organum find` with the words that matter, and use the records and definitions that are there.
+2. Write one definition that gives a `Prop`, with one or two plain sentences above it that say exactly what the Lean says. Its inputs are what an answer has to provide.
+3. Look for answers that would satisfy the Lean but not the person: an empty list, a division by zero, a missing condition. Add what is needed, and say it in the sentences too.
+4. Run `organum check`.
+5. Tell the person, briefly: what you added that they didn't say, and one answer that it accepts and one that it refuses. Then ask them to type `/organum:certify NAME`, with the real name.
+
+Don't certify it, and don't answer it before they have.

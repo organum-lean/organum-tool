@@ -21,5 +21,45 @@ jobs:
           auto-config: false
           build: false
           lake-package-directory: organum/core      # only to install the Lean version named there
+      - run: npm install -g @anthropic-ai/claude-code      # to try the plugin in it
       - run: pip install .
       - run: python test.py
+
+  newcomer:      # a computer without Lean or uv, set up with one line and then used once
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, macos-latest, ubuntu-latest]
+    runs-on: ${{ matrix.os }}
+    env:
+      ORGANUM_VERSION: ${{ github.event.pull_request.head.sha || github.sha }}
+    steps:
+      - uses: actions/checkout@v4
+      - if: runner.os == 'Windows'
+        shell: powershell
+        run: Get-Content -Raw install.ps1 | Invoke-Expression
+      - if: runner.os != 'Windows'
+        run: sh install.sh
+      - if: runner.os == 'Windows'
+        shell: powershell      # the one a new Windows computer has
+        run: |
+          $env:Path = [Environment]::GetEnvironmentVariable("Path", "User") + ";" + $env:Path
+          cd $env:RUNNER_TEMP
+          organum new Ponds --called "Ann Lee"; if ($LASTEXITCODE) { exit 1 }
+          cd Ponds
+          organum check; if ($LASTEXITCODE) { exit 1 }
+          organum remove --example; if ($LASTEXITCODE) { exit 1 }
+          Set-Content -Encoding utf8 ..\book.csv "pond,frogs`nnorth,4"
+          organum record ..\book.csv --about "one visit" --from person --unseen; if ($LASTEXITCODE) { exit 1 }
+          organum check; if ($LASTEXITCODE) { exit 1 }
+      - if: runner.os != 'Windows'
+        run: |
+          export PATH="$HOME/.local/bin:$PATH"
+          cd "$RUNNER_TEMP"
+          organum new Ponds --called "Ann Lee"
+          cd Ponds
+          organum check
+          organum remove --example
+          printf 'pond,frogs\nnorth,4\n' > ../book.csv
+          organum record ../book.csv --about "one visit" --from person --unseen
+          organum check

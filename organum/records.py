@@ -1,7 +1,7 @@
 """Data files as Organum records. One path for every kind of observation: a table (CSV, TSV, JSON or
 JSON lines), one row per observation, and a line in organum.toml saying where it came from. The Lean
 file is written from the table and never edited by hand, so `organum check` can write it again and compare."""
-import csv, datetime, hashlib, json, re
+import csv, datetime, hashlib, json, re, urllib.parse
 from decimal import Decimal, InvalidOperation
 
 from .plugins import output
@@ -22,6 +22,15 @@ def reader(p, path):
     return p.readers.get(path.suffix.lower().lstrip("."))
 
 
+TO_TABLE = "organum record data/NAME.csv --originals THE_FILE --made-by \"python flat.py\""
+TO_FLAT = f"A small program of yours can make the table: it gets the file's path as input and prints CSV. Then: {TO_TABLE}"
+
+
+def no_table(kind):
+    return (f"{kind or 'this kind of file'} is not a table. Use .csv, .tsv, .json or .jsonl. For a paper or a picture, your AI can read it: --ask \"what to look for\" (`organum ai` connects one). "
+            f"A program of yours can too: {TO_TABLE}. For every such file, name it under [read] in organum.toml")
+
+
 def table(p, path):
     """The table's columns and its rows, each cell as text (None if empty)."""
     kind, plugin = path.suffix.lower(), reader(p, path)
@@ -29,7 +38,8 @@ def table(p, path):
         if plugin: kind, text = ".csv", output(p, plugin, str(path))
         else: text = path.read_text(encoding="utf-8-sig")
     except UnicodeDecodeError:
-        raise Problem(f"{path.name}: not saved as UTF-8 (in Excel: Save as, CSV UTF-8)")
+        if kind in (".csv", ".tsv", ".json", ".jsonl", ".txt"): raise Problem(f"{path.name}: not saved as UTF-8 (in Excel: Save as, CSV UTF-8)")
+        raise Problem(f"{path.name}: {no_table(kind)}")
     if kind in (".csv", ".tsv"):
         rows = [r for r in csv.reader(text.splitlines(), delimiter="\t" if kind == ".tsv" else ",") if any(c.strip() for c in r)]
         if not rows:
@@ -46,13 +56,13 @@ def table(p, path):
         except json.JSONDecodeError as e:
             raise Problem(f"{path.name}: {e}")
         if not isinstance(items, list) or not items or not all(isinstance(x, dict) for x in items):
-            raise Problem(f"{path.name}: expected a list of objects")
+            raise Problem(f"{path.name}: this JSON is not one list with an object per row, such as [{{\"pond\": \"north\", \"frogs\": 4}}]. {TO_FLAT}")
         columns = list(dict.fromkeys(k for x in items for k in x))
         if any(isinstance(v, (dict, list)) for x in items for v in x.values()):
-            raise Problem(f"{path.name}: objects inside objects are not supported yet; make it a flat table")
+            raise Problem(f"{path.name}: a row holds a list or an object inside it, and a table has one value per cell. {TO_FLAT}")
         cell = lambda v: None if v is None else ("true" if v else "false") if isinstance(v, bool) else str(v)
         return columns, [[cell(x.get(c)) for c in columns] for x in items]
-    raise Problem(f"{path.name}: use .csv, .tsv, .json or .jsonl, or name a program that reads {kind or 'it'} under [read] in organum.toml")
+    raise Problem(f"{path.name}: {no_table(kind)}")
 
 
 def number(s):
@@ -159,6 +169,34 @@ def same_table(p, r):
     return text is None or (f.is_file() and f.read_text(encoding="utf-8") == text)
 
 
+def original_hash(p, r):
+    """One fingerprint of the files a record was made from, or of its own file if that is the original."""
+    fs = originals(p, r) or [p.root / r["file"]]
+    if len(fs) == 1: return hashlib.sha256(fs[0].read_bytes()).hexdigest()
+    return hashlib.sha256("".join(hashlib.sha256(f.read_bytes()).hexdigest() for f in fs).encode()).hexdigest()
+
+
+def looked_hash(p, r):
+    """A fingerprint of what somebody looked at: the table, and the types chosen for its columns."""
+    return hashlib.sha256((p.root / r["file"]).read_bytes() + json.dumps(r.get("types", {}), sort_keys=True).encode()).hexdigest()[:16]
+
+
+def came_in(p, r):
+    """What the record says about how it came in, and why it may not be entered, if it may not. Lean decides both."""
+    from .platform import draft
+    if not {"looked_by", "unseen", "fetched_from", "read_by"} & set(r): return "", None      # entered before the tool asked
+    looked = "nobody" if r.get("unseen") else {"person": {"name": r["looked_by"]}} if r.get("looked_by") and r.get("looked_at") == looked_hash(p, r) else None
+    return draft(json.dumps({"source": r["from"], "fetched": [comment(r["fetched_from"]), r.get("fetched_on", "an unknown day")] if r.get("fetched_from") else None,
+                             "reader": comment(r["read_by"]) if r.get("read_by") else None, "original": r.get("original_sha256") == original_hash(p, r), "looked": looked}, ensure_ascii=False))
+
+
+def origin(p, r):
+    """Where a record came from, in words."""
+    told = came_in(p, r)[0] if (p.root / r["file"]).is_file() else ""
+    said = r["from"] + (f": {comment(r['detail'])}" if r.get("detail") else "")
+    return said.rstrip(".") + "." + told.rstrip(".") if told else said
+
+
 def kept_from(p, r):
     """One sentence on the originals, with one fingerprint for all of them."""
     fs = originals(p, r)
@@ -179,8 +217,15 @@ def rowOf{capital(r['name'])} {args} : {shape} :=
   {{ {', '.join(f'{f} := {f}' for f, *_ in fields)} }}"""
 
 
-def lean_text(p, r, day):
-    """The Lean file of one record."""
+def fields(columns, rows, given):
+    """For each column its Lean name, its type, whether a cell is empty, and its own name."""
+    if set(given) - set(columns): raise Problem(f"no such column: {', '.join(sorted(set(given) - set(columns)))}")
+    taken = []
+    return [(field(c, taken), given.get(c) or column_type([x[j] for x in rows]), any(x[j] is None for x in rows), c) for j, c in enumerate(columns)]
+
+
+def lean_text(p, r, day, draft=False):
+    """The Lean file of one record. A draft is written the same way before it may be entered, to see whether it can be."""
     check_entry(r)
     path = p.root / r["file"]
     if not path.is_file():
@@ -189,26 +234,27 @@ def lean_text(p, r, day):
     given = r.get("types", {})
     if set(given) - set(columns):
         raise Problem(f"{r['name']}: `types` names no such column: {', '.join(sorted(set(given) - set(columns)))}")
-    taken, fields = [], []
-    for j, c in enumerate(columns):
-        cells = [x[j] for x in rows]
-        fields.append((field(c, taken), given.get(c) or column_type(cells), None in cells, c))
+    if r.get("original_sha256") and r["original_sha256"] != original_hash(p, r):
+        raise Problem(f"{r['name']}: {(r.get('originals') or [r['file']])[0]} is no longer the file it was entered from. Put it back as it was, or enter the new one under another name")
+    if not draft and (why := came_in(p, r)[1]): raise Problem(f"{r['name']}: {why}")
+    fields_ = fields(columns, rows, given)
     row = capital(r["name"]) + "Row"
     shape = r.get("shape")
     start, between, end = (f"rowOf{capital(r['name'])} ", " ", "") if shape else ("⟨", ", ", "⟩")
     arg = lambda x: f"({x})" if shape and " " in x and x[0] not in '("' else x
     values = [start + between.join(arg(f"some {literal(c, t, w)}" if opt and c is not None else literal(c, t, w))
-                                   for c, (_, t, opt, col) in zip(x, fields) for w in [f"{r['file']}, row {i}, {col}"]) + end
+                                   for c, (_, t, opt, col) in zip(x, fields_) for w in [f"{r['file']}, row {i}, {col}"]) + end
               for i, x in enumerate(rows, 2 if path.suffix.lower() in (".csv", ".tsv") else 1)]
     chunks = [values[i:i + 100] for i in range(0, len(values), 100)] or [[]]
     value = balanced(["[" + ",\n    ".join(c) + "]" for c in chunks])
-    width = max(len(f[0]) for f in fields)
-    lines = "\n".join(f"  {f:<{width}} : {f'Option {t}' if opt else t}" for f, t, opt, _ in fields)
+    width = max(len(f[0]) for f in fields_)
+    lines = "\n".join(f"  {f:<{width}} : {f'Option {t}' if opt else t}" for f, t, opt, _ in fields_)
     digest = hashlib.sha256(path.read_bytes()).hexdigest()
-    route = r["from"] + (f": {comment(r['detail'])}" if r.get("detail") else "")
+    route = origin(p, r)
+    fetched = "fetch:" + urllib.parse.urlsplit(r["fetched_from"]).hostname.lower() if r.get("fetched_from") else None
     plugin = reader(p, path)
     by = f" Read by the plugin `{comment(plugin)}`." if plugin else ""
-    extra, rows_as = shaped(p, r, fields) if shape else ("", f"""/-- one row of `{r['name']}`: {', '.join(comment(c) for c in columns)}. -/
+    extra, rows_as = shaped(p, r, fields_) if shape else ("", f"""/-- one row of `{r['name']}`: {', '.join(comment(c) for c in columns)}. -/
 structure {row} where
 {lines}
   deriving Repr, DecidableEq""")
@@ -229,7 +275,7 @@ def {r['name']} : Record (List {shape or row}) :=
   {{ value :=
    {value},
     intake := {{ source := "sha256:{digest}", entered := "{day}",
-                route := {literal(route, 'String', '')}, submitter := "{p.submitter}" }} }}
+                route := {literal(fetched or route, 'String', '')}, submitter := "{p.submitter}" }} }}
 
 end Organum.{p.name}
 """
@@ -237,6 +283,29 @@ end Organum.{p.name}
         raise Problem(f"{r['name']}: {len(text.encode()) // 1000} KB as Lean, and Organum takes files under 100 KB. "
                       "Split the table into several files, one [[records]] entry each.")
     return text
+
+
+def entry(r):
+    """A record's entry in organum.toml."""
+    def value(v): return "{ " + ", ".join(f"{json.dumps(k, ensure_ascii=False)} = {json.dumps(x)}" for k, x in v.items()) + " }" if isinstance(v, dict) else json.dumps(v, ensure_ascii=False)
+    return "[[records]]\n" + "".join(f"{k} = {value(v)}\n" for k, v in r.items())
+
+
+def parted(p, name):
+    """organum.toml in parts, and which part is this record's entry."""
+    parts = re.split(r"(?m)^(?=\[)", (p.root / "organum.toml").read_text(encoding="utf-8"))
+    mine = [i for i, x in enumerate(parts) if x.startswith("[[records]]") and re.search(rf"""(?m)^name\s*=\s*["']{re.escape(name)}["']""", x)]
+    if len(mine) != 1: raise Problem(f"could not find the entry of {name} in organum.toml; change it by hand")
+    return parts, mine[0]
+
+
+def note_look(p, r):
+    """Keep in organum.toml who looked at a record that changed, and the types it now has."""
+    parts, i = parted(p, r["name"])
+    keys = ("looked_by", "looked_at", "unseen", "types")
+    rest = re.sub(rf"(?m)^({'|'.join(keys)})\s*=.*\n?", "", parts[i])
+    parts[i] = rest.rstrip() + "\n" + entry({k: r[k] for k in keys if r.get(k)}).split("\n", 1)[1] + rest[len(rest.rstrip()) + 1:]
+    write(p.root / "organum.toml", "".join(parts))
 
 
 def remove(p, name):
@@ -248,11 +317,8 @@ def remove(p, name):
     users = [u.relative_to(p.root).as_posix() for u in p.modules().values()
              if re.search(rf"(?m)^import {re.escape(mod)}\s*$", u.read_text(encoding="utf-8"))]
     if users: raise Problem(f"{name} is still used in {', '.join(users)}. Take out `import {mod}` and what needs it first.")
-    toml = p.root / "organum.toml"
-    parts = re.split(r"(?m)^(?=\[)", toml.read_text(encoding="utf-8"))
-    mine = [i for i, x in enumerate(parts) if x.startswith("[[records]]") and re.search(rf"""(?m)^name\s*=\s*["']{re.escape(name)}["']""", x)]
-    if len(mine) != 1: raise Problem(f"could not find the entry of {name} in organum.toml; take it out by hand")
-    write(toml, "".join(parts[:mine[0]] + parts[mine[0] + 1:]).rstrip() + "\n")
+    parts, i = parted(p, name)
+    write(p.root / "organum.toml", "".join(parts[:i] + parts[i + 1:]).rstrip() + "\n")
     if f.is_file(): f.unlink()
     return r["file"]
 
@@ -263,15 +329,23 @@ def day_of(path):
     return m[1] if m else None
 
 
-def refresh(p):
-    """Write every record whose data or description changed. Returns what was written."""
+def refresh(p, look=None, only=None):
+    """Write every record whose data or description changed. Returns what was written. If somebody looked at a record
+    before it was entered, somebody has to look at what it is now: `look` shows it to them and notes who did. `only` names the one record to write, so that
+    trouble with another doesn't stop it."""
     done = []
     for r in p.records:
+        if only and r.get("name") != only: continue
         check_entry(r)
         f, old = lean_file(p, r), None
         if not same_table(p, r):
             write(p.root / r["file"], made(p, r))
             done.append(r["file"])
+        if r.get("looked_by") and r.get("looked_at") != looked_hash(p, r):
+            lean_text(p, r, "2000-01-01", draft=True)
+            if not look: raise Problem(f"{r['name']}: nobody has looked at it since it changed")
+            look(r)
+            note_look(p, r)
         if f.is_file():
             old = f.read_text(encoding="utf-8")
         if old is None or lean_text(p, r, day_of(f)) != old:
@@ -290,7 +364,7 @@ def stale(p):
             bad.append(f"{r['name']}: not recorded yet")
         elif not same_table(p, r):
             bad.append(f"{r['name']}: {r['file']} is not what `{r['made_by']}` makes from the original files")
-        elif lean_text(p, r, day_of(f)) != f.read_text(encoding="utf-8"):
+        elif r.get("looked_by") and r.get("looked_at") != looked_hash(p, r) or lean_text(p, r, day_of(f)) != f.read_text(encoding="utf-8"):
             bad.append(f"{r['name']}: {r['file']}, its original files or its description changed since it was recorded, or the Lean file was edited")
     return bad
 

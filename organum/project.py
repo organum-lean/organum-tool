@@ -5,7 +5,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 
 
-OWN = {"new", "record", "retract", "remove", "check", "log", "push", "claims", "freeze", "page", "certify", "answer", "compare"}      # commands no plugin can replace
+OWN = {"new", "record", "retract", "remove", "check", "log", "push", "claims", "freeze", "page", "certify", "answer", "compare", "find", "show", "enter", "ai", "who"}      # commands no plugin can replace
 
 
 class Problem(Exception):
@@ -26,7 +26,9 @@ class Project:
         self.name = t.get("name", "")
         if not re.fullmatch(r"[A-Z]\w*", self.name):
             raise Problem("organum.toml: `name` must be a capitalised word, such as \"Ponds\"")
-        self.submitter = t.get("submitter", "")
+        self.submitter = t.get("submitter", "")         # the tag every record carries, such as 4827105936
+        self.who = t.get("called") or self.submitter    # the name people read; it proves nothing
+        self.known = {**t.get("people", {}), self.submitter: self.who} if self.who != self.submitter else dict(t.get("people", {}))      # names for tags, for reading
         self.lean = t.get("lean", [self.name])          # the project's Lean libraries
         self.software = t.get("software", [])           # Python files that use `follows`
         self.records = t.get("records", [])
@@ -78,7 +80,7 @@ class Project:
 
     def label(self, declaration):
         """A name as people see it outside the project: person/project/name."""
-        return f"{self.submitter.lower()}/{self.name.lower()}/{declaration.removeprefix('Organum.').removeprefix(self.name + '.')}"
+        return f"{self.who.lower()}/{self.name.lower()}/{declaration.removeprefix('Organum.').removeprefix(self.name + '.')}"
 
 
 def find_lean():

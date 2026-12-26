@@ -42,7 +42,7 @@ def make(p, files):
     for s in c["stated"]: s["versions"] = cl.versions(p, s["name"])         # committed or pushed since, perhaps
     words, records = {w["name"]: w for w in c["words"]}, {r["name"]: r for r in c["records"]}
     names = lambda ns: ", ".join(n.rsplit(".", 1)[-1] for n in ns)
-    out = [f"<h1>{e(p.name)}: read before publishing</h1>", p_(f"By {p.submitter}. Lean checked every proof here. It can't check that the words mean what you want, "
+    out = [f"<h1>{e(p.name)}: read before publishing</h1>", p_(f"By {p.who}. Lean checked every proof here. It can't check that the words mean what you want, "
                                                             "or that a record is true. Those are yours to read.")]
     if not c["passed"]: out.append(p_("The last check found software that does not follow its definition.", "warn"))
     for r in c["retracted"]: out.append(p_(f"A claim rests on {r}, which was retracted.", "warn"))
