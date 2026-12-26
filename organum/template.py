@@ -68,7 +68,7 @@ globs = ["{name}.+"]
 """,
         "lean-toolchain": "leanprover/lean4:v4.37.0-rc2\n",
         ".gitignore": ".lake/\n.organum/\n__pycache__/\n",
-        ".gitattributes": "# a record names its file by the hash of its bytes, so Git must not touch them\ndata/** -text\n",
+        ".gitattributes": "# a record names its file by the hash of its bytes, so Git must not touch them\ndata/** -text\nused/** -text\n",
         ".github/workflows/check.yml": f"""name: Organum
 on: [push, pull_request]
 permissions:
