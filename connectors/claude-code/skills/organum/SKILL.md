@@ -11,10 +11,12 @@ You do the reasoning. Organum is the memory and the check: it keeps records (dat
 - **Submit an answer**: `organum answer CHALLENGE file.lean`, once the person certified the challenge.
 - **If it isn't proved**, the reason comes back. Read which part is false or missing, then change the answer, ask for data, or say that it can't be done.
 
-`organum check` checks everything. It runs by itself when you finish and the project changed. If data was wrong, correct the file, run `organum record`, and the check says which claims fell. `organum new NAME --submitter LOGIN` starts a project. The project's plug-ins may add commands and kinds of file.
+`organum check` checks everything. It runs by itself when you finish and the project changed. If data was wrong, correct the file, run `organum record`, and the check says which claims fell. `organum new NAME --submitter GITHUB_NAME` starts a project. The project's plug-ins may add commands and kinds of file.
 
 **The person's move**
 They ask in plain words. You write that as a *challenge*, a Lean definition that gives a `Prop` with the words above it (`/organum:challenge`). They certify it by typing `/organum:certify NAME`.
+
+**Whose records count** is theirs to say too: `def NAME_people : List String := ["github:123"]` beside the challenge (and `NAME_sources`, such as `["clinicaltrials.gov"]`). If you need somebody else's records, ask: "I'd need records from github:123, who entered X. Do you allow it?" Only after a yes, add the tag, and they certify again. `organum who LOGIN` finds a tag.
 
 **Rules**
 - Never certify for the person, and never edit files in `challenges/`, `compared/` or `retractions/`. If they ask *you* to certify, use `--ai` with your name; readers will see that no person did.

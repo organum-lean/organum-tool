@@ -12,6 +12,9 @@ name = "Shown"
 [[lean_lib]]
 name = "Entry"
 
+[[lean_lib]]
+name = "Trust"
+
 [[lean_exe]]
 name = "organum-platform"
 root = "Main"

@@ -6,7 +6,7 @@ and Lean's kernel says whether it proves the challenge. An accepted answer becom
 import datetime, hashlib, importlib.util, json, os, re, shutil, sys, tempfile
 from pathlib import Path
 
-from . import why
+from . import trust, why
 from .project import HERE, Problem, run, write
 
 STANDARD = {"propext", "Classical.choice", "Quot.sound"}
@@ -48,13 +48,13 @@ def find(index, name):
     raise Problem(f"write more of the challenge's name: {', '.join(e['name'] for e in full)}" if full else f"no definition named {name}")
 
 
-def about(told, full):
-    """What a challenge asks, and a fingerprint of its words and its Lean. What its records hold is left out."""
+def about(told, full, limits=None):
+    """What a challenge asks, and a fingerprint of its words, its Lean and whose records it allows. What its records hold is left out."""
     t = told.get(full)
     if not t or not t.get("asks"): raise Problem(f"{full} can't be a challenge: it must be a definition that gives a Prop")
     if not t["doc"]: raise Problem(f"{full} has no words above it. Say in a /-- description -/ what it asks for")
-    text = "\n".join([t["doc"], *(f"{n} : {d}" for n, d in sorted(t["meaning"]))])
-    return {"name": full, "says": t["doc"], "records": t["uses"], "meaning": {n for n, _ in t["meaning"]},
+    text = "\n".join([t["doc"], *(f"{n} : {d}" for n, d in sorted(t["meaning"])), *([json.dumps(limits, sort_keys=True)] if limits else [])])
+    return {"name": full, "limits": limits, "says": t["doc"], "records": t["uses"], "meaning": {n for n, _ in t["meaning"]},
             "fingerprint": hashlib.sha256(text.encode()).hexdigest()[:12]}
 
 
@@ -78,6 +78,7 @@ def question(p, index, ch, helped=()):
             + ("\nmade of these words:\n" + "\n\n".join(show(t) for t in own[1:]) + "\n" if own[1:] else "")
             + (f"\nIt is about the records: {', '.join(n.rsplit('.', 1)[-1] for n in ch['records'])}\n" if ch["records"] else
                "\n! It names no record. Any data it needs is typed in or comes with the answer, and its source isn't kept here.\n")
+            + "\n" + "\n".join(trust.lines(p, ch["limits"])) + "\n"
             + ("\nBefore you answer:\n" + "\n".join("  " + l for l in helped) + "\n" if helped else ""))
 
 
@@ -101,9 +102,9 @@ def certify(p, index, ch, ids, ai, earlier=None, helped=()):
 def keep(p, index, ch, ids, ai=None, earlier=None, helped=(), through=None):
     """Write a certification down. `through` says where the person gave it, if not in a terminal."""
     now = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
-    me = {"by": ai or p.submitter, "ai": bool(ai), "when": now, **({"through": through} if through else {})}
+    me = {"by": ai or p.who, "ai": bool(ai), "when": now, **({"through": through} if through else {})}
     c = {"challenge": ch["name"], **({"by": earlier[0], "ai": False, "when": earlier[1], "entered": {**me, "evidence": earlier[2]}} if earlier else me),
-         "says": ch["says"], "lean": lean_text(p, index, ch), "records": {n: ids[n] for n in ch["records"]}, "fingerprint": ch["fingerprint"],
+         "says": ch["says"], "lean": lean_text(p, index, ch), "records": {n: ids[n] for n in ch["records"]}, "fingerprint": ch["fingerprint"], **({"limits": ch["limits"]} if ch["limits"] else {}),
          **({"read_before": list(helped)} if helped else {})}
     f = folder(p) / f"{ch['name'].removeprefix('Organum.').removeprefix(p.name + '.')}.json"
     write(f, json.dumps(c, indent=1, ensure_ascii=False) + "\n")
@@ -123,20 +124,22 @@ def basis(records, asked):
     return f" (measured: true of what {short} recorded, not proved for other cases)" if records else " (rests on no record)"
 
 
-def state(p, told, ids, all_here=True):
+def state(p, told, ids, index, all_here=True):
     """Each certified challenge, whether it is still what was certified, and what answers it. One that left the project is a mistake,
     unless not `all_here`: then it is passed over."""
-    out = []
+    out, limits = [], trust.limits(p, index, [n for n in saved(p) if n in told])
     for full, c in saved(p).items():
         if full not in told and not all_here: continue
         if full not in told: raise Problem(f"the challenge {full} was certified, but is no longer in the project. Put it back, or delete its file in challenges/")
-        ch = about(told, full)
+        ch = about(told, full, limits.get(full))
         found = [(d["name"], d["says"], a["records"]) for d in told.values() for a in d.get("about", [])
                  if a["claim"] == full and a["holds"] and a["fixed"] and not a["assumes"] and not a["from"]]
+        no = trust.refusals(p, [(n, ch["limits"]) for n, *_ in found])
+        found = [x for x in found if x[0] not in no]
         answers = [n for n, *_ in found]
         moved = [n for n in ch["records"] if n in c.get("records", {}) and ids.get(n) != c["records"][n]]
         out.append({"name": full, "says": ch["says"], "by": c["by"], "doubt": doubt(c), "when": c["when"], "certified": certifier(c),
-                    "same": c["fingerprint"] == ch["fingerprint"], "answers": answers, "said": {n: said(p, x) + basis(rs, ch["records"]) for n, x, rs in found}, "records": ch["records"], "corrected": moved})
+                    "same": c["fingerprint"] == ch["fingerprint"], "answers": answers, "refused": no, "allows": trust.lines(p, ch["limits"]) if ch["limits"] else [], "said": {n: said(p, x) + basis(rs, ch["records"]) for n, x, rs in found}, "records": ch["records"], "corrected": moved})
     return out
 
 
@@ -146,6 +149,8 @@ def lines(stated):
         yield f"  {short(s['name'])}: {' '.join(s['says'].split())}"
         yield f"    {'! ' if s['doubt'] else ''}{s['certified']}" + ("" if s["answers"] else "; no answer yet")
         for n in s["answers"]: yield f"    answered by {short(n)}: {s['said'][n]}"
+        for n, why_ in s["refused"].items(): yield f"    ! {short(n)} doesn't count: {why_}"
+        for a in s["allows"]: yield f"    {a}"
         if s["corrected"]: yield f"    corrected since it was certified: {', '.join(n.rsplit('.', 1)[-1] for n in s['corrected'])}"
 
 

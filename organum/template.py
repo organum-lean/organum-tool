@@ -10,11 +10,12 @@ def tool():
     return f"git+https://github.com/organum-lean/organum-tool@{commit or 'main'}"
 
 
-def template(name, submitter):
+def template(name, submitter, called):
     return {
         "organum.toml": f"""# Settings of this Organum project.
 name = "{name}"
-submitter = "{submitter}"
+submitter = "{submitter}"      # your GitHub account, by its number, since names can change. Every record carries it
+called = "{called}"      # only for people to read
 software = ["analysis.py"]      # Python files whose functions follow Lean definitions
 
 # One entry per data file. `from` is program, instrument, person or paper.

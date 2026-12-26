@@ -27,7 +27,7 @@ def edit(f, a, b):
 
 
 with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as d:
-    expect("new", tool("new", "Ponds", "--submitter", "tester", cwd=d), 0, "Started")
+    expect("new", tool("new", "Ponds", "--submitter", "github:1", "--called", "tester", cwd=d), 0, "Started")
     P = Path(d) / "Ponds"
     data, claims, code, toml = P / "data/counts.csv", P / "Ponds/Claims.lean", P / "analysis.py", P / "organum.toml"
     expect("push before a check is refused", tool("push", cwd=P), 1, "nothing has been checked yet")
@@ -155,7 +155,7 @@ data = "frogs"
     expect("a log no user could have made", tool("log", cwd=P), 1, "not one this platform could have made")
 
     # a paper: claims first, then a test, then its text
-    expect("another project", tool("new", "Rain", "--submitter", "Tester", cwd=d), 0, "Started")
+    expect("another project", tool("new", "Rain", "--submitter", "github:1", "--called", "Tester", cwd=d), 0, "Started")
     R = Path(d) / "Rain"
     toml, stated = R / "organum.toml", R / "Rain/Stated.lean"
     write = lambda f, t: ((R / f).parent.mkdir(parents=True, exist_ok=True), (R / f).write_text(t, encoding="utf-8", newline="\n"))
@@ -319,7 +319,7 @@ end Organum.Rain
 
 with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as d:
     # challenges
-    tool("new", "Ponds", "--submitter", "tester", cwd=d)
+    tool("new", "Ponds", "--submitter", "github:1", "--called", "tester", cwd=d)
     P, D = Path(d) / "Ponds", Path(d)
     claims, data = P / "Ponds/Claims.lean", P / "data/counts.csv"
     edit(claims, "end Organum.Ponds", """/-- Name a pond where at least 4 frogs were heard at every visit. -/
@@ -470,7 +470,7 @@ end Organum.Ponds""")
 
 with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as d:
     # an answer put to use
-    tool("new", "Ponds", "--submitter", "tester", cwd=d)
+    tool("new", "Ponds", "--submitter", "github:1", "--called", "tester", cwd=d)
     P, D = Path(d) / "Ponds", Path(d)
     claims, toml = P / "Ponds/Claims.lean", P / "organum.toml"
     (P / "Ponds/Reports.lean").write_text("""import Organum.Core
@@ -539,7 +539,7 @@ theorem answer : AsksAgain ask := by
 
 with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as d:
     # data coming in, each way
-    tool("new", "Ponds", "--submitter", "tester", cwd=d)
+    tool("new", "Ponds", "--submitter", "github:1", "--called", "tester", cwd=d)
     P, D = Path(d) / "Ponds", Path(d)
     toml, mine = P / "organum.toml", D / "home" / "ai.toml"
     os.environ["ORGANUM_AI"] = str(mine)
@@ -659,6 +659,74 @@ print("Here it is:\\n```csv\\npond,mean,found_in\\nnorth,5.5,Table 1\\nsouth,4.5
         expect(label, types("", kind="PreToolUse", tool_input={"command": command}), 0, said)
     expect("all of it checks", tool("check", cwd=P), 0, "records match their files")
     del os.environ["ORGANUM_AI"], os.environ["LAB_KEY"]
+
+with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as d:
+    # whose records an answer may rest on
+    tool("new", "Ponds", "--submitter", "github:1", "--called", "tester", cwd=d)
+    P, D = Path(d) / "Ponds", Path(d)
+    claims, toml = P / "Ponds/Claims.lean", P / "organum.toml"
+    # records already in Organum, as if others had entered them there and its check had confirmed who
+    tool("check", cwd=P)
+    shared = P / ".lake/packages/organum/Organum"
+    for name, who, route, frogs in (("SharedA", "github:22", "manual", 8), ("SharedB", "github:333", "fetch:clinicaltrials.gov", 9)):
+        (shared / f"{name}.lean").write_text(f"""import Organum.Core
+
+namespace Organum
+
+/-- frogs heard. -/
+def frogs{name} : Record (List Nat) := {{ value := [{frogs}], intake := {{ source := "none", entered := "2026-12-26", route := "{route}", submitter := "{who}" }} }}
+
+/-- a step on the way, which hides nothing. -/
+theorem step{name} : frogs{name}.value = [{frogs}] := rfl
+
+end Organum
+""", encoding="utf-8", newline="\n")
+    edit(claims, "import Ponds.Data.Counts", "import Ponds.Data.Counts\nimport Organum.SharedA\nimport Organum.SharedB")
+    edit(claims, "end Organum.Ponds", """/-- the people of our lab. -/
+def lab : List String := ["github:1", "github:22"]
+
+/-- find a number of frogs that was heard at once. -/
+def Heard (n : Nat) : Prop := 7 < n
+/-- whose records may show it. -/
+def Heard_people : List String := lab
+
+/-- find a number of frogs in a public source. -/
+def Published (n : Nat) : Prop := 7 < n
+/-- which sources may show it. -/
+def Published_sources : List String := ["clinicaltrials.gov"]
+
+end Organum.Ponds""")
+    def file(name, text): (D / f"{name}.lean").write_text(text, encoding="utf-8", newline="\n"); return str(D / f"{name}.lean")
+    def tries(ask, name, text): return tool("answer", ask, file(name, text), cwd=P)
+    def rests(ask, record, n): return f"import Organum.Shared{record}\ntheorem answer : {ask} {n} := by\n  have h := stepShared{record}\n  have : frogsShared{record}.value.head? = some {n} := by rw [h]; rfl\n  unfold {ask}; decide\n"
+    def heard(ask, record, n): return f"import Organum.Shared{record}\ntheorem answer : {ask} (frogsShared{record}.value.headD 0) := by unfold {ask}; decide\n"
+    expect("the person sees whose records count", tool("certify", "Heard", "--ai", "Robot", cwd=P), 0, "It may rest only on records entered by: github:1 (tester), github:22")
+    expect("and which sources", tool("certify", "Published", "--ai", "Robot", cwd=P), 0, "It may rest only on records fetched from: clinicaltrials.gov")
+    expect("a record of somebody allowed", tries("Heard", "fromlab", heard("Heard", "A", 8)), 0, "accepted", "frogsSharedA")
+    expect("a record of somebody else", tries("Heard", "stranger", heard("Heard", "B", 9)), 1, "frogsSharedB, entered by github:333, whose records the challenge doesn't allow", "Heard_people")
+    expect("only on the way, inside a proof", tries("Heard", "hidden", rests("Heard", "B", 9)), 1, "entered by github:333")
+    expect("a refused answer is not kept", (int((P / "Ponds/Answers/Stranger.lean").exists() or (P / "Ponds/Answers/Hidden.lean").exists()), ""), 0)
+    made = """import Organum.Core
+/-- frogs. -/
+def mine : Record (List Nat) := { value := [20], intake := { source := "none", entered := "2026-12-26", route := "manual", submitter := "github:22" } }
+theorem answer : Heard (mine.value.headD 0) := by unfold Heard; decide
+"""
+    expect("a record that only says who entered it", tries("Heard", "forged", made), 1, "nothing shows who entered that")
+    expect("one hidden in a list", tries("Heard", "listed", made.replace("Record (List Nat) := {", "List (Record (List Nat)) := [{").replace('"github:22" } }', '"github:22" } }]').replace("mine.value.headD 0", "(mine.map (·.value.headD 0)).headD 0")), 1, "nothing shows who entered that")
+    expect("from an allowed source, by anybody", tries("Published", "registry", heard("Published", "B", 9)), 0, "accepted")
+    expect("not from it", tries("Published", "typed", heard("Published", "A", 8)), 1, "frogsSharedA, which was not fetched from a public source")
+    expect("the check says it too", tool("check", cwd=P), 0, "answered by", "It may rest only on records entered by: github:1 (tester), github:22")
+    edit(claims, '["github:1", "github:22"]', '["github:1"]')
+    expect("other people, another challenge", tool("check", cwd=P), 1, "Heard changed since it was certified")
+    expect("certified as it is now", tool("certify", "Heard", "--ai", "Robot", cwd=P), 0, "entered by: github:1 (tester)")
+    expect("an answer that no longer counts", tool("check", cwd=P), 0, "doesn't count: it rests on frogsSharedA, entered by github:22", "no answer yet")
+    edit(claims, '["github:1"]', '["Ann"]')
+    expect("a name is no tag", tool("certify", "Heard", "--ai", "Robot", cwd=P), 1, "'Ann' is not a tag")
+    edit(claims, '["Ann"]', '["elsewhere:ann"]')
+    expect("a tag from another place than GitHub", tool("certify", "Heard", "--ai", "Robot", cwd=P), 0, "entered by: elsewhere:ann")
+    shutil.rmtree(P / "Ponds/Answers")
+    edit(claims, "def Heard (n : Nat) : Prop := 7 < n", "def Heard (n : Nat) : Prop := frogsSharedB.value.headD 0 < n")
+    expect("a challenge that breaks its own limits", tool("certify", "Heard", "--ai", "Robot", cwd=P), 1, "no answer could ever count", "github:333")
 
 print("all passed" if not fails else f"{fails} failed")
 sys.exit(bool(fails))

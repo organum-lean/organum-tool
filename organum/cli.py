@@ -15,6 +15,7 @@
   organum check            check data, proofs, challenges, software and the paper's sentences
   organum certify NAME     say that a challenge's Lean asks for what its words say
   organum answer NAME FILE check somebody's answer to a challenge, and keep it if it is right
+  organum who NAME         somebody's tag, to say in a challenge whose records it allows
   organum page             the last check as one page to read: what is claimed, and what it rests on
   organum remove NAME      take a record out of the project
   organum log              what has been done here (private unless you publish it)
@@ -28,7 +29,7 @@ Everything stays on your machine; sending to Organum is not open yet.
 import argparse, datetime, difflib, json, re, sys
 from pathlib import Path
 
-from . import again, ai, before as bef, challenges as chal, claims as cl, entering as ent, page as pg, plugins, records as rec, sentences, software, why
+from . import again, ai, before as bef, challenges as chal, claims as cl, entering as ent, page as pg, plugins, records as rec, sentences, software, trust, why
 from .platform import Log, describe, files_hash, fingerprint, organum
 from .project import Problem, Project, build, find_lean, write
 from .push import prepare
@@ -50,13 +51,20 @@ def new(a):
     root = Path(a.name)
     if not re.fullmatch(r"[A-Z][A-Za-z0-9]*", a.name): raise Problem("the name must be one capitalised word, such as Ponds")
     if root.exists(): raise Problem(f"{a.name} exists already")
-    who = ask(a.submitter, "Your GitHub login")
-    if not who: raise Problem("say who you are: --submitter <your GitHub login>")
-    for f, text in template(a.name, who).items(): write(root / f, text)
+    who, called = ask(a.submitter, "Your GitHub name"), a.called
+    if not who: raise Problem("say who you are: --submitter <your GitHub name>")
+    if not (called and trust.TAG.fullmatch(who)): who, called = trust.lookup(who)
+    for f, text in template(a.name, who, called).items(): write(root / f, text)
     p = Project(root)
     rec.refresh(p)
     enter(p, Log(p))
     print(f"Started {a.name}. It holds a small example that already checks:\n  cd {a.name}\n  organum check")
+
+
+def who(a):
+    """The tag of a GitHub account, or its name now."""
+    tag, name = trust.lookup(a.account)
+    print(f"{tag} is {name} on GitHub now. To see that name beside the tag, put this in organum.toml under [people]:\n  \"{tag}\" = \"{name}\"")
 
 
 def record(a):
@@ -65,7 +73,7 @@ def record(a):
         def again_seen(r):
             if a.unseen: ent.seen(p, r)
             elif not sys.stdin.isatty(): raise Problem(f"{ent.preview(p, r)}\n\n{r['name']} changed since {r['looked_by']} looked at it. {HOW_TO_LOOK.format('record', r['name'])}")
-            elif ent.look(p, r): ent.seen(p, r, p.submitter)
+            elif ent.look(p, r): ent.seen(p, r, p.who)
             else: raise Problem(f"{r['name']} was left as it was. Correct {r['file']}, then run `organum record` again")
         done = rec.refresh(p, again_seen)
         enter(p, Log(p))
@@ -93,7 +101,7 @@ def settle(p, r, unseen):
     if unseen: print(ent.preview(p, r)); print(); entered(p, ent.seen(p, r)); return 0
     if not p.submitter: raise Problem("organum.toml: say who you are, with `submitter`")
     if not sys.stdin.isatty(): raise Problem(ent.preview(p, r) + "\n\n" + HOW_TO_LOOK.format("enter " + r["name"], r["name"]))
-    if ent.look(p, r): entered(p, ent.seen(p, r, p.submitter)); return 0
+    if ent.look(p, r): entered(p, ent.seen(p, r, p.who)); return 0
     ent.save(p, r)
     print(f"Nothing is entered. The table is {r['file']}: correct it, then `organum enter {r['name']}`. Or drop it: `organum remove {r['name']}`")
     return 1
@@ -177,7 +185,7 @@ def retract(a):
     if not found: raise Problem(f"no record {a.name}")
     if (now := ids(p).get(a.name, ("",))[0]) in found: found.append(now)      # a file put back as it was has an older id
     answer = log.do({"retract": {"id": found[-1], "reason": a.reason}})
-    f = rec.note(p, "retractions", found[-1], {"record": found[-1], "reason": a.reason, "by": p.submitter, "when": log.steps[-1]["time"],
+    f = rec.note(p, "retractions", found[-1], {"record": found[-1], "reason": a.reason, "by": p.who, "when": log.steps[-1]["time"],
                                                "claims": [c for c, i in answer["flagged"] if i == found[-1]]})
     print(f"retracted {found[-1]}")
     for claim, i in answer["flagged"]:
@@ -201,7 +209,7 @@ def compare(a):
         said = input(f'Does {a.name} say what the source says, in those rows? Type "yes": ')
         if said.strip().lower() != "yes": raise Problem(f"not kept. Correct the data file, run `organum record`, and compare again")
     now = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
-    f = rec.note(p, "compared", known[a.name], {"record": known[a.name], "source": source, "rows": rows, "by": a.ai or p.submitter, "ai": bool(a.ai), "when": now})
+    f = rec.note(p, "compared", known[a.name], {"record": known[a.name], "source": source, "rows": rows, "by": a.ai or p.who, "ai": bool(a.ai), "when": now})
     print(f"✓ {a.name}: {rec.compared_by(json.loads(f.read_text(encoding='utf-8')))}\n  kept in {f.relative_to(p.root).as_posix()}; commit it with the record")
 
 def remove(a):
@@ -233,7 +241,7 @@ def check(a):
         by_name, more = record_ids(p, index)
         before = again.last(p)
         if before and (line := again.held(before, by_name, claims)): print(line)
-        asked = chal.state(p, told, by_name)
+        asked = chal.state(p, told, by_name, index)
         late = [f"{s['name']} changed since it was {s['certified']}. Change it back, or read it again: organum certify {s['name'].removeprefix('Organum.')}"
                 for s in asked if not s["same"]]
         if late: raise Problem("\n".join(late))
@@ -354,8 +362,10 @@ def to_certify(p, name):
     kept = [n for n in chal.saved(p) if any(e["name"] == n for e in index)] if p.before else []
     told = cl.tell(p, {full, *kept})
     by_name = record_ids(p, index)[0]
-    helped = list(bef.lines(bef.run(p, "certify", chal.state(p, told, by_name, all_here=False)))) if p.before else []
-    return index, chal.about(told, full), by_name, helped
+    helped = list(bef.lines(bef.run(p, "certify", chal.state(p, told, by_name, index, all_here=False)))) if p.before else []
+    ch = chal.about(told, full, trust.limits(p, index, [full]).get(full))
+    if no := trust.refusals(p, [(full, ch["limits"])]): raise Problem(f"no answer could ever count: {no[full].replace('it rests', f'{chal.brief(full)} itself rests', 1)}")
+    return index, ch, by_name, helped
 
 
 def certify(a):
@@ -367,8 +377,8 @@ def certify(a):
         except ValueError: raise Problem("--earlier takes a day, such as 2026-12-25")
         if day > datetime.datetime.now(datetime.timezone.utc).date(): raise Problem(f"{a.earlier} has not come yet")
         if not a.evidence: raise Problem("say where a reader can see that it was certified then: --evidence \"commit 1a2b3c4\"")
-        if not (a.by or p.submitter): raise Problem("say who certified it: --by NAME")
-        earlier = a.by or p.submitter, day.isoformat(), a.evidence
+        if not (a.by or p.who): raise Problem("say who certified it: --by NAME")
+        earlier = a.by or p.who, day.isoformat(), a.evidence
     elif a.by or a.evidence: raise Problem("--by and --evidence are for a challenge that was certified before: say when, with --earlier DAY")
     index, ch, by_name, helped = to_certify(p, a.challenge)
     c, f = chal.certify(p, index, ch, by_name, a.ai, earlier, helped)
@@ -392,7 +402,7 @@ def answer(a):
     if full not in kept: raise Problem(f"nobody has certified {short} yet, so an answer to it would mean nothing: organum certify {short}")
     told = cl.tell(p, [full])
     by_name, _ = record_ids(p, index)
-    ch = chal.about(told, full)
+    ch = chal.about(told, full, trust.limits(p, index, [full]).get(full))
     if ch["fingerprint"] != kept[full]["fingerprint"]: raise Problem(f"{short} changed since it was {chal.certifier(kept[full])}. Certify it again first")
     try: text = file.read_text(encoding="utf-8-sig")
     except UnicodeDecodeError: raise Problem(f"{a.file} is not saved as UTF-8")
@@ -405,9 +415,15 @@ def answer(a):
         print(f"✗ refused: {r['why']}")
         return 1
     write(place, chal.described(whole, r["answers"], short))
-    try: build(p.root)
+    try:
+        build(p.root)
+        no = trust.refusals(p, [(x["theorem"], ch["limits"]) for x in r["answers"]])
     except Problem:
         place.unlink(); raise
+    if no:
+        place.unlink()
+        print(f"✗ refused: {'; '.join(dict.fromkeys(no.values()))}\n  Whose records count is up to whoever asks. To allow more, they change {short}_people or {short}_sources and certify it again")
+        return 1
     for x in r["answers"]:
         print(f"✓ accepted: {chal.said(p, x['says'])}")
         if x["defined"]: print(f"  ! the answer itself defines {', '.join(n.rsplit('.', 1)[-1] for n in x['defined'])}. Read what that means")
@@ -424,9 +440,10 @@ def page(a):
 
 
 def show(a):
-    log = Log(Project())
+    p = Project()
+    log = Log(p)
     public = set(log.ask()["published"])
-    for i, s in enumerate(log.steps): print(f"{i:4} {'public ' if i in public else 'private'} {s['time'][:16].replace('T', ' ')} {s['who']}: {describe(s)}")
+    for i, s in enumerate(log.steps): print(f"{i:4} {'public ' if i in public else 'private'} {s['time'][:16].replace('T', ' ')} {p.known.get(s['who'], s['who'])}: {describe(s)}")
 
 
 def push(a):
@@ -471,7 +488,8 @@ def main():
     find_lean()
     ap = argparse.ArgumentParser(prog="organum", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = ap.add_subparsers(dest="command", metavar="COMMAND")
-    c = sub.add_parser("new"); c.add_argument("name"); c.add_argument("--submitter", help="your GitHub login"); c.set_defaults(run=new)
+    c = sub.add_parser("new"); c.add_argument("name"); c.add_argument("--submitter", metavar="GITHUB_NAME", help="your GitHub name; the project keeps your number there, since names can change")
+    c.add_argument("--called", help="with --submitter github:NUMBER: the name to show, so that nothing is looked up"); c.set_defaults(run=new)
     c = sub.add_parser("record"); c.add_argument("file", nargs="?"); c.set_defaults(run=record)
     c.add_argument("--name"); c.add_argument("--about", help="what one row is"); c.add_argument("--from", dest="origin", choices=rec.ORIGINS)
     c.add_argument("--detail", help="which program, instrument, person or paper, and how")
@@ -488,6 +506,7 @@ def main():
     c = sub.add_parser("ai"); c.add_argument("do", nargs="?", choices=("add", "use", "try", "remove")); c.add_argument("name", nargs="?"); c.set_defaults(run=connect)
     c.add_argument("--command", dest="command_", help="a program that reads a question on standard input and prints the answer"); c.add_argument("--address", help="an address that speaks the common chat format, ending in /chat/completions")
     c.add_argument("--model", help="which AI it is; records name it"); c.add_argument("--key", metavar="VARIABLE", help="the name of the environment variable that holds your key, never the key")
+    c = sub.add_parser("who"); c.add_argument("account"); c.set_defaults(run=who)
     c = sub.add_parser("find"); c.add_argument("words", nargs="*"); c.set_defaults(run=find)
     c = sub.add_parser("show"); c.add_argument("names", nargs="*"); c.set_defaults(run=show_statement)
     c.add_argument("--json", action="store_true", help="for a program that draws it"); c.add_argument("--text", action="store_true", help="read an answer in Markdown and check its links to statements")

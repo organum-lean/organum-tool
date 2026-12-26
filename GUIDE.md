@@ -34,7 +34,7 @@ them: add `--with numpy`, for example, once per package. To update, run `uv tool
 ## Start a project
 
 ```
-organum new Ponds --submitter <your GitHub login>
+organum new Ponds --submitter <your GitHub name>
 cd Ponds
 organum check
 ```
@@ -338,6 +338,42 @@ It then shows both days: when it was certified, and when it was entered here. Ad
 (`sudo apt install bubblewrap`), the file is compiled in a sealed-off space, without network and unable to write
 anywhere else. Windows and macOS have no such thing here, and the tool says so each time. The proof is checked just the
 same, so for your own files it makes no difference.
+
+## Choose whose records count
+
+Nobody decides for everybody which records can be trusted. Every record carries the **tag** of who entered it, such as `github:110793315`, and
+you say in your challenge whose records an answer may rest on. Put a list beside the challenge, with its name and `_people`:
+
+```lean
+/-- the people of our lab. -/
+def lab : List String := ["github:110793315", "github:583231"]
+
+/-- whose records may show it. -/
+def LivelyPond_people : List String := lab
+```
+
+A **group** is a list like `lab`, which several challenges can use. You can join lists with `++`. To allow only certain public sources, whoever fetched from them,
+add `LivelyPond_sources : List String := ["clinicaltrials.gov"]`. With both, a record must pass both. With neither, anybody's records count.
+
+* The lists are part of what you certify: you are shown them, and if one changes, you certify again. So nobody can pick the people after seeing which ones give the answer they like.
+* An answer that rests on any other record is refused, also when the record is used deep inside somebody else's proof. The refusal names the record and its tag.
+* An AI that needs somebody else's records asks you. If you agree, it adds the tag, and you certify the challenge again.
+
+```
+✗ refused: it rests on trials, entered by github:333, whose records the challenge doesn't allow
+```
+
+**A tag is a number, not a name,** because names change and can then belong to somebody else. `organum who octocat` finds a tag, and `organum who github:583231` the name it has now.
+To see names beside tags, list them in `organum.toml`. They are only for reading:
+
+```toml
+[people]
+"github:583231" = "octocat"
+```
+
+**What a tag proves.** For a record in Organum, Organum's check confirmed that the tag is the account that sent it. For one in your own project, it is you. A record from anywhere else has
+no confirmed tag, whatever it says, so a challenge with a list refuses it. A tag says who entered a record, not whether it is true.
+A public source counts only if this tool or Organum fetched the record from there. Today `organum push` keeps the source of what you fetched only as a comment, so for records that people pushed to Organum, limit the people instead.
 
 ## Put an answer to use
 
@@ -664,7 +700,8 @@ Then add an `organum.toml` beside it, naming your Lean libraries and any Python 
 
 ```toml
 name = "Ponds"
-submitter = "<your GitHub login>"
+submitter = "github:<your number>"      # `organum who YOUR_NAME` finds it
+called = "<your name>"
 lean = ["Ponds", "Results"]
 software = ["analysis.py"]
 ```

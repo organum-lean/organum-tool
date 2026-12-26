@@ -98,7 +98,7 @@ def enter(event):
     text = ent.preview(p, r)
     if len(text) > LONGEST: raise Problem(f"{name} is too long to show here in full. Enter it in a terminal of your own: organum {'enter ' + name if new else 'record'}")
     if confirmed(p, event, "enter", name, text + rec.looked_hash(p, r), yes):
-        with contextlib.redirect_stdout(io.StringIO()): (entered if new else reentered)(p, ent.seen(p, r, p.submitter))
+        with contextlib.redirect_stdout(io.StringIO()): (entered if new else reentered)(p, ent.seen(p, r, p.who))
         return f"✓ {name} is a record"
     return (f"{CHANGED.format('entered') if yes else ''}{text}\n\n" + (f"An AI read this, and it can be wrong. Compare it with {r['originals'][0]}.\n" if r.get("read_by") else "") +
             f"Is this right? If so, type:\n  /organum:enter {name} yes\nIf not, tell Claude what to change. Nothing is entered yet.")

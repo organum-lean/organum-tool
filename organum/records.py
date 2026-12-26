@@ -1,7 +1,7 @@
 """Data files as Organum records. One path for every kind of observation: a table (CSV, TSV, JSON or
 JSON lines), one row per observation, and a line in organum.toml saying where it came from. The Lean
 file is written from the table and never edited by hand, so `organum check` can write it again and compare."""
-import csv, datetime, hashlib, json, re
+import csv, datetime, hashlib, json, re, urllib.parse
 from decimal import Decimal, InvalidOperation
 
 from .plugins import output
@@ -241,6 +241,7 @@ def lean_text(p, r, day, draft=False):
     lines = "\n".join(f"  {f:<{width}} : {f'Option {t}' if opt else t}" for f, t, opt, _ in fields_)
     digest = hashlib.sha256(path.read_bytes()).hexdigest()
     route = origin(p, r)
+    fetched = "fetch:" + urllib.parse.urlsplit(r["fetched_from"]).hostname.lower() if r.get("fetched_from") else None
     plugin = reader(p, path)
     by = f" Read by the plugin `{comment(plugin)}`." if plugin else ""
     extra, rows_as = shaped(p, r, fields_) if shape else ("", f"""/-- one row of `{r['name']}`: {', '.join(comment(c) for c in columns)}. -/
@@ -264,7 +265,7 @@ def {r['name']} : Record (List {shape or row}) :=
   {{ value :=
    {value},
     intake := {{ source := "sha256:{digest}", entered := "{day}",
-                route := {literal(route, 'String', '')}, submitter := "{p.submitter}" }} }}
+                route := {literal(fetched or route, 'String', '')}, submitter := "{p.submitter}" }} }}
 
 end Organum.{p.name}
 """

@@ -7,7 +7,7 @@ from . import plugins, records
 from .project import HERE, Problem, build, run
 
 CORE = HERE / "core"
-FILES = ("Main.lean", "Shown.lean", "Entry.lean", "lakefile.toml", "lean-toolchain")
+FILES = ("Main.lean", "Shown.lean", "Entry.lean", "Trust.lean", "lakefile.toml", "lean-toolchain")
 
 
 def program():
@@ -32,10 +32,21 @@ def organum():
 @functools.lru_cache(maxsize=None)
 def draft(facts):
     """What a record says about how it came in, and why it may not be entered yet, if it may not (core/Entry.lean). `facts` is JSON."""
-    out = run([program()], HERE, input='{"log": [], "drafts": [' + facts + "]}")
+    return says('"drafts": [' + facts + "]")["drafts"][0]
+
+
+@functools.lru_cache(maxsize=None)
+def allowed(limits, origins):
+    """Why an answer that rests on these records is refused by a challenge with these limits (core/Trust.lean). Both are JSON."""
+    return says(f'"limits": {limits}, "origins": {origins}')["refusals"]
+
+
+def says(question):
+    """What the platform says about something that no log is needed for."""
+    out = run([program()], HERE, input='{"log": [], ' + question + "}")
     answer = json.loads(out.stdout or '{"error": "no answer"}')
     if "error" in answer: raise Problem(f"the platform program failed: {answer['error']} {out.stderr.strip()}")
-    return answer["drafts"][0]
+    return answer
 
 
 class Log:
