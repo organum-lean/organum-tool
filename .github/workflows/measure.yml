@@ -1,0 +1,25 @@
+name: measure
+on: {push: {branches: [claude/measure-mathlib]}}
+permissions: {contents: read}
+jobs:
+  m:
+    strategy: {fail-fast: false, matrix: {os: [ubuntu-latest, windows-latest]}}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    defaults: {run: {shell: bash, working-directory: measure}}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - uses: leanprover/lean-action@841eaf6e2f0625d0822542fb7d8c2ebde453927c
+        with: {auto-config: false, build: false, use-github-cache: false, use-mathlib-cache: false, lake-package-directory: measure}
+      - run: time lake update 2>&1 | tail -5
+      - run: |
+          time lake exe cache get 2>&1 | tail -3
+          du -sm .lake; du -sm ~/.cache/mathlib "$XDG_CACHE_HOME/mathlib" "$LOCALAPPDATA/mathlib" 2>/dev/null || true
+      - run: |
+          lake build Kept 2>&1 | tail -3
+          time lake env lean -o Mine.olean Mine.lean
+          export LEAN_PATH_X=1
+          time lake env bash -c 'export LEAN_PATH="$LEAN_PATH:."; [ "$RUNNER_OS" = Windows ] && export LEAN_PATH="${LEAN_PATH%:.};."; lean --run Pack.lean Mine > own.data'
+          ls -l own.data; gzip -c own.data | wc -c
+          time lake env lean Use.lean
+          time lake env lean Use2.lean
