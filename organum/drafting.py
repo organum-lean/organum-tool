@@ -76,9 +76,18 @@ def decided(rest):
     return ["".join(c for c in l.strip()[2:] if c.isprintable())[:300] for l in rest.splitlines() if l.strip().startswith(("- ", "* "))][:20]
 
 
-def attempts(c, question, sent, judge):
+def story(name, says, tries):
+    """What an AI tried on a challenge, for people to read. Only the accepted answer in Lean counts."""
+    fence = lambda text, kind="": f"{(f := '`' * max(3, 1 + max((len(x) for x in re.findall('`+', text)), default=0)))}{kind}\n{text.strip()}\n{f}\n"
+    out = [f"# What an AI tried on {name}\n\n{' '.join(says.split())}\n\nEach try is what it wrote, word for word, with what was said to it. This page shows the work. It proves nothing: Lean's check does.\n"]
+    for n, (who, lean, no) in enumerate(tries, 1):
+        out.append(f"## Try {n}, by {who}: {'refused' if no else 'accepted'}\n\n{fence(lean, 'lean')}" + (f"\nWhy it was refused:\n\n{fence(no)}" if no else ""))
+    return "\n".join(out)
+
+
+def attempts(c, question, sent, judge, tries=None):
     """Ask, judge what comes, and give the reason back if it is refused. `judge` gets the Lean, the text after it and the AI's name, and returns
-    (what to hand back, None) or (None, why it is refused)."""
+    (what to hand back, None) or (None, why it is refused). `tries`, if given, gets who wrote what and why it was refused."""
     if len(question) > MOST: raise Problem("this project is too large to send with a question. Write the Lean file yourself, or have a tool with access to the folder write it")
     print(f"Sending {sent} to {ai.where(c)} ...", file=sys.stderr, flush=True)
     more = no = ""
@@ -87,7 +96,8 @@ def attempts(c, question, sent, judge):
         lean, rest = block(said)
         if lean is None and (m := re.search(r"IMPOSSIBLE\W*(.*)", said, re.S)): raise Problem(f"{who} says that it can't be done: {' '.join(''.join(x if x.isprintable() else ' ' for x in m[1]).split())[:500]}\nThat is only its opinion. Nothing here shows it")
         got, no = judge(lean, rest, who) if lean else (None, "there was no ```lean block in the reply")
+        if tries is not None: tries.append((who, lean or said, no))
         if no is None: return got
-        print(f"  try {n} of {TRIES} was refused: {no.strip().splitlines()[0][:200]}", file=sys.stderr, flush=True)
+        print(f"  try {n} of {TRIES} was refused: {' '.join(no.split())[:600]}", file=sys.stderr, flush=True)
         more = f"\n\nYou replied with this:\n\n{(lean or said)[:20_000]}\n\nIt was refused:\n{no[:6000]}\n\nReply again with the whole file, repaired."
     raise Problem(f"none of {TRIES} tries was accepted. The last one was refused because:\n{no}")

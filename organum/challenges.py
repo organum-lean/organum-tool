@@ -138,10 +138,15 @@ def keep(p, index, ch, ids, ai=None, earlier=None, helped=(), through=None, expl
     return c, f
 
 
-def said(p, statement):
+def digits(text):
+    """The text with very long numbers cut short. Nothing else is, since a person has to be able to read it all."""
+    return re.sub(r"\d{80,}", lambda m: f"{m[0][:20]}...({len(m[0])} digits)", text)
+
+
+def said(p, statement, most=200):
     """A statement with the project's own names cut short."""
     s = re.sub(rf"(?<![\w.])Organum\.(?:{re.escape(p.name)}\.)?(?:Answers\.\w+\.)?", "", " ".join(statement.split()))
-    return s if len(s) <= 200 else s[:200] + " ..."
+    return s if len(s) <= most else s[:most] + " ..."
 
 
 def basis(records, asked):
@@ -226,7 +231,23 @@ def text_rules(text, modules, mathlib=False):
         os.chdir(d)
         try: rules.shape(f"Organum/{STEM}.lean")
         finally: os.chdir(here)
-    return [e.split(": ", 1)[1] for e in rules.errors]
+    said = [e.split(": ", 1)[1] for e in rules.errors]
+    decimal = re.search(r"(?<![\w'])0[xXbBoO]", re.sub(r"--[^\n]*|/-.*?-/", lambda m: re.sub(r"[^\n]", " ", m[0]), text, flags=re.S))
+    return [f"line {text[:decimal.start()].count(chr(10)) + 1} has a number such as 0xFF or 0b101. Write it as an ordinary number, such as 255" if decimal and "non-decimal number" in e else e for e in said]
+
+
+def uncertified(p, index, passed):
+    """Definitions that look like a question somebody should answer: they give a `Prop`, and nothing else here speaks of them. `passed` are those known already."""
+    texts = {m: f.read_text(encoding="utf-8") for m, f in p.modules().items()}
+    own = lambda e: "\n".join(texts[e["module"]].splitlines()[e["lines"][0] - 1:e["lines"][1]])
+    everything, out = "\n".join(texts.values()), []
+    for e in index:
+        if e["kind"] != "word" or not e["lines"] or e["name"] in passed: continue
+        lean, name = own(e), re.escape(e["name"].rsplit(".", 1)[-1])
+        if not re.search(rf"(?m)^(?:noncomputable )?def\s+(?:[\w.]+\.)?{name}\b(?:(?!:=).)*:\s*Prop\s*(?::=|$)", re.sub(r"/-.*?-/", "", lean, flags=re.S), re.S): continue
+        word = rf"(?<![\w']){name}(?![\w'])"
+        if len(re.findall(word, everything)) == len(re.findall(word, lean)): out.append(e["name"])
+    return out
 
 
 def wrapped(p, text, stem, module, title, ai=None):

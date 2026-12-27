@@ -362,7 +362,7 @@ it. An answer that is accepted becomes part of the project, and later work can u
 nothing behind.
 
 **Let your AI try:** `organum answer LivelyPond`, without a file. It gets the challenge and your project with its data, has three tries, and sees why each was refused. What
-is accepted carries the AI's name.
+is accepted carries the AI's name. Every try, with the reason it was refused, stays in the folder `ai/`, so that others can see the work. Delete it if you don't want to share it.
 
 **A score is not a proof about new cases.** Some challenges can only be measured, such as "make at most 80 mistakes on 50
 new requests". Then the results are a record, and the challenge takes them as an input. An answer proves the score *on that record*:

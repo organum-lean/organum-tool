@@ -459,6 +459,8 @@ end Organum.Ponds""")
             ("a proof under a condition", 'theorem answer (h : LivelyPond "south") : LivelyPond "south" := h\n', "only under a condition"),
             ("another challenge with the same name", 'def LivelyPond (_ : String) : Prop := True\ntheorem answer : LivelyPond "south" := trivial\n', "no theorem in it states the challenge")]:
         expect(label, answer("bad", text), 1, "✗ refused", why)
+    expect("two false parts on one line", answer("both", 'theorem answer : LivelyPond "north" := by\n  have : 1 = 2 ∧ 3 = 4 := ⟨by decide +kernel, by decide +kernel⟩\n  exact absurd this.1 (by decide)\n'), 1, "1 = 2", "3 = 4")
+    expect("a number that is not decimal", answer("hex", 'theorem answer : LivelyPond "north" := by\n  have : 0xF = 15 := rfl\n  exact nonsense\n'), 1, "line 2 has a number such as 0xFF", "ordinary number")
     expect("a refused file is not kept", (len(list((P / "Ponds/Answers").iterdir())), ""), 1)
     expect("an answer in words of its own", answer("own", f'/-- a pond. -/\ndef mine : String := "north"\ntheorem answer : LivelyPond mine := {proof}\n'), 0, "the answer itself defines mine", "/-- a pond. -/", 'def mine : String := "north"')
     expect("which is no text to read", (0, str("text of its own" in tool("answer", "LivelyPond", file("own", f'def mine : String := "north"\ntheorem answer : LivelyPond mine := {proof}\n'), "--name", "Again", cwd=P)[1])), 0, "False")
@@ -470,7 +472,9 @@ def rule : String := "No fishing at night."
 def Sign (lines : List String) : Prop := lines.head? = some rule
 
 end Organum.Ponds""")
+    expect("one nobody certified is named", tool("check", cwd=P), 0, "Not certified: Sign. If")
     tool("certify", "Sign", "--ai", "Robot", cwd=P)
+    expect("until somebody does", (0, str("Not certified" in tool("check", cwd=P)[1])), 0, "False")
     def sign(more): return tool("answer", "Sign", file("sign", f'def lines : List String := ["No fishing at night."{more}]\ntheorem answer : Sign lines := by unfold Sign; decide\n'), "--name", "Sign" + str(len(more)), cwd=P)
     expect("words nobody asked for must be read", sign(', "Except for the owner and friends."'), 0, "accepted", "text of its own", "read the text yourself")
     expect("words that were asked for need not", (0, str("text of its own" in sign("")[1])), 0, "False")
@@ -1177,6 +1181,7 @@ says = sorted(D.glob("say*"))[0]; print(says.read_text(encoding="utf-8")); says.
     lean = lambda pond: f'```lean\ntheorem answer : Lively "{pond}" := by unfold Lively; decide +kernel\n```'
     says(lean("south"), lean("north"))
     expect("it tries, and tries again", tool("answer", "Lively", cwd=P), 0, "try 1 of 3 was refused", 'accepted: Lively "north"', "made with an AI: Robot 1", "kept as Ponds/Answers/LivelyAnswer.lean")
+    expect("its tries stay to be seen", (0, (P / "ai/LivelyAnswer.md").read_text(encoding="utf-8")), 0, "Try 1, by Robot 1: refused", "Why it was refused", "Try 2, by Robot 1: accepted", "theorem answer")
     expect("it saw the rows, and why it was refused", (0, (D / "asked1.txt").read_text(encoding="utf-8")), 0, "north", "It was refused:")
     says("IMPOSSIBLE: no pond is that lively.")
     expect("it may give up", tool("answer", "Lively", cwd=P), 1, "it can't be done: no pond is that lively", "only its opinion")

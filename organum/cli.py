@@ -356,6 +356,8 @@ def check(a):
         if rest := [n.rsplit(".", 1)[-1] for n in by_name if n not in seen]: print(f"  not yet: {again.names(rest)}")
     if told_of: print("\nRetracted:\n" + "\n".join(f"  {rec.retracted_as(t)}" for t in told_of.values()))
     if asked: print("\nChallenges:\n" + "\n".join(chal.lines(asked)))
+    if new := chal.uncertified(p, index, {s["name"] for s in asked} | {s.get("lean") for s in stated}):
+        print(f"\nNot certified: {again.names([n.removeprefix(f'Organum.{p.name}.') for n in new], 6)}. If somebody should answer it, read it and certify it: organum certify NAME")
     if p.before: print("\nAnswers put to use:\n" + "\n".join(bef.used(p, asked)))
     if stated: print("\n" + cl.tree(stated))
     for c in claims:
@@ -585,7 +587,13 @@ def tried(p, a):
             a.ai, a.file, said = who, str(file), io.StringIO()
             with contextlib.redirect_stdout(said): refused = submit(p, a, file)
             return (None, said.getvalue().removeprefix("✗ refused: ")) if refused else (said.getvalue(), None)
-        print(drafting.attempts(c, question, "the challenge and this project's Lean, with the rows of its data,", judge), end="")
+        tries = []
+        try: print(drafting.attempts(c, question, "the challenge and this project's Lean, with the rows of its data,", judge, tries), end="")
+        finally:
+            if tries:
+                at = next(f for n in range(1, 1000) if not (f := p.root / "ai" / f"{stem}{f'-{n}' if n > 1 else ''}.md").exists())
+                write(at, drafting.story(last, told["doc"], tries))
+                print(f"  what it tried is in {at.relative_to(p.root).as_posix()}")
 
 
 def answer(a):
@@ -647,8 +655,9 @@ def put(p, a, file, stem, place):
         return 1
     index = p.index(organum() / "scripts" / "Entries.lean") if any(x["defined"] for x in r["answers"]) else index
     for x in r["answers"]:
-        print(f"✓ accepted: {chal.said(p, x['says'])}")
-        if x["defined"]: print(f"  ! the answer itself defines {', '.join(n.rsplit('.', 1)[-1] for n in x['defined'])}. Read what that means:\n\n{chal.sources(p, index, x['defined'])}\n")
+        whole = chal.digits(x["says"])
+        print(f"✓ accepted: {chal.said(p, whole, 3000)}" + (f"\n  that is only its beginning. All of it is in {place.relative_to(p.root).as_posix()}" if len(whole) > 3000 else ""))
+        if x["defined"]: print(f"  ! the answer itself defines {', '.join(n.rsplit('.', 1)[-1] for n in x['defined'])}. Read what that means:\n\n{chal.digits(chal.sources(p, index, x['defined']))}\n")
         if chal.to_read(p, index, ch, x):
             print("  ! It has text of its own, and Lean doesn't know what words mean. It checked only what the challenge asks about them.\n"
                   "    An exception or a promise can hide there, so read the text yourself before you use it.")
