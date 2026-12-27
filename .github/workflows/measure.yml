@@ -2,24 +2,25 @@ name: measure
 on: {push: {branches: [claude/measure-mathlib]}}
 permissions: {contents: read}
 jobs:
-  m:
-    strategy: {fail-fast: false, matrix: {os: [ubuntu-latest, windows-latest, macos-latest]}}
+  real:
+    strategy: {fail-fast: false, matrix: {os: [ubuntu-latest, windows-latest]}}
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 355
-    defaults: {run: {shell: bash, working-directory: measure}}
+    timeout-minutes: 90
+    defaults: {run: {shell: bash}}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
-      - working-directory: .
-        run: |
-          curl -sSfL https://raw.githubusercontent.com/leanprover/elan/master/elan-init.sh | sh -s -- -y --default-toolchain none
-          echo "$HOME/.elan/bin" >> "$GITHUB_PATH"; [ "$RUNNER_OS" = Windows ] && cygpath -w "$HOME/.elan/bin" >> "$GITHUB_PATH" || true
-      - run: time lake update 2>&1 | tail -5
+        with: {ref: claude/mathlib}
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with: {python-version: "3.13"}
+      - uses: leanprover/lean-action@v1
+        with: {auto-config: false, build: false, lake-package-directory: organum/core}
+      - run: pip install . && df -h .
       - run: |
-          time lake exe cache get 2>&1 | tail -3
-          du -sm .lake; du -sm ~/.cache/mathlib "$XDG_CACHE_HOME/mathlib" "$LOCALAPPDATA/mathlib" 2>/dev/null || true
-      - run: time python print.py .lake/packages
-      - if: runner.os == 'Linux'
-        run: |
-          free -g | head -2
-          time lake env leanchecker --fresh Mathlib && echo RECHECKED
-          python print.py .lake/packages
+          python - <<'P'
+          import re
+          s = open("test.py", encoding="utf-8").read()
+          head, *b = re.split(r"(?m)^(?=with tempfile)", s)
+          open("part.py", "w", encoding="utf-8").write(head + b[-1])
+          P
+          time ORGANUM_TEST_MATHLIB=real python part.py
+          df -h .
