@@ -53,6 +53,10 @@ class Package:
 
     def ais(self): return [one_line(x, 80) for x in self.bundle["declared"].get("ais", [])]
 
+    def wrote(self, name):
+        """The AIs that are said to have written this declaration. A file from an older check says it only for the whole project."""
+        return [one_line(x, 80) for x in self.bundle["written"].get(name, [])] if "written" in self.bundle else self.ais()
+
     def helped(self): return f". Its author made it with an AI: {', '.join(self.ais())}" if self.ais() else ""
 
     def by(self): return f"{one_line(self.bundle['called'])} (number {self.number}, GitHub account {self.facts['owner'] if self.facts else 'unknown'})"
@@ -69,7 +73,8 @@ def sound(raw):
     except ValueError: raise Problem("the published file can't be read")
     texts = lambda d: isinstance(d, dict) and all(isinstance(v, str) for v in d.values())
     ok = isinstance(b, dict) and b.get("format") == FORMAT and all(isinstance(b.get(k), str) for k in ("project", "number", "called", "lean", "data")) \
-        and all(texts(b.get(k)) for k in ("words", "challenges", "wrong", "used")) and isinstance(b.get("declared"), dict) and isinstance(b.get("listing", []), list)
+        and all(texts(b.get(k)) for k in ("words", "challenges", "wrong", "used")) and isinstance(b.get("declared"), dict) and isinstance(b.get("listing", []), list) \
+        and isinstance(b.get("written", {}), dict) and all(isinstance(v, list) and all(isinstance(x, str) for x in v) for v in b.get("written", {}).values())
     if not ok: raise Problem("the published file has another form than this version of the tool knows. Update the tool")
     if (m := b.get("mathlib")) is not None:
         if not (isinstance(m, dict) and isinstance(m.get("rev"), str) and isinstance(m.get("modules"), list) and m["modules"] and all(isinstance(x, str) and base.MODULE.fullmatch(x) for x in m["modules"])): raise Problem("the published file doesn't say properly what it uses of Mathlib")
@@ -145,7 +150,7 @@ def files(k):
     needs = "".join(f"import {m}\n" for m in (k.mathlib() or {"modules": []})["modules"]) + "".join(f"import Used.{n}\n" for n in sorted(k.bundle["used"]))
     return {"Used/Kept.lean": (HERE / "Kept.lean").read_text(encoding="utf-8"), f"used/{k.key}.data": k.bundle["data"],
             f"Used/{k.key}.lean": f"import Organum.Core\nimport Used.Kept\n{needs}\n/-! {k.project}, published in {k.facts['at'] if k.facts else 'a repository'}. Written by `organum use`; don't edit it.\nThe data: {digest(k.bundle['data'].encode())} -/\n\n"
-                                  f'keep_declarations Organum.{k.key} from "used/{k.key}.data"\n'}
+                                  f'keep_declarations Organum.{k.key} from "used/{k.key}.data"\n\nnamespace Organum.{k.key}      -- so that `open {k.key}` works\nend Organum.{k.key}\n'}
 
 
 def install(root, packages):
@@ -244,6 +249,7 @@ def make(p):
     return {"format": FORMAT, "project": p.name, "number": p.submitter, "called": p.who, "lean": toolchain(), "declared": publication(p)["declared"], **({"mathlib": {"rev": base.REV, "modules": of}} if of else {}),
             "words": {to(d["name"]): d["doc"] for d in [*last["claims"], *own, *last["words"]]},
             "challenges": {to(n): chal.certifier(c) for n, c in chal.saved(p).items()},
+            "written": {to(n): ais for n, ais in last["written"].items()},
             "wrong": {to(r["name"]): retracted[r["id"]]["reason"] for r in own if r["id"] in retracted},
             "used": {k: base64.b64encode(u.zip).decode() for k, u in used(p).items()}, "data": renamed(out.stdout, p.name, p.submitter)}
 
@@ -357,7 +363,7 @@ def publish(p, ask, yes):
     licence = ask("The licence others may use it under", before["declared"].get("licence") or "CC-BY-4.0")
     said = {"licence": licence, **{k: yes(q) for k, q in ASKED}}
     from . import trust      # which uses this file
-    known = before["declared"].get("ais") or list(dict.fromkeys([*(a for m in p.modules() for a in trust.helped(p, m)), *(r["read_by"] for r in p.records if r.get("read_by"))]))
+    known = before["declared"].get("ais") or list(dict.fromkeys([*(a for m in p.modules() for a in trust.helped(p, m)), *(a for ais in known.get("written", {}).values() for a in ais), *(r["read_by"] for r in p.records if r.get("read_by"))]))
     helped = ask("Did an AI help to make it? Its name, or no. Both are fine, and readers will see it", ", ".join(known) or None)
     if not helped: raise Problem("nothing was published: name the AI that helped, or say no")
     said["ais"] = [] if helped.lower() in ("no", "none") else [x.strip() for x in helped.split(",") if x.strip()]
@@ -381,6 +387,7 @@ def described(k, words=(), answers=None):
     for d in b["listing"]:
         kind = "challenge" if d["name"] in b["challenges"] else d["kind"]
         text = [f"  {kind} {d['name'].removeprefix(f'Organum.{k.key}.')}: {one_line(b['words'].get(d['name'], ''))}"]
+        if d["kind"] != "record" and "written" in b and (ais := k.wrote(d["name"])): text.append(f"      written with {', '.join(ais)}")
         if kind == "claim": text.append(f"      {one_line(d['says']).replace(f'Organum.{k.key}.', '').replace('Organum.', '')}")
         if d.get("states") in asks: text.append(f"      answers {d['states'].removeprefix(f'Organum.{k.key}.').removeprefix('Organum.')}")
         if kind == "challenge":
@@ -490,7 +497,7 @@ def opened_copy(at, mine, yes):
     toml = root / "organum.toml"
     if not toml.is_file(): raise Problem(f"{m[1]} has no organum.toml at its top, so it can't be opened as a project")
     top, *parts = re.split(r"(?m)^(?=\[)", toml.read_text(encoding="utf-8"))
-    top = re.sub(r"(?m)^(submitter|called)\s*=.*\n", "", top).rstrip() + f"\nsubmitter = {json.dumps(number)}\ncalled = {json.dumps(called, ensure_ascii=False)}\n\n"
+    top = re.sub(r"(?m)^(submitter|called|opened)\s*=.*\n", "", top).rstrip() + f"\nopened = {json.dumps(k.number)}\nsubmitter = {json.dumps(number)}\ncalled = {json.dumps(called, ensure_ascii=False)}\n\n"
     theirs = f'{json.dumps(k.number)} = {json.dumps(one_line(k.bundle["called"], 80), ensure_ascii=False)}\n'
     parts = [x.replace("[[records]]", f'[[records]]\nsubmitter = "{k.number}"', 1) if x.startswith("[[records]]") and not re.search(r"(?m)^submitter\s*=", x) else
              x.replace("[people]\n", "[people]\n" + theirs, 1) if x.startswith("[people]\n") else x for x in parts]

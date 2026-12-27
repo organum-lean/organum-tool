@@ -416,6 +416,19 @@ an AI read names it, and `organum publish` asks whether one helped. Nothing is r
 
 A missing tag is only the author's word: nobody can see from a proof who wrote it.
 
+**Definitions, claims and challenges carry both tags too:** who wrote them, and which AI helped. You see them before you certify, so you know whose
+definitions a challenge uses, and `organum show NAME` and `organum find` show them as well.
+
+```
+Who wrote these definitions:
+  Lively, frogs: Thomas (4827105936), written with Claude Opus 5.6
+  mean: Ann Lee (7310462958), in Ponds
+```
+
+* **Who wrote it** is the number of the project, and for work that somebody published, the number that Organum's check confirmed. In a copy made with `organum open`, it says whose project it was.
+* **Which AI helped** is what the author says. `organum ask` and `organum answer --ai` write it down. In a file you or your AI wrote, end the words above a definition with
+  `Written with NAME.`, or put `/-! Written with NAME. -/` under the imports if it wrote the whole file.
+
 What holds for these lists and this switch:
 
 * They are part of what you certify: you are shown them, and if one changes, you certify again. So nobody can pick the people after seeing which ones give the answer they like.

@@ -37,6 +37,7 @@ class Project:
         self.known = {**t.get("people", {}), self.submitter: self.who} if self.who != self.submitter else dict(t.get("people", {}))      # names for tags, for reading
         try: self.known = {n: x["called"] for n, x in json.loads((self.root / "used" / "packages.json").read_text(encoding="utf-8"))["people"].items()} | self.known
         except (OSError, ValueError, KeyError): pass
+        self.opened = t.get("opened", "")               # the number of whoever wrote it first, in a copy that `organum open` made
         self.lean = t.get("lean", [self.name])          # the project's Lean libraries
         self.software = t.get("software", [])           # Python files that use `follows`
         self.records = t.get("records", [])

@@ -13,6 +13,8 @@ from .project import HERE, Problem
 TAG = re.compile(r"[1-9]\d{9}|[a-z][a-z0-9-]*:[A-Za-z0-9][\w.@-]*", re.ASCII)      # an Organum number, or a place and an account there
 ENDS = {"people": "_people", "sources": "_sources", "noAI": "_no_ai"}
 MADE = {"Answers": re.compile(r"(?m)^/-! An answer to .*?\. Made with (.+)\. -/$"), "Asked": re.compile(r"(?m)^Written with (.+)\. -/$")}
+WRITTEN = r"(?:(?!-/).)*?\bWritten with ([^\n]+?)\.\s*-/"      # at the end of the words above a definition, or of a note `/-! ... -/` for its whole file
+ABOVE, NOTE = re.compile(r"\A/--" + WRITTEN, re.S), re.compile(r"/-!" + WRITTEN, re.S)
 
 
 def whose(p, names): return {d["name"]: d for d in p.lean_json(HERE / "Whose.lean", *p.all_modules(), "--", *names)} if names else {}
@@ -41,6 +43,39 @@ def helped(p, module):
     f = p.modules().get(module)
     m = f and f.parent.name in MADE and MADE[f.parent.name].search(f.read_text(encoding="utf-8"))
     return [m[1]] if m else []
+
+
+def writers(p, index):
+    """The AIs that are said to have written each declaration of this project: in its own words, or in a note for the whole file."""
+    out, texts = {}, {m: f.read_text(encoding="utf-8") for m, f in p.modules().items()}
+    for e in index:
+        if not e["lines"] or e["module"] not in texts: continue
+        own = "\n".join(texts[e["module"]].splitlines()[e["lines"][0] - 1:e["lines"][1]])
+        ais = [*helped(p, e["module"]), *NOTE.findall(texts[e["module"]]), *ABOVE.findall(own)]
+        if ais: out[e["name"]] = list(dict.fromkeys(ais))
+    return out
+
+
+def authors(p, index):
+    """Who wrote each definition, claim and challenge that can be used here, for a person to read. For what others published, Organum's check
+    confirmed the number, and which AI helped is what its author said."""
+    from . import share      # which is above this file
+    ais, recorded = writers(p, index), {f"Organum.{p.name}.{r['name']}" for r in p.records}
+    with_ = lambda xs: f", written with {', '.join(xs)}" if xs else ""
+    me = f"{p.known.get(p.opened, p.opened)} ({p.opened}), in the project this is a copy of, unless it was changed here" if p.opened else p.who + (f" ({p.submitter})" if p.submitter not in ("", p.who) else "")
+    out = {e["name"]: me + with_(ais.get(e["name"])) for e in index if e["lines"] and e["name"] not in recorded}
+    for k in share.used(p).values():
+        for d in k.bundle["listing"]:
+            if d["kind"] != "record": out[d["name"]] = f"{share.one_line(k.bundle['called'], 80)} ({k.number}), in {k.project}{with_(k.wrote(d['name']))}"
+    return out
+
+
+def grouped(by, names):
+    """The same for these names together, one line for each author."""
+    out = {}
+    for n in names:
+        if n in by: out.setdefault(by[n], []).append(n.rsplit(".", 1)[-1])
+    return [f"{', '.join(sorted(ns))}: {who}" for who, ns in out.items()]
 
 
 def by_ai(p):

@@ -73,6 +73,14 @@ def sources(p, index, names):
     return "\n\n".join("  " + t.replace("\n", "\n  ") for t in lean_text(p, index, {"name": None, "meaning": set(names), "records": []}))
 
 
+def others_words(p, index, ch):
+    """The definitions of other people that a challenge uses, in their authors' words."""
+    from . import share      # which is above this file
+    said = [f"  {short(n)}: {share.one_line(k.bundle['words'][n])}" for k in share.used(p).values() for d in k.bundle["listing"]
+            if (n := d["name"]) in ch["meaning"] and d["kind"] == "word" and n in k.bundle["words"]]
+    return "\nIt uses definitions of other people. In their words:\n" + "\n".join(sorted(said)) + "\n" if said else ""
+
+
 def question(p, index, ch, helped=(), explained=None):
     """What a person reads before certifying: the words, the Lean, what it is made of, and its records. `helped` are lines to read before answering."""
     unfinished = [e["name"] for e in index if e["name"] in ch["meaning"] and "sorryAx" in e["axioms"]]
@@ -83,6 +91,8 @@ def question(p, index, ch, helped=(), explained=None):
     return (f"\nIn words:\n{show(ch['says'])}\n\nIn Lean:\n{show(own[0])}\n"
             + ("\nmade of these words:\n" + "\n\n".join(show(t) for t in own[1:]) + "\n" if own[1:] else "")
             + (explained or "")
+            + others_words(p, index, ch)
+            + "\nWho wrote these definitions:\n" + "\n".join("  " + l for l in trust.grouped(trust.authors(p, index), sorted(ch["meaning"] - set(ch["records"])))) + "\n"
             + (f"\nIt is about the records: {', '.join(n.rsplit('.', 1)[-1] for n in ch['records'])}\n" if ch["records"] else
                "\n! It names no record. Any data it needs is typed in or comes with the answer, and its source isn't kept here.\n")
             + "\n" + "\n".join(trust.lines(p, ch["limits"])) + "\n"
@@ -146,7 +156,7 @@ def state(p, told, ids, index, all_here=True):
         answers = [n for n, *_ in found]
         moved = [n for n in ch["records"] if n in c.get("records", {}) and ids.get(n) != c["records"][n]]
         out.append({"name": full, "says": ch["says"], "by": c["by"], "doubt": doubt(c), "when": c["when"], "certified": certifier(c),
-                    "same": c["fingerprint"] == ch["fingerprint"], "answers": answers, "refused": no, "allows": trust.lines(p, ch["limits"]) if ch["limits"] else [], "said": {n: said(p, x) + basis(rs, ch["records"]) + by.get(told[n].get("module"), "") for n, x, rs in found}, "records": ch["records"], "corrected": moved})
+                    "same": c["fingerprint"] == ch["fingerprint"], "answers": answers, "refused": no, "allows": trust.lines(p, ch["limits"]) if ch["limits"] else [], "said": {n: said(p, x) + basis(rs, ch["records"]) + by.get(told[n].get("module"), "") for n, x, rs in found}, "records": ch["records"], "words": sorted(ch["meaning"] - set(ch["records"])), "corrected": moved})
     return out
 
 
@@ -162,7 +172,7 @@ def theirs(p, told, asked):
         no = trust.refusals(p, [(n, limits.get(full)) for n, *_ in found])
         found = [x for x in found if x[0] not in no]
         out.append({"name": full, "says": c["says"], "by": c["by"], "doubt": c["doubt"], "when": "", "certified": c["certified"], "same": True, "answers": [n for n, *_ in found], "refused": no,
-                    "allows": trust.lines(p, limits[full]) if limits.get(full) else [], "said": {n: said(p, x) + basis(rs, told[full]["uses"]) + by.get(told[n].get("module"), "") for n, x, rs in found}, "records": told[full]["uses"], "corrected": []})
+                    "allows": trust.lines(p, limits[full]) if limits.get(full) else [], "said": {n: said(p, x) + basis(rs, told[full]["uses"]) + by.get(told[n].get("module"), "") for n, x, rs in found}, "records": told[full]["uses"], "words": sorted({n for n, _ in told[full]["meaning"]} - set(told[full]["uses"])), "corrected": []})
     return out
 
 

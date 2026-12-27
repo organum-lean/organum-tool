@@ -368,8 +368,10 @@ def check(a):
     mods = p.modules()
     lines = {e["name"]: "\n".join(mods[e["module"]].read_text(encoding="utf-8").splitlines()[e["lines"][0] - 1:e["lines"][1]]) for e in index
              if e["kind"] == "word" and e["lines"]}
+    others_own = [d["name"] for k in theirs.values() for d in k.bundle["listing"] if d["kind"] == "word" and d["name"] in k.bundle["words"]]
     write(p.last_check, json.dumps({
-        "passed": ok, "files": hashed,
+        "passed": ok, "files": hashed, "authors": trust.authors(p, index), "written": trust.writers(p, index),
+        "others": [{"name": n, "doc": share.one_line(k.bundle["words"][n]), "lean": ""} for k in theirs.values() for n in others_own if n in k.bundle["words"]],
         "claims": [{"name": c["name"], "records": c["records"], "words": c.get("words", []), "typed": c["name"] in loose_figures, **{k: told.get(c["name"], {}).get(k, "") for k in ("doc", "says")}} for c in claims],
         "records": [{"name": n, "id": i, "doc": told.get(n, {}).get("doc", ""), "compared": seen.get(n, "")} for n, i in by_name.items()]
                    + [{"name": d["name"], "id": d["name"], "doc": share.one_line(k.bundle["words"].get(d["name"], "")), "compared": ""} for k in theirs.values() for d in k.bundle["listing"]
@@ -438,7 +440,8 @@ def find(a):
 def known(p, wanted, no_ai):
     """What the last check found that matches, best first."""
     if not p.last_check.is_file(): raise Problem("no finished check to look in. Run `organum check` first")
-    last, made = json.loads(p.last_check.read_text(encoding="utf-8")), trust.by_ai(p) if no_ai else ()
+    last = json.loads(p.last_check.read_text(encoding="utf-8"))
+    made = [*trust.by_ai(p), *last.get("written", {})] if no_ai else ()
     rows = ([("claim", c["name"], c["doc"], [c["says"], "rests on: " + (", ".join(whose(r) for r in c["records"]) or "no record")]) for c in last["claims"]]
             + [("challenge", c["name"], c["says"], [c["certified"]]) for c in last["challenges"]]
             + [("record", r["name"], r["doc"], [r["id"]]) for r in last["records"]]
@@ -451,7 +454,8 @@ def known(p, wanted, no_ai):
     if last["files"] != files_hash(p): yield "! The project changed since this check. Run `organum check` for what holds now."
     if not last["passed"]: yield "! The last check did not pass."
     for kind, name, doc, more in found[:20]:
-        yield f"{kind} {chal.brief(name)}: {' '.join(doc.split())}\n" + "\n".join(f"    {chal.said(p, m)}" for m in more)
+        by = [f"by {last['authors'][name]}"] if name in last.get("authors", {}) else []
+        yield f"{kind} {chal.brief(name)}: {' '.join(doc.split())}\n" + "\n".join(f"    {chal.said(p, m)}" for m in [*more, *by])
     if len(found) > 20: yield f"and {len(found) - 20} more. Use more words"
     if left: yield f"{len(left)} made with an AI, left out"
     if not found: yield "nothing here matches. It isn't known in this project"

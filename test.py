@@ -494,6 +494,13 @@ theorem all_even (n : Nat) : (2 * n) % 2 = 0 := by omega
 
 end Organum.Ponds""")
     expect("figures without a record", tool("check", cwd=P), 0, "2 claims have figures or text but no record: Ponds.sum, Ponds.typed_mean.", "Ponds.all_even: no record", "counts: every row compared with")
+    edit(claims, "/-- typed in. -/", """/-- can't be run, but the kernel computes it. -/
+noncomputable def two : Nat := 2
+/-- wrong. -/
+theorem three : two = 3 := by decide +kernel
+/-- typed in. -/""")
+    expect("false, though it can't be run", tool("check", cwd=P), 1, "three is false")
+    edit(claims, "theorem three : two = 3", "theorem three : two = 2")
     expect("a retracted record", tool("withdraw", "counts", "--wrong", "north was 6", cwd=P), 0)
     expect("no answer may rest on it", answer("late", north), 1, "✗ refused: it rests on counts, which was retracted")
     (P / ".organum/log.jsonl").unlink()
@@ -893,7 +900,7 @@ inductive Pond where
 /-- find a method that never says more than it was given. -/
 def Short (f : List Nat → List String) : Prop := ∀ xs, (f xs).length ≤ xs.length
 
-/-- how often a number can be halved. -/
+/-- how often a number can be halved. Written with Robot 4. -/
 def halvings (n : Nat) : Nat := if h : n < 2 then 0 else halvings (n / 2) + 1
 termination_by n
 decreasing_by omega
@@ -941,6 +948,7 @@ theorem writes_short : Short writes := by intro xs; simp [writes]
 
     expect("an AI is not shown a stranger's words", there("find", "frogs", cwd=D), 0, "1 more project matches", "A person can see")
     expect("a person is", there("find", "frogs", cwd=D, says="-"), 0, "Ponds by Ann Lee (number 1111111111, GitHub account ann)", "organum use ann/ponds", "claim mean_frogs", "open: no answer published yet")
+    expect("with the AI behind a definition", there("find", "halved", cwd=D, says="-"), 0, "word halvings: how often", "written with Robot 4")
     expect("nothing matches", there("find", "granite", cwd=D, says="-"), 0, "nothing published matches")
 
     # a copy of the whole project, to try things in
@@ -958,6 +966,7 @@ theorem writes_short : Short writes := by intro xs; simp [writes]
     expect("its records stay Ann's", there("check", cwd=O), 0, "1 records match their files", "mean_frogs: counts")
     expect("and say so", (0, (O / "organum.toml").read_text(encoding="utf-8") + (O / "Ponds/Data/Counts.lean").read_text(encoding="utf-8")), 0, 'submitter = "3333333333"', '"1111111111" = "Ann Lee"', 'submitter := "1111111111"')
     expect("recording again keeps that", there("record", cwd=O), 0, "nothing changed")
+    expect("her definitions stay hers", there("show", "Many", cwd=O), 0, "By Ann Lee (1111111111), in the project this is a copy of")
     expect("not twice", there("open", "ann/ponds", cwd=D / "opened", says="yes"), 1, "exists here already")
     passed.write_bytes(kept)
 
@@ -979,16 +988,23 @@ def Heard_people : List String := ["1111111111"]
 theorem below : {PONDS}.mean {PONDS}.frogs < 6 ∧ {PONDS}.Pond.dry ≠ .wet 3 := by
   rw [{PONDS}.mean_frogs]; decide +kernel
 
+open {PONDS} in
+/-- the same, with her names in short. -/
+theorem below_again : {PONDS}.mean {PONDS}.frogs < 6 ∧ Pond.dry ≠ .wet 3 := below
+
 end Organum.Rain""")
     expect("both projects have a record called counts", there("check", cwd=R), 0, "used      Ponds by Ann Lee", "Rain.below: counts (Ponds, by 1111111111)", "Rain.mean_frogs: counts\n")
     ans = D / "ans.lean"
     ans.write_text(f"import Used.{PONDS}\ntheorem answer : Heard ((({PONDS}.counts.value.map (·.frogs)).max?).getD 0) := by unfold Heard; decide +kernel\n", encoding="utf-8")
-    expect("Ann's records are asked for", there("certify", "Heard", "--ai", "Robot", cwd=R), 0, "1111111111 (Ann Lee)")
+    edit(claims, "def Heard (n : Nat) : Prop := 6 < n", f"def Heard (n : Nat) : Prop := 6 < n ∧ {PONDS}.halvings n < 9")
+    expect("Ann's records are asked for", there("certify", "Heard", "--ai", "Robot", cwd=R), 0, "1111111111 (Ann Lee)", "halvings (Ponds, by 1111111111): how often a number can be halved. Written with Robot 4.",
+           "Heard: Ben (2222222222)\n", "halvings: Ann Lee (1111111111), in Ponds, written with Robot 4")
     expect("and count as hers", there("answer", "Heard", str(ans), cwd=R), 0, "accepted", "counts (Ponds, by 1111111111)")
     own = D / "own.lean"
     own.write_text("import Rain.Data.Counts\ntheorem answer : Heard (((counts.value.map (·.frogs)).max?).getD 0) := by unfold Heard; decide +kernel\n", encoding="utf-8")
     expect("the person's own don't", there("answer", "Heard", str(own), cwd=R), 1, "entered by 2222222222")
-    expect("the statement is shown", there("check", cwd=R), 0) ; expect("with whose record", there("show", "below", cwd=R), 0, "counts (Ponds, by 1111111111)", "✓ Proved")
+    expect("the statement is shown", there("check", cwd=R), 0) ; expect("with whose record", there("show", "below", cwd=R), 0, "counts (Ponds, by 1111111111)", "✓ Proved", "frogs, mean: Ann Lee (1111111111), in Ponds\n")
+    expect("a definition of hers", there("show", "halvings", cwd=R), 0, "A definition by Ann Lee (1111111111), in Ponds, written with Robot 4", "Heard")
 
     # and puts her method to use
     settings = (R / "organum.toml").read_text(encoding="utf-8")
@@ -1143,7 +1159,8 @@ says = sorted(D.glob("say*"))[0]; print(says.read_text(encoding="utf-8")); says.
     says("IMPOSSIBLE: no pond is that lively.")
     expect("it may give up", tool("answer", "Lively", cwd=P), 1, "it can't be done: no pond is that lively", "only its opinion")
     expect("all of it checks", tool("check", cwd=P), 0, "Lively", "made with an AI: Robot 1")
-    expect("without what an AI made", tool("find", "lively", "--here", "--no-ai", cwd=P), 0, "challenge Ponds.Lively", "1 made with an AI, left out")
+    expect("who wrote it", tool("find", "lively", "--here", cwd=P), 0, "challenge Ponds.Lively", ", written with Robot 1")
+    expect("without what an AI made", tool("find", "lively", "--here", "--no-ai", cwd=P), 0, "2 made with an AI, left out")
     for old, now in [("retract", "organum withdraw NAME --wrong"), ("push", "organum publish"), ("who", "organum show me")]: expect(f"the old word {old}", tool(old, "x", cwd=P), 1, f"`{old}` has another name now", now)
     expect("an old option", tool("find", "--published", "x", cwd=P), 1, "there is no --published any more")
     edit(P / "Ponds/Asked/Lively.lean", "end Organum.Ponds", "/-- new. -/\ndef fresh : Nat := 1\n\nend Organum.Ponds")
