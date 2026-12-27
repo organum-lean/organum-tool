@@ -129,7 +129,7 @@ def basis(records, asked):
 def state(p, told, ids, index, all_here=True):
     """Each certified challenge, whether it is still what was certified, and what answers it. One that left the project is a mistake,
     unless not `all_here`: then it is passed over."""
-    out, limits = [], trust.limits(p, index, [n for n in saved(p) if n in told])
+    by, out, limits = trust.tagged(p), [], trust.limits(p, index, [n for n in saved(p) if n in told])
     for full, c in saved(p).items():
         if full not in told and not all_here: continue
         if full not in told: raise Problem(f"the challenge {full} was certified, but is no longer in the project. Put it back, or delete its file in challenges/")
@@ -141,13 +141,13 @@ def state(p, told, ids, index, all_here=True):
         answers = [n for n, *_ in found]
         moved = [n for n in ch["records"] if n in c.get("records", {}) and ids.get(n) != c["records"][n]]
         out.append({"name": full, "says": ch["says"], "by": c["by"], "doubt": doubt(c), "when": c["when"], "certified": certifier(c),
-                    "same": c["fingerprint"] == ch["fingerprint"], "answers": answers, "refused": no, "allows": trust.lines(p, ch["limits"]) if ch["limits"] else [], "said": {n: said(p, x) + basis(rs, ch["records"]) for n, x, rs in found}, "records": ch["records"], "corrected": moved})
+                    "same": c["fingerprint"] == ch["fingerprint"], "answers": answers, "refused": no, "allows": trust.lines(p, ch["limits"]) if ch["limits"] else [], "said": {n: said(p, x) + basis(rs, ch["records"]) + by.get(told[n].get("module"), "") for n, x, rs in found}, "records": ch["records"], "corrected": moved})
     return out
 
 
 def theirs(p, told, asked):
     """The challenges of other people that this project answers, as `state` gives its own. `asked` are those of share.asked."""
-    out, there = [], [n for n in asked if n in told]
+    by, out, there = trust.tagged(p), [], [n for n in asked if n in told]
     limits = trust.limits(p, [{"name": n} for c in asked.values() for n in c["beside"]], there)
     for full in there:
         c = asked[full]
@@ -157,7 +157,7 @@ def theirs(p, told, asked):
         no = trust.refusals(p, [(n, limits.get(full)) for n, *_ in found])
         found = [x for x in found if x[0] not in no]
         out.append({"name": full, "says": c["says"], "by": c["by"], "doubt": c["doubt"], "when": "", "certified": c["certified"], "same": True, "answers": [n for n, *_ in found], "refused": no,
-                    "allows": trust.lines(p, limits[full]) if limits.get(full) else [], "said": {n: said(p, x) + basis(rs, told[full]["uses"]) for n, x, rs in found}, "records": told[full]["uses"], "corrected": []})
+                    "allows": trust.lines(p, limits[full]) if limits.get(full) else [], "said": {n: said(p, x) + basis(rs, told[full]["uses"]) + by.get(told[n].get("module"), "") for n, x, rs in found}, "records": told[full]["uses"], "corrected": []})
     return out
 
 
@@ -204,14 +204,14 @@ def text_rules(text, modules):
     return [e.split(": ", 1)[1] for e in rules.errors]
 
 
-def wrapped(p, text, stem, module, title):
+def wrapped(p, text, stem, module, title, ai=None):
     """The file as one of the project: it imports the challenge, and has a namespace of its own. Also says after which
     line of the author's file lines were added, and how many."""
     ls = text.splitlines()
     last = max((i for i, l in enumerate(ls, 1) if re.match(r"import\s", l)), default=0)
     more = [] if any(re.match(rf"import\s+{re.escape(module)}\s*$", l) for l in ls[:last]) else [f"import {module}"]
     space = None if re.search(r"(?m)^namespace\s+Organum\b", text) else f"Organum.{p.name}.Answers.{stem}"
-    more += ["", f"/-! An answer to {title}. -/"] + (["", f"namespace {space}", ""] if space else [""])
+    more += ["", f"/-! An answer to {title}." + (f" Made with {' '.join(ai.replace('-/', '').split())}." if ai else "") + " -/"] + (["", f"namespace {space}", ""] if space else [""])
     return "\n".join([*ls[:last], *more, *ls[last:], *(["", f"end {space}"] if space else [])]) + "\n", last, len(more)
 
 
@@ -226,10 +226,10 @@ def described(text, answers, title):
     return "\n".join(ls) + "\n"
 
 
-def judge(p, file, text, module, challenge, stem):
+def judge(p, file, text, module, challenge, stem, ai=None):
     """({"ok", "why" or "answers"}, the file as one of the project, whether it was compiled in a sealed space)."""
     title = challenge.rsplit(".", 1)[-1]
-    full, after, added = wrapped(p, text, stem, module, title)
+    full, after, added = wrapped(p, text, stem, module, title, ai)
     no = lambda reason, seal=None: ({"ok": False, "why": reason}, full, seal)
     if bad := text_rules(text, p.all_modules()): return no("Organum doesn't take such a file: " + "; ".join(bad))
     with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as d:

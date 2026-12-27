@@ -2,7 +2,7 @@ import Lean
 open Lean Meta
 
 /-! Whose records a declaration rests on, by whatever way it reaches them. Usage: `lake env lean --run Whose.lean Mod.A ... -- Name.a ...`.
-Prints one JSON line per name: `lists`, for a definition that is a list of texts; `records`, each with its `name`, the `module` it is in,
+Prints one JSON line per name: `lists`, for a definition that is a list of texts; `flag`, for one that is true or false; the `module` it is in; `records`, each with its `name`, the `module` it is in,
 and the `submitter` and `route` it states, if they are written out; and `made`, what else on the way makes a record without being one. -/
 
 partial def reach (env : Environment) (n : Name) : StateM NameSet Unit := do
@@ -52,5 +52,10 @@ unsafe def main (args : List String) : IO Unit := do
         else if !(`Organum.Record).isPrefixOf m && ((mi.value? (allowOpaque := true)).any (·.getUsedConstants.contains `Organum.Record.mk)) then
           made := made.push m.toString
       let lists ← if ci.type.isAppOfArity ``List 1 && ci.type.appArg!.isConstOf ``String then texts? (mkConst s.toName) else pure none
-      IO.println (Json.mkObj [("name", toJson s), ("lists", toJson lists), ("records", Json.arr records), ("made", toJson made)]).compress
+      let flag ← if ci.type.isConstOf ``Bool then
+          match ← withTransparency .all (whnf (mkConst s.toName)) with
+          | .const ``true _ => pure (some true) | .const ``false _ => pure (some false) | _ => pure none
+        else pure none
+      let home := (env.getModuleIdxFor? s.toName).map fun i => env.header.moduleNames[i.toNat]!.toString
+      IO.println (Json.mkObj [("name", toJson s), ("lists", toJson lists), ("flag", toJson flag), ("module", toJson home), ("records", Json.arr records), ("made", toJson made)]).compress
   discard <| (act.run' {} {}).toIO ctx {env}

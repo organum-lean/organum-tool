@@ -216,7 +216,7 @@ def preview(p, r):
     """Everything somebody has to see before this is a record."""
     rec.lean_text(p, r, "2000-01-01", draft=True)
     columns, rows = rec.table(p, p.root / r["file"])
-    fields = rec.fields(columns, rows, r.get("types", {}))
+    fields = rec.fields(columns, rows, r.get("types", {}), rec.before(p, r))
     cut = len(rows) > SHOWN
     lines = grid(columns, rows[:20] + rows[-5:] if cut else rows)
     if cut: lines.insert(21, f"... {len(rows) - 25} more rows ...")

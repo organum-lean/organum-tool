@@ -14,7 +14,7 @@ Output: `{"error": why}`, or the log's reading: `published`, `retracted`, `flagg
 and `lean`, the public steps written as Lean. With `"shown": [found, ...]` or `"asked": [[ai or null, same], ...]` in the
 question, also what a reader is told about each, in `shown` and `asked`: a name, the words, and whether it holds.
 With `"drafts": [draft, ...]`, what the record of each says about how it came in, and why it may not be entered yet (or null).
-With `"limits"` and `"origins"`, in `refusals`, why an answer that rests on these records is refused.
+With `"limits"`, `"ais"` and `"origins"`, in `refusals`, why an answer that these AIs helped to make and that rests on these records is refused.
 With `"publication"`, why it may not be published; with `"policy"` and `"offers"`, for each, why nobody may use it and why this person may not.
 With `"library"`, the records in `"rests"` that no longer stand, those whose source is gone, and the library after the removals in `"removals"`, or why one is refused.
 Every `shown` counts the records in `"fallen"` as gone too. -/
@@ -84,7 +84,7 @@ def answer (input : String) : Except String Json := do
     | .ok given => do
       let limits ← fromJson? (α := Limits) given
       let origins ← j.getObjValAs? (Array Origin) "origins"
-      pure (limits.refusals origins.toList)
+      pure (limits.refusals (← j.getObjValAs? (List String) "ais") origins.toList)
     | .error _ => pure []
   let fallen := (j.getObjValAs? (List String) "fallen").toOption.getD []
   return Json.mkObj <| (← sharing j) ++ [("refusals", toJson refusals), ("drafts", toJson (drafts.map fun d => Json.arr #[d.told, toJson d.refusal])),

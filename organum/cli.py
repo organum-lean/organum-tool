@@ -253,7 +253,7 @@ def check(a):
         if bad: raise Problem("\n".join(bad) + "\nrun `organum record`")
         if p.records: print(f"✓ data      {len(p.records)} records match their files")
         theirs = share.used(p)
-        for k in theirs.values(): print(f"✓ used      {k.project} by {k.by()}, signed and unchanged")
+        for k in theirs.values(): print(f"✓ used      {k.project} by {k.by()}, signed and unchanged{k.helped()}")
         entries = organum() / "scripts" / "Entries.lean"
         build(p.root, why.explain, lambda out: again.report(p, out, entries, lambda index: record_ids(p, index)[0], after))
         index = p.index(entries)
@@ -354,7 +354,7 @@ def publish(a):
     at_terminal("publishes")
     p = Project()
     if example(p): raise Problem("the frog example of a new project is still here, and it isn't your work. Take it out with `organum remove --example`, then `organum check`")
-    share.publish(p, lambda q, old: input(f"{q} [{old}]: ").strip() or old, person_says)
+    share.publish(p, lambda q, old: input(q + (f" [{old}]" if old else "") + ": ").strip() or old, person_says)
 
 
 def use(a):
@@ -369,7 +369,7 @@ def find(a):
     if a.published:
         try: allowed = share.notes(Project())["people"]
         except Problem: allowed = {}
-        print("\n".join(share.find([w.lower() for w in a.words], allowed, sys.stdin.isatty() and sys.stdout.isatty()))); return
+        print("\n".join(share.find([w.lower() for w in a.words], allowed, sys.stdin.isatty() and sys.stdout.isatty(), a.no_ai))); return
     p = Project()
     if not p.last_check.is_file(): raise Problem("no finished check to look in. Run `organum check` first")
     last, wanted = json.loads(p.last_check.read_text(encoding="utf-8")), [w.lower() for w in a.words]
@@ -454,6 +454,7 @@ def answer(a):
     file = Path(a.file).resolve()
     if not file.is_file(): raise Problem(f"no file {a.file}")
     if file in p.modules().values(): raise Problem(f"{a.file} is already part of the project, so `organum check` checks it. Give a file from outside its Lean folders")
+    if a.ai is not None and not a.ai.strip(): raise Problem("name the AI: --ai NAME")
     stem = rec.capital(re.sub(r"\W+", "_", a.name or file.stem).strip("_"))
     if not re.fullmatch(r"[A-Z]\w*", stem): raise Problem("name the answer with one word that starts with a letter: --name NAME")
     place = p.root / p.lean[0] / "Answers" / f"{stem}.lean"
@@ -481,7 +482,7 @@ def put(p, a, file, stem, place):
     if not their and ch["fingerprint"] != kept[full]["fingerprint"]: raise Problem(f"{short} changed since it was {chal.certifier(kept[full])}. Certify it again first")
     try: text = file.read_text(encoding="utf-8-sig")
     except UnicodeDecodeError: raise Problem(f"{a.file} is not saved as UTF-8")
-    r, whole, seal = chal.judge(p, file, text, entry["module"], full, stem)
+    r, whole, seal = chal.judge(p, file, text, entry["module"], full, stem, a.ai)
     gone = {*Log(p).ask()["retracted"], *rec.notes(p, "retractions")}
     if r["ok"] and (old := sorted({n.rsplit(".", 1)[-1] for x in r["answers"] for n in x["records"] if by_name.get(n) in gone})):
         r = {"ok": False, "why": f"it rests on {', '.join(old)}, which was retracted"}
@@ -509,6 +510,8 @@ def put(p, a, file, stem, place):
         elif not ch["records"]: print("  ! If the challenge is about results, this shows nothing about them: no source is kept for its data")
     if chal.doubt(kept[full]): print(f"  ! the challenge was {others[full]['certified'] if their else chal.certifier(kept[full])}")
     if their: print(f"  the challenge was {others[full]['certified']}. When you publish this project, the answer is found with it")
+    if a.ai: print(f"  made with an AI: {a.ai}")
+    elif not sys.stdin.isatty(): print("  if an AI helped to make it, say so with --ai NAME, so that readers know")
     print(f"  kept as {place.relative_to(p.root).as_posix()}")
 
 
@@ -587,7 +590,7 @@ def main():
     c.add_argument("--command", dest="command_", help="a program that reads a question on standard input and prints the answer"); c.add_argument("--address", help="an address that speaks the common chat format, ending in /chat/completions")
     c.add_argument("--model", help="which AI it is; records name it"); c.add_argument("--key", metavar="VARIABLE", help="the name of the environment variable that holds your key, never the key")
     c = sub.add_parser("who"); c.add_argument("number", nargs="?"); c.add_argument("--called", metavar="NAME", help="the name people see beside your work"); c.set_defaults(run=who)
-    c = sub.add_parser("find"); c.add_argument("words", nargs="*"); c.add_argument("--published", action="store_true", help="look through what others published"); c.set_defaults(run=find)
+    c = sub.add_parser("find"); c.add_argument("words", nargs="*"); c.add_argument("--published", action="store_true", help="look through what others published"); c.add_argument("--no-ai", action="store_true", help="leave out what its author made with an AI"); c.set_defaults(run=find)
     c = sub.add_parser("use"); c.add_argument("project", nargs="?", metavar="OWNER/NAME"); c.set_defaults(run=use)
     c = sub.add_parser("publish"); c.set_defaults(run=publish)
     c = sub.add_parser("show"); c.add_argument("names", nargs="*"); c.set_defaults(run=show_statement)
@@ -603,6 +606,7 @@ def main():
     c.add_argument("--by", help="with --earlier: who certified it, if not you"); c.add_argument("--evidence", help="with --earlier: where that can be seen, such as a commit")
     c = sub.add_parser("answer"); c.add_argument("challenge"); c.add_argument("file"); c.set_defaults(run=answer)
     c.add_argument("--name", help="what to call the answer in the project; by default, the name of its file")
+    c.add_argument("--ai", metavar="NAME", help="the AI that helped to make it; readers will see it")
     c = sub.add_parser("page"); c.set_defaults(run=page)
     c = sub.add_parser("retract"); c.add_argument("name"); c.add_argument("--reason", required=True); c.set_defaults(run=retract)
     c = sub.add_parser("compare"); c.add_argument("name"); c.set_defaults(run=compare)

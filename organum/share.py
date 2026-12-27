@@ -48,6 +48,10 @@ class Package:
 
     def uses(self): return [Package(base64.b64decode(z)) for z in self.bundle["used"].values()]
 
+    def ais(self): return [one_line(x, 80) for x in self.bundle["declared"].get("ais", [])]
+
+    def helped(self): return f". Its author made it with an AI: {', '.join(self.ais())}" if self.ais() else ""
+
     def by(self): return f"{one_line(self.bundle['called'])} (number {self.number}, GitHub account {self.facts['owner'] if self.facts else 'unknown'})"
 
 
@@ -344,6 +348,11 @@ def publish(p, ask, yes):
           "* You answer for what you publish. What Organum refuses is in the guide, under \"Publish\".\n")
     licence = ask("The licence others may use it under", before["declared"].get("licence") or "CC-BY-4.0")
     said = {"licence": licence, **{k: yes(q) for k, q in ASKED}}
+    from . import trust      # which uses this file
+    known = before["declared"].get("ais") or list(dict.fromkeys([*(a for m in p.modules() for a in trust.helped(p, m)), *(r["read_by"] for r in p.records if r.get("read_by"))]))
+    helped = ask("Did an AI help to make it? Its name, or no. Both are fine, and readers will see it", ", ".join(known) or None)
+    if not helped: raise Problem("nothing was published: name the AI that helped, or say no")
+    said["ais"] = [] if helped.lower() in ("no", "none") else [x.strip() for x in helped.split(",") if x.strip()]
     no = shared(publication={"number": p.submitter, "errors": [], "certificates": [], "intakes": [], "declared": said})["unpublished"]
     if no: raise Problem(f"nothing was published: {no}")
     if not yes(f"Publish it now in {at}"): raise Problem("nothing was published")
@@ -400,7 +409,7 @@ def use(p, at, yes):
     new = [u for u, (_, no) in zip(came.values(), doubts) if no]
     n = notes(p)
     for u in {u.number: u for u in new}.values():
-        print(f"{u.project}, published in {HUB}{u.facts['at']} by {u.by()}\n" + "\n".join(described(u)[:40]) + "\n"
+        print(f"{u.project}, published in {HUB}{u.facts['at']} by {u.by()}{u.helped()}\n" + "\n".join(described(u)[:40]) + "\n"
               + (f"\n! {u.number} is your own number. Say yes only if this GitHub account is yours.\n" if u.number == p.submitter else "")
               + "\nOrganum's check passed on it: Lean accepts every proof. That doesn't show that its records are true.")
         if not yes(f"Use work of {one_line(u.bundle['called'])}, number {u.number}, in this project"): raise Problem("nothing was taken in")
@@ -447,11 +456,11 @@ def leave(p, key):
     for f in (f"Used/{key}.lean", f"used/{key}.data", f"used/{key}.zip"): (p.root / f).unlink(missing_ok=True)
 
 
-def find(words, allowed, person):
+def find(words, allowed, person, no_ai=False):
     """Lines about what is published and matches. A person sees everything that passed; an AI only work of numbers the person allowed,
-    since anybody can write anything in a description."""
+    since anybody can write anything in a description. With `no_ai`, work that its author made with an AI is left out."""
     names, total = search()
-    blocked, out, hidden, passed = blocklist(), [], 0, []
+    blocked, out, hidden, left, passed = blocklist(), [], 0, 0, []
     if blocked is None: raise Problem("the blocklist could not be read, so nothing new is shown. Try again later")
     for at in names:
         try: k = newest(at)
@@ -466,7 +475,9 @@ def find(words, allowed, person):
     for k in passed:
         if not (lines := described(k, words, answers)): continue
         if not person and k.number not in allowed: hidden += 1; continue
-        out += [f"{k.project} by {k.by()}: organum use {k.facts['at']}", *([f"  used by {', '.join(sorted(users[k.key]))}"] if k.key in users else []), *lines[:12], *([f"  and {len(lines) - 12} lines more"] if len(lines) > 12 else [])]
+        if no_ai and k.ais(): left += 1; continue
+        out += [f"{k.project} by {k.by()}: organum use {k.facts['at']}", *([f"  made with an AI: {', '.join(k.ais())}"] if k.ais() else []), *([f"  used by {', '.join(sorted(users[k.key]))}"] if k.key in users else []), *lines[:12], *([f"  and {len(lines) - 12} lines more"] if len(lines) > 12 else [])]
+    if left: out.append(f"{left} more made with an AI, left out")
     if hidden: out.append(f"{hidden} more {'project matches' if hidden == 1 else 'projects match'}, by people whose work isn't used here yet. A person can see them in a terminal: organum find --published")
     if total > len(names): out.append(f"These are from the {len(names)} projects that changed last, of {total}")
     return out or ["nothing published matches"]

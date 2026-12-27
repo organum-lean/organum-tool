@@ -36,9 +36,9 @@ def draft(facts):
 
 
 @functools.lru_cache(maxsize=None)
-def allowed(limits, origins):
-    """Why an answer that rests on these records is refused by a challenge with these limits (Organum/PlatformTrust.lean). Both are JSON."""
-    return says(f'"limits": {limits}, "origins": {origins}')["refusals"]
+def allowed(limits, ais, origins):
+    """Why an answer that these AIs helped to make and that rests on these records is refused by a challenge with these limits (Organum/PlatformTrust.lean). All are JSON."""
+    return says(f'"limits": {limits}, "ais": {ais}, "origins": {origins}')["refusals"]
 
 
 def shared(**question):

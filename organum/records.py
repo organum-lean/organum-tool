@@ -217,11 +217,24 @@ def rowOf{capital(r['name'])} {args} : {shape} :=
   {{ {', '.join(f'{f} := {f}' for f, *_ in fields)} }}"""
 
 
-def fields(columns, rows, given):
-    """For each column its Lean name, its type, whether a cell is empty, and its own name."""
+def before(p, r):
+    """The type each field of a record had when it was last written, and whether a cell could be empty. Other Lean may depend on them."""
+    f = lean_file(p, r)
+    text = f.read_text(encoding="utf-8") if f.is_file() else ""
+    head = text[:text.find(f"\ndef {r['name']} : ")]      # what stands above the data
+    return {m[1]: (m[3], bool(m[2])) for m in re.finditer(r"(?m)(?:^  |\()([^\s:(]+)\s*: (Option )?(Nat|Int|Rat|Bool|String)(?=\)|$)", head)}
+
+
+def fields(columns, rows, given, old={}):
+    """For each column its Lean name, its type, whether a cell is empty, and its own name. A correction that would only make a type
+    narrower (`old` has the ones before it) leaves it as it was, so that what was said about the record keeps its meaning."""
     if set(given) - set(columns): raise Problem(f"no such column: {', '.join(sorted(set(given) - set(columns)))}")
     taken = []
-    return [(field(c, taken), given.get(c) or column_type([x[j] for x in rows]), any(x[j] is None for x in rows), c) for j, c in enumerate(columns)]
+    def typed(j, c):
+        f, now, empty = field(c, taken), column_type([x[j] for x in rows]), any(x[j] is None for x in rows)
+        t, option = old.get(f, (now, False))
+        return f, given.get(c) or (t if (now, t) in (("Nat", "Int"), ("Nat", "Rat"), ("Int", "Rat")) else now), empty or option, c
+    return [typed(j, c) for j, c in enumerate(columns)]
 
 
 def lean_text(p, r, day, draft=False):
@@ -237,7 +250,7 @@ def lean_text(p, r, day, draft=False):
     if r.get("original_sha256") and r["original_sha256"] != original_hash(p, r):
         raise Problem(f"{r['name']}: {(r.get('originals') or [r['file']])[0]} is no longer the file it was entered from. Put it back as it was, or enter the new one under another name")
     if not draft and (why := came_in(p, r)[1]): raise Problem(f"{r['name']}: {why}")
-    fields_ = fields(columns, rows, given)
+    fields_ = fields(columns, rows, given, before(p, r))
     row = capital(r["name"]) + "Row"
     shape = r.get("shape")
     start, between, end = (f"rowOf{capital(r['name'])} ", " ", "") if shape else ("⟨", ", ", "⟩")

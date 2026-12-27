@@ -72,7 +72,7 @@ def failed_modules(p, output):
 def aside(p, challenge):
     """Build the project. Kept answers to this challenge that Lean refuses, after a correction say, make room for a new one:
     they move to the folder `fallen`, and come back if no new answer was accepted (`replaced`)."""
-    def ours(f): return re.search(rf"(?m)^/-! An answer to {re.escape(challenge.rsplit('.', 1)[-1])}\. -/$", f.read_text(encoding="utf-8"))
+    def ours(f): return re.search(rf"(?m)^/-! An answer to {re.escape(challenge.rsplit('.', 1)[-1])}\.(?: Made with .+\.)? -/$", f.read_text(encoding="utf-8"))
     out, mods, told = run(["lake", "build"], p.root), p.modules(), {"moved": [], "replaced": False}
     todo = failed_modules(p, out.stdout + out.stderr) if out.returncode else []
     moves = []

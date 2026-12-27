@@ -108,6 +108,11 @@ with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as d:
     expect("record a second file", tool("record", "data/meter.csv", "--about", "Flow readings", "--from", "instrument", "--detail", "meter 2", "--unseen", cwd=P), 0, "meter is a record")
     lean = (P / "Ponds/Data/Meter.lean").read_text(encoding="utf-8")
     expect("its types", (0, lean), 0, "id       : String", "c_end    : Bool", "flow_L_s : Option Rat", '⟨"007", true, some (-1.5)⟩', '⟨"a \\"b\\"", false, none⟩')
+    (P / "data/meter.csv").write_text('id,end,flow (L/s)\n007,true,-2\n"a ""b""",false,3\n', encoding="utf-8", newline="\n")
+    expect("a correction that makes a type narrower", tool("record", "--unseen", cwd=P), 0, "wrote Ponds/Data/Meter.lean")
+    lean = (P / "Ponds/Data/Meter.lean").read_text(encoding="utf-8")
+    expect("leaves it as it was", (0, lean), 0, "flow_L_s : Option Rat", "some (-2)", "some 3")
+    expect("and nothing is left to write", tool("record", "--unseen", cwd=P), 0)
 
     # plugins: a reader, another program that follows a definition, a command
     original = toml.read_text(encoding="utf-8")
@@ -843,7 +848,7 @@ with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as d:
         subprocess.run(["git", "init", "-q", "--bare", str(H / (at + ".git"))], check=True)
         git("init", "-q", cwd=P); git("remote", "add", "origin", f"https://github.com/{at}.git", cwd=P); commit(P)
         return P
-    YES = "CC-BY-4.0|yes|yes|yes|yes"
+    YES = "CC-BY-4.0|yes|yes|yes|no|yes"
     PATHS = "import sys\nfrom organum import share\nfrom organum.project import Problem\ntry: share.main(sys.argv[1:])\nexcept Problem as e: print(e); sys.exit(1)"
     def signed(raw, at, **other):
         """The file as the last step on GitHub puts it there."""
@@ -914,10 +919,10 @@ theorem writes_short : Short writes := by intro xs; simp [writes]
     expect("the project checks", tool("check", cwd=P), 0)
     commit(P)
     expect("an AI does not publish", there("publish", cwd=P), 1, "only a person publishes")
-    expect("somebody else's data", there("publish", cwd=P, says="CC-BY-4.0|no|yes|yes|yes"), 1, "right to share")
-    expect("records about people", there("publish", cwd=P, says="CC-BY-4.0|yes|no|yes|yes"), 1, "individual person")
-    expect("a closed topic", there("publish", cwd=P, says="CC-BY-4.0|yes|yes|no|yes"), 1, "closed topics")
-    expect("a change of mind", there("publish", cwd=P, says="CC-BY-4.0|yes|yes|yes|no"), 1, "nothing was published")
+    expect("somebody else's data", there("publish", cwd=P, says="CC-BY-4.0|no|yes|yes|no|yes"), 1, "right to share")
+    expect("records about people", there("publish", cwd=P, says="CC-BY-4.0|yes|no|yes|no|yes"), 1, "individual person")
+    expect("a closed topic", there("publish", cwd=P, says="CC-BY-4.0|yes|yes|no|no|yes"), 1, "closed topics")
+    expect("a change of mind", there("publish", cwd=P, says="CC-BY-4.0|yes|yes|yes|no|no"), 1, "nothing was published")
     expect("and nothing was", (len(git("ls-remote", "--tags", str(H / "ann/ponds.git"), cwd=D)), ""), 0)
     expect("published", there("publish", cwd=P, says=YES), 0, "version 1", "public log for good", "number 1111111111", "version 1 is sent")
     expect("Organum's check passes on it", github("ann/ponds", 1), 0)
@@ -976,15 +981,27 @@ end Organum.Rain""")
 
     # work on work on work
     commit(R)
-    expect("Ben publishes too", there("publish", cwd=R, says=YES), 0, "version 1 is sent")
+    expect("whether an AI helped must be said", there("publish", cwd=R, says="CC-BY-4.0|yes|yes|yes||yes"), 1, "name the AI that helped, or say no")
+    expect("Ben publishes too, with an AI's help", there("publish", cwd=R, says="CC-BY-4.0|yes|yes|yes|Robot 5|yes"), 0, "version 1 is sent")
     expect("it passes with Ann's inside", github("ben/rain", 1), 0)
     expect("found with who builds on it", there("find", "--published", cwd=D, says="-"), 0, "used by ben/rain", "challenge Many: find a number of frogs", "answered in ben/rain", f"answers {PONDS}.Many", "challenge Heard")
+    expect("the tag is shown", there("find", "--published", cwd=D, says="-"), 0, "made with an AI: Robot 5")
+    left = there("find", "--published", "--no-ai", cwd=D, says="-")
+    expect("or such work is left out", (left[0] or int("Rain by Ben" in left[1]), left[1]), 0, "Ponds by Ann Lee", "1 more made with an AI, left out")
     S = project("cat", "Snow", "3333333333", "Cat")
     expect("both authors are asked about", there("use", "ben/rain", cwd=S, says="yes|no"), 1, "nothing was taken in")
     expect("and both come in", there("use", "ben/rain", cwd=S, says="yes|yes"), 0, "Rain is in this project")
     edit(S / "Snow/Claims.lean", "import Snow.Data.Counts", f"import Snow.Data.Counts\nimport Used.{RAIN}")
     edit(S / "Snow/Claims.lean", "end Organum.Snow", f"/-- the same. -/\ntheorem again : {PONDS}.mean {PONDS}.frogs < 6 := {RAIN}.below.1\n\nend Organum.Snow")
     expect("a claim on a claim on a record", there("check", cwd=S), 0, "Snow.again: counts (Ponds, by 1111111111)")
+    edit(S / "Snow/Claims.lean", "end Organum.Snow", "/-- a number above six. -/\ndef Over (n : Nat) : Prop := 6 < n\n\n/-- by a person. -/\ndef Over_no_ai : Bool := true\n\nend Organum.Snow")
+    expect("work without an AI is asked for", there("certify", "Over", "--ai", "Robot", cwd=S), 0, "It asks for work without an AI")
+    over = D / "over.lean"
+    over.write_text("theorem answer : Over 7 := by unfold Over; decide\n", encoding="utf-8")
+    expect("an answer with the tag is refused", there("answer", "Over", str(over), "--ai", "Robot 5", cwd=S), 1, "it was made with an AI (Robot 5), and the challenge asks for work without one")
+    expect("one without it isn't", there("answer", "Over", str(over), cwd=S), 0, "accepted", "if an AI helped to make it, say so")
+    over.write_text(f"import Used.{RAIN}\ntheorem answer : Over ({RAIN}.counts.value.length + 7) := by unfold Over; omega\n", encoding="utf-8")
+    expect("nor one that rests on tagged work", there("answer", "Over", str(over), "--name", "more", cwd=S), 1, "counts, which was made with an AI (Robot 5)")
 
     # what the author says later
     tool("retract", "counts", "--reason", "the ear was wrong", cwd=P); tool("check", cwd=P); commit(P)

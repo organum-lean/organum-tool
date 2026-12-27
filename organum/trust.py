@@ -1,7 +1,8 @@
-"""Whose records an answer rests on. A challenge says whom it allows in two definitions beside it, plain lists of texts:
+"""Whose records an answer rests on, and which AI helped. A challenge says what it allows in definitions beside it:
 
   def LivelyPond_people : List String := ["4827105936"]      only records these people entered
   def LivelyPond_sources : List String := ["clinicaltrials.gov"]   only records fetched from these sources
+  def LivelyPond_no_ai : Bool := true      only work for which nobody names an AI
 
 They are part of what a person certifies. This finds the facts; what is refused is Lean's (Organum/PlatformTrust.lean)."""
 import json, re
@@ -10,7 +11,8 @@ from .platform import allowed
 from .project import HERE, Problem
 
 TAG = re.compile(r"[1-9]\d{9}|[a-z][a-z0-9-]*:[A-Za-z0-9][\w.@-]*", re.ASCII)      # an Organum number, or a place and an account there
-ENDS = {"people": "_people", "sources": "_sources"}
+ENDS = {"people": "_people", "sources": "_sources", "noAI": "_no_ai"}
+MADE = re.compile(r"(?m)^/-! An answer to .*?\. Made with (.+)\. -/$")
 
 
 def whose(p, names): return {d["name"]: d for d in p.lean_json(HERE / "Whose.lean", *p.all_modules(), "--", *names)} if names else {}
@@ -22,6 +24,10 @@ def limits(p, index, challenges):
     beside = [(c, k, c + end) for c in challenges for k, end in ENDS.items() if c + end in there]
     read, out = whose(p, [n for *_, n in beside]), {}
     for c, k, n in beside:
+        if k == "noAI":
+            if (given := read.get(n, {}).get("flag")) is None: raise Problem(f"{n} must be true or false")
+            if given: out.setdefault(c, {"people": None, "sources": None})[k] = True
+            continue
         given = read.get(n, {}).get("lists")
         if given is None: raise Problem(f"{n} must be a list of texts, such as [\"4827105936\"]")
         bad = [x for x in given if not (TAG.fullmatch(x) if k == "people" else re.fullmatch(r"[a-z0-9][a-z0-9.-]*\.[a-z]+", x))]
@@ -30,18 +36,33 @@ def limits(p, index, challenges):
     return out
 
 
+def helped(p, module):
+    """The AIs that are said to have helped with an answer, from the line the tool wrote above it."""
+    f = p.modules().get(module)
+    m = f and "Answers" in f.parts and MADE.search(f.read_text(encoding="utf-8"))
+    return [m[1]] if m else []
+
+
+def tagged(p):
+    """What to add behind the name of each answer that an AI is said to have made, by the answer's module."""
+    return {m: f" (made with an AI: {', '.join(ais)})" for m in p.modules() if (ais := helped(p, m))}
+
+
 def origins(p, found):
     """Who entered each record, and where it was fetched, as far as somebody checked it: the tool, for this project's own
     records, and Organum's check, for those in Organum and those that people published. What another file says about itself is no proof."""
     from . import share      # which is above this file
     own, out, theirs = p.modules(), [], share.used(p)
+    readers = {f"Organum.{p.name}.{r['name']}": r["read_by"] for r in p.records if r.get("read_by")}
     for r in found["records"]:
         shared = r["module"] not in own and (p.root / ".lake" / "packages" / "organum" / (r["module"].replace(".", "/") + ".lean")).is_file()
         by = theirs.get((r["module"] or "").removeprefix("Used."))      # only its own number: the account behind it was shown to the person
         known = shared or r["module"] in own and r["submitter"] == p.submitter or by and r["submitter"] == by.number
         route = r["route"] or ""
-        out.append({"record": r["name"].removeprefix("Organum."), "who": r["submitter"] if known else None, "source": route.removeprefix("fetch:") if known and not by and route.startswith("fetch:") else None})
-    return out + [{"record": n.removeprefix("Organum.") + " (made without being entered)", "who": None, "source": None} for n in found["made"]]
+        reader = re.search(r" Read from the original by an AI: (.*?)\.(?: |$)", by.bundle["words"].get(r["name"], "")) if by else None
+        ais = [*by.ais(), *([reader[1]] if reader else [])] if by else [readers[r["name"]]] if r["name"] in readers else []
+        out.append({"ais": list(dict.fromkeys(ais)), "record": r["name"].removeprefix("Organum."), "who": r["submitter"] if known else None, "source": route.removeprefix("fetch:") if known and not by and route.startswith("fetch:") else None})
+    return out + [{"ais": [], "record": n.removeprefix("Organum.") + " (made without being entered)", "who": None, "source": None} for n in found["made"]]
 
 
 def refusals(p, asked):
@@ -50,7 +71,7 @@ def refusals(p, asked):
     found = whose(p, sorted({n for n, _ in asked}))
     out = {}
     for n, l in asked:
-        if why := [named(p, w) for w in allowed(json.dumps(l), json.dumps(origins(p, found[n])))]: out[n] = "; ".join(why)
+        if why := [named(p, w) for w in allowed(json.dumps({"noAI": False, **l}), json.dumps(helped(p, found[n].get("module"))), json.dumps(origins(p, found[n])))]: out[n] = "; ".join(why)
     return out
 
 
@@ -63,6 +84,8 @@ def lines(p, l):
     """What a challenge allows, for a person to read."""
     if not l: return ["It may rest on anybody's records, from any source."]
     out = []
+    if l["people"] is None and l["sources"] is None: out.append("It may rest on anybody's records, from any source.")
     if l["people"] is not None: out.append("It may rest only on records entered by: " + (", ".join(named(p, t) for t in l["people"]) or "nobody"))
     if l["sources"] is not None: out.append("It may rest only on records fetched from: " + (", ".join(l["sources"]) or "nowhere"))
+    if l.get("noAI"): out.append("It asks for work without an AI: what somebody says an AI helped to make doesn't count. Whoever used one and doesn't say so isn't found out")
     return out

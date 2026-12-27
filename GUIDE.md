@@ -381,7 +381,17 @@ def LivelyPond_people : List String := lab
 A **group** is a list like `lab`, which several challenges can use. You can join lists with `++`. To allow only certain public sources, whoever fetched from them,
 add `LivelyPond_sources : List String := ["clinicaltrials.gov"]`. With both, a record must pass both. With neither, anybody's records count.
 
-* The lists are part of what you certify: you are shown them, and if one changes, you certify again. So nobody can pick the people after seeing which ones give the answer they like.
+**Work made with an AI carries a tag, and that is all.** `organum answer NAME file.lean --ai "the AI's name"` keeps it with the answer, a record that
+an AI read names it, and `organum publish` asks whether one helped. Nothing is refused for it. Whoever would rather do without:
+
+* `organum find --published --no-ai` leaves such work out.
+* `def LivelyPond_no_ai : Bool := true` beside a challenge refuses answers with the tag, and answers that rest on work with it.
+
+A missing tag is only the author's word: nobody can see from a proof who wrote it.
+
+What holds for these lists and this switch:
+
+* They are part of what you certify: you are shown them, and if one changes, you certify again. So nobody can pick the people after seeing which ones give the answer they like.
 * An answer that rests on any other record is refused, also when the record is used deep inside somebody else's proof. The refusal names the record and its tag.
 * An AI that needs somebody else's records asks you. If you agree, it adds the tag, and you certify the challenge again.
 
