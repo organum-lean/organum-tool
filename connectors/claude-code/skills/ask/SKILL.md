@@ -10,6 +10,7 @@ Write it as an Organum challenge in this project. The organum skill has the rule
 1. Run `organum find` with the words that matter, and use the records and definitions that are there.
 2. Write one definition that gives a `Prop`, with one or two plain sentences above it that say exactly what the Lean says. Its inputs are what an answer has to provide.
 3. Look for answers that would satisfy the Lean but not the person: an empty list, a division by zero, a missing condition. Add what is needed, and say it in the sentences too.
+   Lean can't tell what words mean: a sentence can say one thing and carry the label of another. If an answer brings text of its own, such as a policy, fix the exact wording where the person gave it, and tell them which words only they can judge.
 4. Run `organum check`.
 5. Tell the person, briefly: what you added that they didn't say, and one answer that it accepts and one that it refuses. Then ask them to type `/organum:certify NAME`, with the real name.
 

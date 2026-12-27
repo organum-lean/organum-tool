@@ -461,6 +461,28 @@ end Organum.Ponds""")
         expect(label, answer("bad", text), 1, "✗ refused", why)
     expect("a refused file is not kept", (len(list((P / "Ponds/Answers").iterdir())), ""), 1)
     expect("an answer in words of its own", answer("own", f'/-- a pond. -/\ndef mine : String := "north"\ntheorem answer : LivelyPond mine := {proof}\n'), 0, "the answer itself defines mine", "/-- a pond. -/", 'def mine : String := "north"')
+    expect("which is no text to read", (0, str("text of its own" in tool("answer", "LivelyPond", file("own", f'def mine : String := "north"\ntheorem answer : LivelyPond mine := {proof}\n'), "--name", "Again", cwd=P)[1])), 0, "False")
+    (P / "Ponds/Answers/Again.lean").unlink()
+    edit(claims, "end Organum.Ponds", """/-- the sentence that must be there. -/
+def rule : String := "No fishing at night."
+
+/-- Write a sign for the pond that starts with our rule. -/
+def Sign (lines : List String) : Prop := lines.head? = some rule
+
+end Organum.Ponds""")
+    tool("certify", "Sign", "--ai", "Robot", cwd=P)
+    def sign(more): return tool("answer", "Sign", file("sign", f'def lines : List String := ["No fishing at night."{more}]\ntheorem answer : Sign lines := by unfold Sign; decide\n'), "--name", "Sign" + str(len(more)), cwd=P)
+    expect("words nobody asked for must be read", sign(', "Except for the owner and friends."'), 0, "accepted", "text of its own", "read the text yourself")
+    expect("words that were asked for need not", (0, str("text of its own" in sign("")[1])), 0, "False")
+    for f in (P / "Ponds/Answers").glob("Sign*.lean"): f.unlink()
+    (P / "challenges/Sign.json").unlink(missing_ok=True)
+    edit(claims, """/-- the sentence that must be there. -/
+def rule : String := "No fishing at night."
+
+/-- Write a sign for the pond that starts with our rule. -/
+def Sign (lines : List String) : Prop := lines.head? = some rule
+
+""", "")
     expect("Organum would take them", push(cwd=P), 1, "files changed since the last check")
     expect("checked", tool("check", cwd=P), 0, "Answers.Own.answer")
     expect("Organum would take them", push(cwd=P), 0, "Organum's checks pass")

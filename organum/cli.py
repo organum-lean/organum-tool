@@ -649,6 +649,9 @@ def put(p, a, file, stem, place):
     for x in r["answers"]:
         print(f"✓ accepted: {chal.said(p, x['says'])}")
         if x["defined"]: print(f"  ! the answer itself defines {', '.join(n.rsplit('.', 1)[-1] for n in x['defined'])}. Read what that means:\n\n{chal.sources(p, index, x['defined'])}\n")
+        if chal.to_read(p, index, ch, x):
+            print("  ! It has text of its own, and Lean doesn't know what words mean. It checked only what the challenge asks about them.\n"
+                  "    An exception or a promise can hide there, so read the text yourself before you use it.")
         print(f"  rests on: {', '.join(whose(n) for n in x['records']) or 'no record'}")
         if not ch["records"] and x["about"]: print("  measured: this is true of what was recorded there. It isn't proved for other cases")
         elif not ch["records"]: print("  ! If the challenge is about results, this shows nothing about them: no source is kept for its data")

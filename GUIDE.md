@@ -375,6 +375,9 @@ The tool calls it **measured**, here, in the check and on the page. It is true o
 nothing certain about other cases. Say in the record's description which method was tried, with its version, and how the
 cases were chosen. Lean can't check those. An answer whose data is typed in is marked as resting on no record.
 
+**Lean doesn't know what words mean.** An answer can bring text of its own, such as a policy whose sentences carry labels: "without severance, except where the law
+requires it" can be labelled as no severance, and Lean accepts it. The tool then says that you have to read the text. To rule it out, put the exact sentences you want in the challenge, and ask that anything else is named as an addition.
+
 **Only a person certifies.** The command wants somebody typing in a terminal. An AI that certifies gives its name with
 `--ai NAME`, and the check, the page and every answer then say that no person did. The tool can't tell when
 an AI pretends to be you.

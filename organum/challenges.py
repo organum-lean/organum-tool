@@ -73,6 +73,16 @@ def sources(p, index, names):
     return "\n\n".join("  " + t.replace("\n", "\n  ") for t in lean_text(p, index, {"name": None, "meaning": set(names), "records": []}))
 
 
+TEXT = re.compile(r'"((?:[^"\\]|\\.)*)"', re.S)
+
+
+def to_read(p, index, ch, x):
+    """Whether an answer brings text of its own, of several words, that the challenge doesn't hold word for word. No proof says what such text means."""
+    lean = lambda t: re.sub(r"/-.*?-/", "", t, flags=re.S)
+    asked = {*TEXT.findall(lean(sources(p, index, ch["meaning"])))}
+    return any(len(t.split()) > 2 and t not in asked for t in TEXT.findall(lean(x["says"] + "\n" + sources(p, index, x["defined"]))))
+
+
 def others_words(p, index, ch):
     """The definitions of other people that a challenge uses, in their authors' words."""
     from . import share      # which is above this file

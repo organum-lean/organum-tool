@@ -28,6 +28,7 @@ Write one definition, last in the file, inside `namespace Organum.{name}`:
 - Above it, one or two plain sentences say exactly what the Lean asks for, no more and no less.
 - Use the records and definitions of the project where they fit. Before the last definition, add only those it needs.
 - Look for answers that would meet the Lean but not the wish: an empty list, a division by zero, a missing condition. Close those holes, and say so in the sentences too.
+- Lean can't tell what words mean. If an answer brings text of its own, such as a letter or a policy, ask for as much of its exact wording as the wish fixes, and say under DECIDED which words only a person can judge.
 - Don't answer it, and prove nothing.
 
 Reply with the whole file in one ```lean block. After it, list under the line DECIDED, in plain words for somebody who reads no Lean, each thing that you decided and they didn't say: one short line each, starting with "- ".
