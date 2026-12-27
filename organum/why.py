@@ -62,9 +62,12 @@ def short(s, n=300):
     return s if len(s) <= n else s[:n] + " ..."
 
 
+SLOW = "on texts `trim`, `trimAscii`, `splitOn` and `contains`, on lists `mergeSort`"
+
+
 def words(name, place, a):
     if a is None: return f"{name} ({place}): `decide` cannot settle this. Lean must be able to compute it."
     sides = "".join(f"\n    {short(e)} is {short(v)}" for e, v in a["sides"])
     if a["truth"] == "false": return f"{name} is false ({place}). It says:\n    {short(a['says'])}" + (f"\n  but{sides}" if sides else "")
-    if a["truth"] == "true": return f"{name} is true when run, but too large for Lean to prove by `decide` ({place}). Split it into smaller claims, or prove it another way."
+    if a["truth"] == "true": return f"{name} is true when run, but too large for Lean to prove by `decide` ({place}). Some functions can't be computed inside a proof: {SLOW}. Use others, split it into smaller claims, or prove it another way."
     return f"{name} ({place}): `decide` cannot compute this:\n    {short(a['says'])}{sides}"

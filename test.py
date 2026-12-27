@@ -410,7 +410,7 @@ end Organum.Ponds""")
             ("another challenge with the same name", 'def LivelyPond (_ : String) : Prop := True\ntheorem answer : LivelyPond "south" := trivial\n', "no theorem in it states the challenge")]:
         expect(label, answer("bad", text), 1, "✗ refused", why)
     expect("a refused file is not kept", (len(list((P / "Ponds/Answers").iterdir())), ""), 1)
-    expect("an answer in words of its own", answer("own", f'/-- a pond. -/\ndef mine : String := "north"\ntheorem answer : LivelyPond mine := {proof}\n'), 0, "the answer itself defines mine")
+    expect("an answer in words of its own", answer("own", f'/-- a pond. -/\ndef mine : String := "north"\ntheorem answer : LivelyPond mine := {proof}\n'), 0, "the answer itself defines mine", "/-- a pond. -/", 'def mine : String := "north"')
     expect("Organum would take them", push(cwd=P), 1, "files changed since the last check")
     expect("checked", tool("check", cwd=P), 0, "Answers.Own.answer")
     expect("Organum would take them", push(cwd=P), 0, "Organum's checks pass")
@@ -1141,6 +1141,11 @@ says = sorted(D.glob("say*"))[0]; print(says.read_text(encoding="utf-8")); says.
     expect("without what an AI made", tool("find", "lively", "--here", "--no-ai", cwd=P), 0, "challenge Ponds.Lively", "1 made with an AI, left out")
     for old, now in [("retract", "organum withdraw NAME --wrong"), ("push", "organum publish"), ("who", "organum show me")]: expect(f"the old word {old}", tool(old, "x", cwd=P), 1, f"`{old}` has another name now", now)
     expect("an old option", tool("find", "--published", "x", cwd=P), 1, "there is no --published any more")
+    edit(P / "Ponds/Asked/Lively.lean", "end Organum.Ponds", "/-- new. -/\ndef fresh : Nat := 1\n\nend Organum.Ponds")
+    expect("what the last check didn't see yet", tool("show", "fresh", cwd=P), 0, "No such statement here", "older than your newest changes. Run `organum check`")
+    toml = P / "organum.toml"
+    edit(toml, 'submitter = "1111111111"', 'submitter = ""')
+    expect("nobody's records", tool("record", "--unseen", cwd=P), 1, "say who you are")
     expect("no window yet", tool("open", cwd=P), 1, "the window isn't there yet")
     del os.environ["ORGANUM_AI"], os.environ["ORGANUM_ME"]
 
