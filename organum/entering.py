@@ -132,8 +132,8 @@ def bring(p, a, ask):
     away = is_address(a.file)
     if away: public(a.file)
     if a.typed and (a.file or a.ask or a.made_by): raise Problem("--typed is for rows you type yourself, so it takes no file and no program")
-    if a.ask and (a.made_by or a.read_by): raise Problem("--ask has your AI read the file. Leave out --made-by and --read-by")
-    if a.read_by is not None and not (a.read_by.strip() and a.originals): raise Problem("--read-by names the AI that read the table, and --originals the file it read")
+    if a.ask and a.made_by: raise Problem("--ask has your AI read the file. Leave out --made-by")
+    if a.read_by is not None and not (a.read_by.strip() and a.originals): raise Problem("--ai names the AI that read the table, and --originals the file it read. To have an AI read it now, say with --ask what to look for")
     if not away and a.file and not Path(a.file).is_file() and not (a.made_by and inside(p, a.file)): raise Problem(f"no file {a.file}")
     stem = Path(urllib.parse.unquote(urllib.parse.urlsplit(a.file).path)).stem if away else Path(a.file).stem if a.file else ""
     name = ask(a.name, "A short name for it, one word") if a.typed else a.name or re.sub(r"\W+", "_", stem, flags=re.ASCII).strip("_")

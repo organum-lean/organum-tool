@@ -17,7 +17,7 @@ def read():
 
 
 def keep(number, called):
-    write(settings(), "# Who you are in Organum. Keep the number: on another computer, `organum who NUMBER --called NAME` uses it there too.\n"
+    write(settings(), "# Who you are in Organum. Keep the number: on another computer, `organum set number NUMBER` uses it there too.\n"
           f"number = {json.dumps(number)}\ncalled = {json.dumps(called, ensure_ascii=False)}\n")
     return number, called
 

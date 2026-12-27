@@ -15,6 +15,7 @@ HUB = "https://github.com/"
 WORKFLOW = HUB + "organum-lean/organum-tool/.github/workflows/check-and-attest.yml"
 CHECKS = [f"{WORKFLOW}@{c}" for c in ("e3a050faec8400924c9cebe62d86657e23273839",)]
 BLOCKLIST = "https://raw.githubusercontent.com/organum-lean/organum-tool/main/blocklist.txt"
+OURS = "organum-lean"      # the account of Organum's own projects
 LARGEST = 100 * 2**20      # bytes, of a published file once unpacked
 FORMAT, TAG = 1, "organum-"
 KEY = re.compile(r"([A-Z]\w*)_([1-9]\d{9})", re.ASCII)
@@ -332,7 +333,7 @@ def git(p, *a):
 def publish(p, ask, yes):
     """Ask what the author must say, then send this version to their own repository, where Organum's check runs. `ask` puts a question,
     `yes` one that is answered with yes."""
-    if not KEY.fullmatch(f"{p.name}_{p.submitter}"): raise Problem("organum.toml: `submitter` must be a number in Organum. `organum who` shows yours")
+    if not KEY.fullmatch(f"{p.name}_{p.submitter}"): raise Problem("organum.toml: `submitter` must be a number in Organum. `organum show me` shows yours")
     at = repository(p)
     written = {"publication.json", ".github/workflows/publish.yml"}
     status = [l[3:].strip('"') for l in git(p, "status", "--porcelain", "-uall").splitlines()]
@@ -386,7 +387,7 @@ def described(k, words=(), answers=None):
 def use(p, at, yes):
     """Take the newest version of somebody's project in, after the person agreed to use work of that number."""
     m = re.fullmatch(rf"(?:{re.escape(HUB)})?([\w.-]+/[\w.-]+?)(?:\.git)?/?", at)
-    if not m: raise Problem("say whose project: organum use OWNER/NAME, as in its address on GitHub. `organum find --published` lists some")
+    if not m: raise Problem("say whose project: organum use OWNER/PROJECT, as in its address on GitHub. `organum find` lists some")
     k = newest(m[1])
     if not k: raise Problem(f"{m[1]} has not published anything that passed Organum's check")
     came = {k.key: k}
@@ -432,7 +433,7 @@ def build_used(p, keys):
 def refresh(p):
     """Ask again about everything in use: whether it is still there, what its author says is wrong now, and whether there is a newer version."""
     out, here, n = heed(p), used(p), notes(p)
-    if not here: return ["This project uses nobody else's work. `organum find --published` shows what there is"]
+    if not here: return ["This project uses nobody else's work. `organum find` shows what there is"]
     for key, k in here.items():
         at, news = k.facts["at"], {x: v for x, v in n["news"].get(key, {}).items() if x != "gone"}
         now = None if news.get("blocked") or versions(at) is None else newest(at)
@@ -448,17 +449,51 @@ def refresh(p):
 
 
 def leave(p, key):
-    """Take somebody's work out of the project again."""
+    """Take somebody's work out of the project again, by OWNER/PROJECT or by its name here. Returns the latter."""
     here = used(p)
+    key = next((k.key for k in here.values() if k.facts["at"].lower() == key.lower()), key)
     if key not in here: raise Problem(f"this project doesn't use {key}. It uses: {', '.join(here) or 'nobody else'}")
     if by := [k.key for k in here.values() if key in k.bundle["used"]]: raise Problem(f"{', '.join(by)} needs it")
     if at := [f.relative_to(p.root).as_posix() for f in p.modules().values() if re.search(rf"(?m)^import Used\.{key}\s*$", f.read_text(encoding="utf-8"))]: raise Problem(f"{', '.join(at)} imports it. Take that out first")
     for f in (f"Used/{key}.lean", f"used/{key}.data", f"used/{key}.zip"): (p.root / f).unlink(missing_ok=True)
+    return key
 
 
-def find(words, allowed, person, no_ai=False):
+def opened_copy(at, mine, yes):
+    """Somebody's project as it was when it passed the check, as a folder of one's own. Unlike `use`, this brings their files, which can run here."""
+    m = re.fullmatch(rf"(?:{re.escape(HUB)})?([\w.-]+/[\w.-]+?)(?:\.git)?/?", at)
+    if not m: raise Problem("say whose project: organum open OWNER/PROJECT, as in its address on GitHub")
+    k = newest(m[1])
+    if not k: raise Problem(f"{m[1]} has not published anything that passed Organum's check")
+    if (blocked := blocklist()) is None: raise Problem("the blocklist could not be read, so nothing was opened. Try again later")
+    if doubt := shared(policy={"checks": CHECKS, "blocked": blocked, "accounts": [], "allowed": []}, offers=[k.offer()])["unused"][0][0]: raise Problem(f"{m[1]} can't be opened: {doubt}")
+    root = Path(k.project)
+    if root.exists(): raise Problem(f"{root} exists here already. Go to another folder, or move it away")
+    if (k.facts["owner"] or "").lower() != OURS:
+        print(f"{k.project}, published in {HUB}{k.facts['at']} by {k.by()}{k.helped()}\n\n! Organum's check passed on its proofs. It doesn't look at whether its files are safe to run, and `organum check` runs them on this computer.\n"
+              f"  To build on its results without running anything of theirs, take it into a project of yours: organum use {k.facts['at']}")
+        if not yes(f"Open it, and trust {one_line(k.bundle['called'])} with that"): raise Problem("nothing was opened")
+    number, called = mine()
+    out = run(["git", "-c", "core.autocrlf=false", "clone", "-q", "--no-checkout", "-o", "source", HUB + k.facts["at"], str(root)], Path.cwd(), env={**os.environ, "GIT_TERMINAL_PROMPT": "0"})
+    if out.returncode: raise Problem("could not copy it: " + out.stderr.strip()[-300:])
+    out = run(["git", "-c", "core.autocrlf=false", "checkout", "-q", "-B", "main", k.facts["commit"]], root)
+    if out.returncode: raise Problem(f"could not copy the version that passed ({k.facts['commit'][:10]}): " + out.stderr.strip()[-300:])
+    toml = root / "organum.toml"
+    if not toml.is_file(): raise Problem(f"{m[1]} has no organum.toml at its top, so it can't be opened as a project")
+    top, *parts = re.split(r"(?m)^(?=\[)", toml.read_text(encoding="utf-8"))
+    top = re.sub(r"(?m)^(submitter|called)\s*=.*\n", "", top).rstrip() + f"\nsubmitter = {json.dumps(number)}\ncalled = {json.dumps(called, ensure_ascii=False)}\n\n"
+    theirs = f'{json.dumps(k.number)} = {json.dumps(one_line(k.bundle["called"], 80), ensure_ascii=False)}\n'
+    parts = [x.replace("[[records]]", f'[[records]]\nsubmitter = "{k.number}"', 1) if x.startswith("[[records]]") and not re.search(r"(?m)^submitter\s*=", x) else
+             x.replace("[people]\n", "[people]\n" + theirs, 1) if x.startswith("[people]\n") else x for x in parts]
+    if not any(x.startswith("[people]\n") for x in parts): parts.append(("" if not parts or parts[-1].endswith("\n\n") else "\n") + "[people]\n" + theirs)
+    write(toml, top + "".join(parts))
+    (root / "publication.json").unlink(missing_ok=True)      # what its author declared, which is not yours to say
+    return root
+
+
+def find(words, allowed, person, no_ai=False, own=None):
     """Lines about what is published and matches. A person sees everything that passed; an AI only work of numbers the person allowed,
-    since anybody can write anything in a description. With `no_ai`, work that its author made with an AI is left out."""
+    since anybody can write anything in a description. With `no_ai`, work that its author made with an AI is left out. `own` is a number whose work isn't shown."""
     names, total = search()
     blocked, out, hidden, left, passed = blocklist(), [], 0, 0, []
     if blocked is None: raise Problem("the blocklist could not be read, so nothing new is shown. Try again later")
@@ -473,12 +508,12 @@ def find(words, allowed, person, no_ai=False):
             if d.get("states"): answers.setdefault(d["states"], set()).add(k.facts["at"])
         for u in k.bundle["used"]: users.setdefault(u, set()).add(k.facts["at"])
     for k in passed:
-        if not (lines := described(k, words, answers)): continue
+        if k.number == own or not (lines := described(k, words, answers)): continue
         if not person and k.number not in allowed: hidden += 1; continue
         if no_ai and k.ais(): left += 1; continue
         out += [f"{k.project} by {k.by()}: organum use {k.facts['at']}", *([f"  made with an AI: {', '.join(k.ais())}"] if k.ais() else []), *([f"  used by {', '.join(sorted(users[k.key]))}"] if k.key in users else []), *lines[:12], *([f"  and {len(lines) - 12} lines more"] if len(lines) > 12 else [])]
     if left: out.append(f"{left} more made with an AI, left out")
-    if hidden: out.append(f"{hidden} more {'project matches' if hidden == 1 else 'projects match'}, by people whose work isn't used here yet. A person can see them in a terminal: organum find --published")
+    if hidden: out.append(f"{hidden} more {'project matches' if hidden == 1 else 'projects match'}, by people whose work isn't used here yet. A person can see them in a terminal: organum find")
     if total > len(names): out.append(f"These are from the {len(names)} projects that changed last, of {total}")
     return out or ["nothing published matches"]
 

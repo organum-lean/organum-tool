@@ -27,7 +27,7 @@ TO_FLAT = f"A small program of yours can make the table: it gets the file's path
 
 
 def no_table(kind):
-    return (f"{kind or 'this kind of file'} is not a table. Use .csv, .tsv, .json or .jsonl. For a paper or a picture, your AI can read it: --ask \"what to look for\" (`organum ai` connects one). "
+    return (f"{kind or 'this kind of file'} is not a table. Use .csv, .tsv, .json or .jsonl. For a paper or a picture, your AI can read it: --ask \"what to look for\" (`organum set ai` connects one). "
             f"A program of yours can too: {TO_TABLE}. For every such file, name it under [read] in organum.toml")
 
 
@@ -288,7 +288,7 @@ def {r['name']} : Record (List {shape or row}) :=
   {{ value :=
    {value},
     intake := {{ source := "sha256:{digest}", entered := "{day}",
-                route := {literal(fetched or route, 'String', '')}, submitter := "{p.submitter}" }} }}
+                route := {literal(fetched or route, 'String', '')}, submitter := "{r.get('submitter') or p.submitter}" }} }}
 
 end Organum.{p.name}
 """

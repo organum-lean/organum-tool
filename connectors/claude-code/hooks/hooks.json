@@ -1,7 +1,7 @@
 {
   "hooks": {
     "UserPromptExpansion": [
-      { "matcher": "organum:certify|organum:enter", "hooks": [
+      { "matcher": "organum:certify|organum:record", "hooks": [
         { "type": "command", "command": "organum-claude", "args": [], "timeout": 1800, "onFailure": "block", "statusMessage": "Reading the project" } ] }
     ],
     "PreToolUse": [
