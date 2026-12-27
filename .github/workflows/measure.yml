@@ -3,7 +3,7 @@ on: {push: {branches: [claude/measure-mathlib]}}
 permissions: {contents: read}
 jobs:
   real:
-    strategy: {fail-fast: false, matrix: {os: [ubuntu-latest, windows-latest]}}
+    strategy: {fail-fast: false, matrix: {os: [ubuntu-latest]}}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 90
     defaults: {run: {shell: bash}}
