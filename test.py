@@ -251,8 +251,8 @@ data = "frogs"
     tool("record", "--unseen", cwd=Path(d) / "Rain")
     toml, stated = R / "organum.toml", R / "Rain/Stated.lean"
     write = lambda f, t: ((R / f).parent.mkdir(parents=True, exist_ok=True), (R / f).write_text(t, encoding="utf-8", newline="\n"))
-    git = lambda *a: subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@example.com", *a], cwd=R, check=True, capture_output=True)
-    git("init", "-q"); git("add", "."); git("commit", "-qm", "start")
+    paper_git = lambda *a: subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@example.com", *a], cwd=R, check=True, capture_output=True)
+    paper_git("init", "-q"); paper_git("add", "."); paper_git("commit", "-qm", "start")
     write("Rain/Stated.lean", """import Organum.Core
 
 /-! What the paper claims, before any result. -/
@@ -338,7 +338,7 @@ end Organum.Rain""")
     expect("a frozen claim that changed", tool("check", cwd=R), 1, "Visits changed since version 1 was frozen")
     expect("a new version needs a reason", tool("freeze", "Visits", "--results", "unseen", cwd=R), 1, "why it changed")
     expect("version 2", tool("freeze", "Visits", "--results", "unseen", "--note", "says what is counted", cwd=R), 0, "version 2")
-    git("add", "."); git("commit", "-qm", "frozen")
+    paper_git("add", "."); paper_git("commit", "-qm", "frozen")
     kept = R / "claims/WetHelps.v1.json"
     original = kept.read_text(encoding="utf-8")
     kept.write_text(original.replace("unseen", "seen"), encoding="utf-8", newline="\n")
@@ -378,7 +378,7 @@ end Organum.Rain
     paper = '\n[paper]\ntext = ["paper/*.tex"]\nsentences = "paper/sentences.txt"\n'
     toml.write_text(toml.read_text(encoding="utf-8") + paper, encoding="utf-8", newline="\n")
     expect("the answered paper checks", tool("check", cwd=R), 0, "3 sentences say", "before its results; HOLDS on visits", "reported 4 on visits")
-    git("add", "."); git("commit", "-qm", "results")
+    paper_git("add", "."); paper_git("commit", "-qm", "results")
     expect("the page", tool("show", "page", cwd=R), 0, "page.html")
     page = (R / ".organum/page.html").read_text(encoding="utf-8")
     expect("it says", (0, page), 0, "tester/rain/wet", "Rests on the records visits.", "In Git since", "not pushed yet", "It said: k visits were made.", "Leaves out: how long", "Words these claims define", "We heard 14 frogs")
