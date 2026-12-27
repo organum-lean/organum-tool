@@ -22,8 +22,11 @@ jobs:
           build: false
           lake-package-directory: organum/core      # only to install the Lean version named there
       - run: npm install -g @anthropic-ai/claude-code      # to try the plugin in it
+      - run: git clone --depth 1 https://github.com/organum-lean/claude-connector ../claude-connector
       - run: pip install .
       - run: python test.py
+        env:
+          CONNECTOR: ../claude-connector
 
   newcomer:      # a computer without Lean or uv, set up with one line and then used once
     strategy:
