@@ -12,7 +12,7 @@ from .project import HERE, Problem
 
 TAG = re.compile(r"[1-9]\d{9}|[a-z][a-z0-9-]*:[A-Za-z0-9][\w.@-]*", re.ASCII)      # an Organum number, or a place and an account there
 ENDS = {"people": "_people", "sources": "_sources", "noAI": "_no_ai"}
-MADE = re.compile(r"(?m)^/-! An answer to .*?\. Made with (.+)\. -/$")
+MADE = {"Answers": re.compile(r"(?m)^/-! An answer to .*?\. Made with (.+)\. -/$"), "Asked": re.compile(r"(?m)^Written with (.+)\. -/$")}
 
 
 def whose(p, names): return {d["name"]: d for d in p.lean_json(HERE / "Whose.lean", *p.all_modules(), "--", *names)} if names else {}
@@ -31,16 +31,21 @@ def limits(p, index, challenges):
         given = read.get(n, {}).get("lists")
         if given is None: raise Problem(f"{n} must be a list of texts, such as [\"4827105936\"]")
         bad = [x for x in given if not (TAG.fullmatch(x) if k == "people" else re.fullmatch(r"[a-z0-9][a-z0-9.-]*\.[a-z]+", x))]
-        if bad: raise Problem(f"{n}: {bad[0]!r} is not " + ("somebody's number, such as 4827105936. It stands in each of their records, and `organum who` shows yours" if k == "people" else "a source's address without https://, such as clinicaltrials.gov"))
+        if bad: raise Problem(f"{n}: {bad[0]!r} is not " + ("somebody's number, such as 4827105936. It stands in each of their records, and `organum show me` shows yours" if k == "people" else "a source's address without https://, such as clinicaltrials.gov"))
         out.setdefault(c, {"people": None, "sources": None})[k] = given
     return out
 
 
 def helped(p, module):
-    """The AIs that are said to have helped with an answer, from the line the tool wrote above it."""
+    """The AIs that are said to have helped with an answer, or to have written a challenge, from the line the tool wrote above it."""
     f = p.modules().get(module)
-    m = f and "Answers" in f.parts and MADE.search(f.read_text(encoding="utf-8"))
+    m = f and f.parent.name in MADE and MADE[f.parent.name].search(f.read_text(encoding="utf-8"))
     return [m[1]] if m else []
+
+
+def by_ai(p):
+    """What an AI is said to have made in this project: the names of records, and what the names in its answers start with."""
+    return [f"Organum.{p.name}.{r['name']}" for r in p.records if r.get("read_by")] + [f"Organum.{p.name}.Answers.{m.rsplit('.', 1)[-1]}." for m in tagged(p)]
 
 
 def tagged(p):
@@ -53,11 +58,12 @@ def origins(p, found):
     records, and Organum's check, for those in Organum and those that people published. What another file says about itself is no proof."""
     from . import share      # which is above this file
     own, out, theirs = p.modules(), [], share.used(p)
+    entered = {f"Organum.{p.name}.{r['name']}": r["submitter"] for r in p.records if r.get("submitter")}      # in a project that was opened; it can't be published as one's own
     readers = {f"Organum.{p.name}.{r['name']}": r["read_by"] for r in p.records if r.get("read_by")}
     for r in found["records"]:
         shared = r["module"] not in own and (p.root / ".lake" / "packages" / "organum" / (r["module"].replace(".", "/") + ".lean")).is_file()
         by = theirs.get((r["module"] or "").removeprefix("Used."))      # only its own number: the account behind it was shown to the person
-        known = shared or r["module"] in own and r["submitter"] == p.submitter or by and r["submitter"] == by.number
+        known = shared or r["module"] in own and r["submitter"] in (p.submitter, entered.get(r["name"])) or by and r["submitter"] == by.number
         route = r["route"] or ""
         reader = re.search(r" Read from the original by an AI: (.*?)\.(?: |$)", by.bundle["words"].get(r["name"], "")) if by else None
         ais = [*by.ais(), *([reader[1]] if reader else [])] if by else [readers[r["name"]]] if r["name"] in readers else []

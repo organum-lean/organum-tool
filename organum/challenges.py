@@ -215,6 +215,20 @@ def wrapped(p, text, stem, module, title, ai=None):
     return "\n".join([*ls[:last], *more, *ls[last:], *(["", f"end {space}"] if space else [])]) + "\n", last, len(more)
 
 
+def spaced(text, space):
+    """The file with this namespace around all but its imports."""
+    ls = text.rstrip().splitlines()
+    last = max((i for i, l in enumerate(ls, 1) if re.match(r"import\s", l)), default=0)
+    return "\n".join([*ls[:last], "", f"namespace {space}", "", *ls[last:], "", f"end {space}"]) + "\n"
+
+
+def headed(text, head):
+    """The file with a note under its imports."""
+    ls = text.splitlines()
+    last = max((i for i, l in enumerate(ls, 1) if re.match(r"import\s", l)), default=0)
+    return "\n".join([*ls[:last], "", head, *ls[last:]]) + "\n"
+
+
 def described(text, answers, title):
     """The same text, with words above each answer that has none, since Organum wants them."""
     ls = text.splitlines()

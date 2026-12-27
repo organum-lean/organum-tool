@@ -12,8 +12,8 @@ from .project import Problem, write
 LARGEST = 20_000_000      # bytes of one file sent with a question
 WAIT = 900                # seconds for an answer
 HOW = ("To connect one, give a command on your computer, or an address and a key:\n"
-       "  organum ai add mine --command \"PROGRAM\" --model \"which AI it is\"\n"
-       "  organum ai add mine --address https://.../chat/completions --model MODEL --key NAME_OF_THE_VARIABLE")
+       "  organum set ai mine --command \"PROGRAM\" --model \"which AI it is\"\n"
+       "  organum set ai mine --address https://.../chat/completions --model MODEL --key NAME_OF_THE_VARIABLE")
 
 
 def settings(): return Path(os.environ.get("ORGANUM_AI") or Path.home() / ".organum" / "ai.toml")

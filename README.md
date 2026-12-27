@@ -78,13 +78,13 @@ from there, at the commit named in `organum/core/lakefile.toml`:
   Proved: what is used is the very file that Organum's own check passed, from somebody you allowed; nothing has a check mark while a record it rests on is wrong, withdrawn or gone;
   an owner's deletion never takes away what somebody else's work rests on, in a shared library.
 * `scripts/Entries.lean` reads what your files declare, and which records each claim rests on.
-* `scripts/check.py` is what `organum push` runs, from Organum's latest version.
+* `scripts/check.py` has Organum's rules for the text of an answer.
 
 Proved in the platform's rules:
 
 * an action adds one step to the log and changes no earlier one;
-* no step of the log is published without a push, and no later step hides it again;
-* a push is of exactly the files last checked, and that check passed;
+* no step of the log becomes public unless its author publishes it, and no later step hides it again;
+* what is published is exactly the files last checked, and that check passed;
 * a published record that its author retracted has its retraction public too;
 * a retraction reaches every standing claim that rests on the record.
 
@@ -93,8 +93,7 @@ are kept as files in the project, and for the third Lean's kernel decides (`orga
 
 Not proved, and so trusted: the Python around it, which reads files, hashes them, keeps the log in
 `.organum/log.jsonl`, runs Lean and Git, and prints; Lean's compiler; and your disk, since you can edit
-your own log before you push.
+your own log before you publish.
 
-The log is yours. It stays on your machine and out of Git. A push publishes your files and nothing from
-the log, unless you pick steps with `--show 3,5` or `--show all`. The one exception: if you retracted a
-record you publish, readers are told.
+The log is yours. It stays on your machine and out of Git. `organum publish` publishes your files and nothing from
+the log. If you marked a record as wrong, readers are told.

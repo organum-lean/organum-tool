@@ -1,5 +1,5 @@
 ---
-name: challenge
+name: ask
 description: Turn what the person wants into an Organum challenge in Lean, ready for them to certify.
 argument-hint: what you want, in your own words
 ---

@@ -1,9 +1,11 @@
 """Puts a checked project into Organum's own form (one flat file per module, records named by hash) in a
-copy of Organum, and runs Organum's own checks on it there. Nothing leaves the machine."""
+copy of Organum, and runs Organum's own checks on it there. Nothing leaves the machine.
+
+The shared library isn't open yet, so no command does this: python -m organum.push [--show 3,5|all]"""
 import contextlib, datetime, importlib.util, io, json, os, re, shutil, stat, subprocess, sys
 from types import SimpleNamespace
 
-from .platform import organum
+from .platform import Log, describe, files_hash, organum
 from .project import Problem, build, run, write
 
 REASON = "reason-given-for-retraction-"
@@ -146,3 +148,43 @@ def name_records(box, names, log):
         if given and log in texts: write(log, texts[log] + "\n/-! The names of the records here:\n\n" + "\n".join(given) + "\n-/\n")
     finally:
         os.chdir(here)
+
+
+def main(show=""):
+    from . import page, share
+    from .project import Project, find_lean
+    from .template import example
+    find_lean()
+    p = Project()
+    log = Log(p)
+    n, public = len(log.steps), set(log.ask()["published"])
+    acts = [next(iter(s["did"].items())) for s in log.steps]
+    used = next((v["records"] for k, v in reversed(acts) if k == "check"), [])
+    out = {*used, *(i for k, v in acts if k == "publish" for i in v["records"])}      # records public after this push
+    told = {i for i, (k, v) in enumerate(acts) if k == "retract" and v["id"] in out}
+    picked = set(range(n)) if show == "all" else {int(x) for x in re.findall(r"\d+", show or "")}
+    shown = sorted((picked | told) - public)
+    answer = log.ask({"publish": {"files": files_hash(p), "records": used, "shown": shown}})      # nothing is kept
+    if example(p): raise Problem("the frog example of a new project is still here, and it isn't your work. Take it out with `organum withdraw --example`, then `organum check`")
+    if p.mathlib: raise Problem("this project uses Mathlib, and Organum's own repository takes only work on plain Lean. `organum publish` can")
+    if share.used(p): raise Problem("this project uses what others published, and Organum's own repository can't take that yet. `organum publish` can")
+    print("Preparing a push and running Organum's own checks on it ...", flush=True)
+    where = {r["id"]: r["name"] for r in (json.loads(p.last_check.read_text(encoding="utf-8"))["records"] if p.last_check.is_file() else [])}
+    wrong = [(where[v["id"]], v["reason"]) for i, (k, v) in enumerate(acts) if i in told and v["id"] in where]
+    box, names, errors = prepare(p, answer["lean"] if shown else "", n, wrong)
+    if errors:
+        print(f"✗ Organum would refuse it ({len(errors)} problems):\n" + "\n".join("  " + e for e in errors[:30]))
+        return 1
+    print(f"✓ Organum's checks pass. A push would publish {len(names)} files:")
+    for f, source in list(names.items())[:12]: print(f"  {source}")
+    if len(names) > 12: print(f"  and {len(names) - 12} more")
+    if shown: print("with these steps of your log:\n" + "\n".join(f"  {i:4} {describe(log.steps[i])}" for i in shown))
+    else: print("and nothing from your log. `organum show log` lists its steps; pick any to add with --show 3,5.")
+    print(f"Read this first: {page.make(p, files_hash(p)).relative_to(p.root).as_posix()}")
+    print(f"They are in {box.relative_to(p.root).as_posix()}/Organum. Nothing was sent: contributions to Organum are not open yet.")
+
+
+if __name__ == "__main__":
+    for s in (sys.stdout, sys.stderr): s.reconfigure(encoding="utf-8", errors="replace")
+    try: sys.exit(main(sys.argv[2] if sys.argv[1:2] == ["--show"] and sys.argv[2:] else "") or 0)
+    except Problem as e: print(f"✗ {e}", file=sys.stderr); sys.exit(1)

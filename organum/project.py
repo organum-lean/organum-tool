@@ -5,7 +5,12 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 
 
-OWN = {"new", "record", "retract", "remove", "check", "log", "push", "claims", "freeze", "page", "certify", "answer", "compare", "find", "show", "enter", "ai", "who", "publish", "use"}      # commands no plugin can replace
+# The words that had another name before Dec 27, 2026, and what to type now
+OLD = {"enter": "`organum record NAME` looks at what waits", "compare": "`organum record NAME --compared`", "retract": "`organum withdraw NAME --wrong \"why\"`",
+       "remove": "`organum withdraw NAME` for a record of yours, `organum use --stop OWNER/PROJECT` for somebody else's work", "claims": "`organum show claims`", "page": "`organum show page`",
+       "log": "`organum show log`", "who": "`organum show me`, and `organum set name` or `organum set number` to change it", "ai": "`organum set ai NAME`, and `organum show me` lists yours",
+       "push": "`organum publish` publishes in a repository of your own. Organum's shared library isn't open yet"}
+OWN = {"new", "open", "record", "ask", "certify", "answer", "find", "show", "check", "publish", "use", "withdraw", "set", "freeze", *OLD}      # commands no plugin can replace
 
 
 class Problem(Exception):
