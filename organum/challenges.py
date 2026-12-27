@@ -68,6 +68,11 @@ def lean_text(p, index, ch):
     return out
 
 
+def sources(p, index, names):
+    """The project's own Lean of these names, for a person to read."""
+    return "\n\n".join("  " + t.replace("\n", "\n  ") for t in lean_text(p, index, {"name": None, "meaning": set(names), "records": []}))
+
+
 def question(p, index, ch, helped=(), explained=None):
     """What a person reads before certifying: the words, the Lean, what it is made of, and its records. `helped` are lines to read before answering."""
     unfinished = [e["name"] for e in index if e["name"] in ch["meaning"] and "sorryAx" in e["axioms"]]

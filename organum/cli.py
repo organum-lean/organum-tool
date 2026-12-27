@@ -98,9 +98,13 @@ def identity():
     print(f"You are {mine[1]}, number {mine[0]}. New projects here use both. A project that exists keeps what its organum.toml says.\nOn another computer: organum set number {mine[0]}, then organum set name \"{mine[1]}\"")
 
 
+NOBODY = "organum.toml: say who you are, with `submitter`. `organum show me` says your number"
+
+
 def record(a):
     p = Project()
     if a.compared: return compare(p, a)
+    if not p.submitter: raise Problem(NOBODY)
     if a.source or a.rows: raise Problem("--source and --rows go with --compared: which record, compared with what, and which rows")
     a.read_by = None if a.ask else a.ai      # with --ask, --ai says which of the person's AIs reads it; without, which one already did
     if a.file in ent.waiting(p) or any(r.get("name") == a.file for r in p.records): return again_named(p, a)
@@ -145,7 +149,6 @@ def again_named(p, a):
 def settle(p, r, unseen):
     """Show a draft to the person, and make it a record if they say so."""
     if unseen: print(ent.preview(p, r)); print(); entered(p, ent.seen(p, r)); return 0
-    if not p.submitter: raise Problem("organum.toml: say who you are, with `submitter`")
     if not sys.stdin.isatty(): raise Problem(ent.preview(p, r) + "\n\n" + HOW_TO_LOOK.format(r["name"]))
     if ent.look(p, r): entered(p, ent.seen(p, r, p.who)); return 0
     ent.save(p, r)
@@ -638,9 +641,10 @@ def put(p, a, file, stem, place):
         place.unlink()
         print(f"✗ refused: {'; '.join(dict.fromkeys(no.values()))}\n  Whose records count is up to whoever asks. To allow more, they change {short}_people or {short}_sources and certify it again")
         return 1
+    index = p.index(organum() / "scripts" / "Entries.lean") if any(x["defined"] for x in r["answers"]) else index
     for x in r["answers"]:
         print(f"✓ accepted: {chal.said(p, x['says'])}")
-        if x["defined"]: print(f"  ! the answer itself defines {', '.join(n.rsplit('.', 1)[-1] for n in x['defined'])}. Read what that means")
+        if x["defined"]: print(f"  ! the answer itself defines {', '.join(n.rsplit('.', 1)[-1] for n in x['defined'])}. Read what that means:\n\n{chal.sources(p, index, x['defined'])}\n")
         print(f"  rests on: {', '.join(whose(n) for n in x['records']) or 'no record'}")
         if not ch["records"] and x["about"]: print("  measured: this is true of what was recorded there. It isn't proved for other cases")
         elif not ch["records"]: print("  ! If the challenge is about results, this shows nothing about them: no source is kept for its data")

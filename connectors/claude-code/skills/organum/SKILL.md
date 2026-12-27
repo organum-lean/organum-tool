@@ -24,7 +24,7 @@ They ask in plain words. You write that as a *challenge*, a Lean definition that
 - Don't change a certified challenge to make an answer pass. If it asks for the wrong thing, say so, change it, and ask the person to certify it again.
 - Figures that were measured or read somewhere go in a record, not typed into Lean. Never make data up. If an example needs some, call it made up in the record's description.
 - Everything goes in the namespace `Organum.<Project>`, with a plain sentence in `/-- -/` above each definition and theorem. No `sorry`, no `axiom`, no `native_decide`.
-- For decidable claims about records, `by unfold Name; decide +kernel` often works.
+- For decidable claims about records, `by unfold Name; decide +kernel` often works. Lean can't compute `trim`, `trimAscii`, `splitOn`, `contains` or `mergeSort` inside a proof, so keep them out of challenges.
 - Say what a result does not show. A score on recorded cases is measured, not proved for new ones.
 
 The full guide: https://github.com/organum-lean/organum-tool/blob/main/GUIDE.md

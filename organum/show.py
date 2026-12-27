@@ -58,7 +58,7 @@ def views(p, names):
     for name in names:
         full = pick({*claims, *records, *asks}, name)
         q = asks.get(full) or answers.get(full)
-        v = {"name": chal.brief(full) if full else name, "kind": "record" if full in records else "challenge" if full in asks else "claim", "q": q, "full": full}
+        v = {"name": chal.brief(full) if full else name, "kind": "record" if full in records else "challenge" if full in asks else "claim", "q": q, "full": full, "current": current}
         if v["kind"] == "claim": v["own"] = fact(full)
         if v["kind"] == "challenge": v["answers"] = [(n, fact(n)) for n in q["answers"]]
         if q:
@@ -84,7 +84,9 @@ def drawn(p, v, told, asked, claims, records, ids, after, retracted, kept, last)
     out = {"title": "Organum", "name": v["name"], "kind": v["kind"], "found": bool(v["full"]), "holds": bool(state and state[2]), "state": state[0] if state else "missing" if not v["full"] else v["kind"],
            "words": state[1] if state else "", "says": "", "lean": says(v["full"]), "lines": lines}
     if not v["full"]:
-        out["words"] = told[v["own"]][1]; lines.append(["!", out["words"], True]); return out
+        out["words"] = told[v["own"]][1]; lines.append(["!", out["words"], True])
+        if not v["current"]: lines.append(["", "The last check is older than your newest changes. Run `organum check`, then look again", False])
+        return out
     q = v["q"]
     out["says"] = q["says"] if q else records[v["full"]]["doc"] if v["kind"] == "record" else claims[v["full"]]["doc"]
     if q:
