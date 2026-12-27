@@ -6,7 +6,7 @@ and Lean's kernel says whether it proves the challenge. An accepted answer becom
 import datetime, hashlib, importlib.util, json, os, re, shutil, sys, tempfile
 from pathlib import Path
 
-from . import trust, why
+from . import base, trust, why
 from .project import HERE, Problem, run, short, write
 
 STANDARD = {"propext", "Classical.choice", "Quot.sound"}
@@ -188,13 +188,13 @@ def lean_env(p):
     return dict(l.split("=", 1) for l in out.stdout.splitlines() if re.match(r"\w+=", l))
 
 
-def text_rules(text, modules):
+def text_rules(text, modules, mathlib=False):
     """Organum's own rules for the text of a file: among them, nothing that runs when Lean reads it."""
     from .platform import organum
     spec = importlib.util.spec_from_file_location("organum_text_rules", organum() / "scripts" / "check.py")
     rules = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(rules)
-    text = re.sub(r"(?m)^import (\S+)", lambda m: "import Organum.X" if m[1] in modules else m[0], text)
+    text = re.sub(r"(?m)^import (\S+)", lambda m: "import Organum.X" if m[1] in modules or mathlib and base.MODULE.fullmatch(m[1]) else m[0], text)
     here = os.getcwd()
     with tempfile.TemporaryDirectory() as d:
         write(Path(d) / "Organum" / f"{STEM}.lean", text)
@@ -231,7 +231,7 @@ def judge(p, file, text, module, challenge, stem, ai=None):
     title = challenge.rsplit(".", 1)[-1]
     full, after, added = wrapped(p, text, stem, module, title, ai)
     no = lambda reason, seal=None: ({"ok": False, "why": reason}, full, seal)
-    if bad := text_rules(text, p.all_modules()): return no("Organum doesn't take such a file: " + "; ".join(bad))
+    if bad := text_rules(text, p.all_modules(), p.mathlib): return no("Organum doesn't take such a file: " + "; ".join(bad))
     with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as d:
         d = Path(d).resolve()
         src, out = d / f"{STEM}.lean", d / f"{STEM}.olean"

@@ -650,7 +650,22 @@ work: they hold the very version you use, so nothing changes until you ask for a
 * **Nothing of theirs runs on your computer.** What comes in is data, and Lean's kernel checks every proof in it again. Their programs, build files and plug-ins never come along.
 * **Use, don't copy.** If you copy somebody's project folder and enter its records again, they carry your number, as if you had seen the frogs. With `organum use` they stay theirs.
 * **An AI can't choose for you.** It sees only work of numbers you have allowed, since anybody can write anything in a description.
-* Both projects must be on the same version of Lean, and what is published can rest on Lean and Organum only, not on other Lean libraries such as Mathlib.
+* Both projects must be on the same version of Lean, and what is published can rest on Lean, Organum and Mathlib only, not on other Lean libraries.
+
+## Use Mathlib
+
+Mathlib is Lean's large library of mathematics: real numbers, calculus, probability and much more. A project starts without it, since it takes 0.5 GB to download and 8 GB of disk.
+To add it, put one line near the top of `organum.toml`, above the first `[...]`:
+
+```
+mathlib = true
+```
+
+The next `organum check` fetches it. Then import the parts you need, such as `import Mathlib.Probability.Moments.Variance`, and check, certify, answer and publish as before.
+
+* Everybody has the same version of Mathlib, the one this version of the tool names, so that work built on it fits together. Whoever uses yours needs the line too, and is told so.
+* It arrives compiled by its own project. `organum check` says whether Organum rechecked those files with Lean's kernel. Your own work is always rechecked.
+* Organum's shared library takes only work on plain Lean for now.
 
 ### What decides, and what is trusted
 

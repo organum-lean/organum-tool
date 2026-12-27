@@ -30,7 +30,8 @@ def edit(f, a, b):
 STANDIN = """
 import json, os, sys, subprocess
 from pathlib import Path
-from organum import cli, share
+from organum import base, cli, share
+if os.environ.get("MATHLIB"): base.URL, base.REV, base.FINGERPRINT = os.environ["MATHLIB"].split("|")[:2] + [os.environ["MATHLIB"].split("|")[2] or None]
 hub = Path(os.environ["HUB"])
 def versions(at):
     if not (hub / (at + ".git")).is_dir(): return None
@@ -50,6 +51,55 @@ if os.environ.get("SAYS"):
     for s in (sys.stdin, sys.stdout): s.isatty = lambda: True
     cli.input = share.input = lambda q: (print(q), next(says))[1]
 """
+
+
+import base64, hashlib, io, zipfile
+def hub(d):
+    """A folder in place of GitHub."""
+    D = Path(d).resolve(); H = D / "hub"
+    H.mkdir()
+    (H / "blocklist.txt").write_text("# numbers\n999\n", encoding="utf-8")
+    (D / "gitconfig").write_text(f'[url "{H.as_uri()}/"]\n\tpushInsteadOf = https://github.com/\n[user]\n\tname = t\n\temail = t@example.org\n[init]\n\tdefaultBranch = main\n', encoding="utf-8")
+    os.environ.update(HUB=str(H), GIT_CONFIG_GLOBAL=str(D / "gitconfig"), ORGANUM_ME=str(D / "me.toml"))
+    return D, H
+def there(*args, cwd, says="", run="cli.main()"):
+    out = subprocess.run([sys.executable, "-c", STANDIN + run, *args], cwd=cwd, capture_output=True, text=True, encoding="utf-8", env={**os.environ, "SAYS": says})
+    return out.returncode, out.stdout + out.stderr
+def git(*a, cwd): return subprocess.run(["git", *a], cwd=cwd, capture_output=True, text=True, encoding="utf-8", check=True).stdout
+def commit(P): git("add", "-A", cwd=P); git("commit", "-qm", "work", cwd=P)
+def project(owner, name, number, called, extra=""):
+    """A project in its author's own folder and on the stand-in, with one record and two claims."""
+    (D / owner).mkdir(exist_ok=True)
+    there("new", name, "--submitter", number, "--called", called, cwd=D / owner)
+    P = D / owner / name
+    edit(P / "organum.toml", " (made-up example)", "")
+    there("record", "--unseen", cwd=P)
+    if extra: edit(P / name / "Claims.lean", f"end Organum.{name}", extra + f"\nend Organum.{name}")
+    at = f"{owner}/{name.lower()}"
+    subprocess.run(["git", "init", "-q", "--bare", str(H / (at + ".git"))], check=True)
+    git("init", "-q", cwd=P); git("remote", "add", "origin", f"https://github.com/{at}.git", cwd=P); commit(P)
+    return P
+YES = "CC-BY-4.0|yes|yes|yes|no|yes"
+PATHS = "import sys\nfrom organum import share\nfrom organum.project import Problem\ntry: share.main(sys.argv[1:])\nexcept Problem as e: print(e); sys.exit(1)"
+def signed(raw, at, **other):
+    """The file as the last step on GitHub puts it there."""
+    facts = {"check": CHECK, "computer": "github-hosted", "digest": hashlib.sha256(raw).hexdigest(), "repository": str(sum(at.encode())), "account": at.split("/")[0] + "-id",
+             "at": at, "commit": "c" * 40, "owner": at.split("/")[0], **other}
+    z = io.BytesIO()
+    with zipfile.ZipFile(z, "w") as f: f.writestr("bundle.json", raw); f.writestr("attestation.json", json.dumps(facts))
+    return z.getvalue()
+def github(at, version, change=None, **other):
+    """What the workflow does with a version, step by step. `change` alters the file between the first computer and the second."""
+    W = D / "work" / f"{at.replace('/', '-')}-{version}-{len(list(D.glob('work/*')))}"
+    git("clone", "-q", "--branch", f"organum-{version}", str(H / (at + ".git")), str(W), cwd=D)
+    for step in (lambda: there("check", cwd=W), lambda: there("make", str(W / "made.json"), cwd=W, run=PATHS)):
+        if (got := step())[0]: return got
+    if change: change(W / "made.json")
+    got = there("inspect", str(W / "made.json"), str(W / "bundle.json"), cwd=D, run=PATHS)
+    if not got[0]: (H / at).mkdir(exist_ok=True); (H / at / f"{version}.zip").write_bytes(signed((W / "bundle.json").read_bytes(), at, **other))
+    return got
+from organum import share
+CHECK, PONDS, RAIN = share.CHECKS[-1], "Ponds_1111111111", "Rain_2222222222"
 
 
 with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as d:
@@ -824,52 +874,7 @@ with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as d:
 
 with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as d:
     # publishing, finding, using and taking back, with a folder in place of GitHub
-    import base64, hashlib, io, zipfile
-    D = Path(d).resolve()
-    H = D / "hub"
-    H.mkdir()
-    (H / "blocklist.txt").write_text("# numbers\n999\n", encoding="utf-8")
-    (D / "gitconfig").write_text(f'[url "{H.as_uri()}/"]\n\tpushInsteadOf = https://github.com/\n[user]\n\tname = t\n\temail = t@example.org\n[init]\n\tdefaultBranch = main\n', encoding="utf-8")
-    os.environ.update(HUB=str(H), GIT_CONFIG_GLOBAL=str(D / "gitconfig"), ORGANUM_ME=str(D / "me.toml"))
-    def there(*args, cwd, says="", run="cli.main()"):
-        out = subprocess.run([sys.executable, "-c", STANDIN + run, *args], cwd=cwd, capture_output=True, text=True, encoding="utf-8", env={**os.environ, "SAYS": says})
-        return out.returncode, out.stdout + out.stderr
-    def git(*a, cwd): return subprocess.run(["git", *a], cwd=cwd, capture_output=True, text=True, encoding="utf-8", check=True).stdout
-    def commit(P): git("add", "-A", cwd=P); git("commit", "-qm", "work", cwd=P)
-    def project(owner, name, number, called, extra=""):
-        """A project in its author's own folder and on the stand-in, with one record and two claims."""
-        (D / owner).mkdir(exist_ok=True)
-        there("new", name, "--submitter", number, "--called", called, cwd=D / owner)
-        P = D / owner / name
-        edit(P / "organum.toml", " (made-up example)", "")
-        there("record", "--unseen", cwd=P)
-        if extra: edit(P / name / "Claims.lean", f"end Organum.{name}", extra + f"\nend Organum.{name}")
-        at = f"{owner}/{name.lower()}"
-        subprocess.run(["git", "init", "-q", "--bare", str(H / (at + ".git"))], check=True)
-        git("init", "-q", cwd=P); git("remote", "add", "origin", f"https://github.com/{at}.git", cwd=P); commit(P)
-        return P
-    YES = "CC-BY-4.0|yes|yes|yes|no|yes"
-    PATHS = "import sys\nfrom organum import share\nfrom organum.project import Problem\ntry: share.main(sys.argv[1:])\nexcept Problem as e: print(e); sys.exit(1)"
-    def signed(raw, at, **other):
-        """The file as the last step on GitHub puts it there."""
-        facts = {"check": CHECK, "computer": "github-hosted", "digest": hashlib.sha256(raw).hexdigest(), "repository": str(sum(at.encode())), "account": at.split("/")[0] + "-id",
-                 "at": at, "commit": "c" * 40, "owner": at.split("/")[0], **other}
-        z = io.BytesIO()
-        with zipfile.ZipFile(z, "w") as f: f.writestr("bundle.json", raw); f.writestr("attestation.json", json.dumps(facts))
-        return z.getvalue()
-    def github(at, version, change=None, **other):
-        """What the workflow does with a version, step by step. `change` alters the file between the first computer and the second."""
-        W = D / "work" / f"{at.replace('/', '-')}-{version}-{len(list(D.glob('work/*')))}"
-        git("clone", "-q", "--branch", f"organum-{version}", str(H / (at + ".git")), str(W), cwd=D)
-        for step in (lambda: there("check", cwd=W), lambda: there("make", str(W / "made.json"), cwd=W, run=PATHS)):
-            if (got := step())[0]: return got
-        if change: change(W / "made.json")
-        got = there("inspect", str(W / "made.json"), str(W / "bundle.json"), cwd=D, run=PATHS)
-        if not got[0]: (H / at).mkdir(exist_ok=True); (H / at / f"{version}.zip").write_bytes(signed((W / "bundle.json").read_bytes(), at, **other))
-        return got
-    from organum import share
-    CHECK, PONDS, RAIN = share.CHECKS[-1], "Ponds_1111111111", "Rain_2222222222"
-
+    D, H = hub(d)
     P = project("ann", "Ponds", "1111111111", "Ann Lee", """/-- find a number of frogs above a limit. -/
 def Many (n : Nat) : Prop := 5 < n
 
@@ -1075,6 +1080,42 @@ end Organum.Rain""")
     (R / "Used/Mine.lean").unlink()
     edit(R / f"used/{PONDS}.data", '"natVal":"7"', '"natVal":"9"')
     expect("other data", there("check", cwd=R), 1, "is not what Ponds_1111111111 says")
+
+with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as d:
+    # work built on Mathlib: a small stand-in for it, or the real one, 8 GB of it for each project here, with ORGANUM_TEST_MATHLIB=real
+    D, H = hub(d)
+    from organum import base
+    real = os.environ.get("ORGANUM_TEST_MATHLIB") == "real"
+    if not real:
+        M = D / "mathlib"
+        (M / "Mathlib/Data/Nat/Prime").mkdir(parents=True)
+        (M / "lakefile.toml").write_text('name = "mathlib"\ndefaultTargets = ["Mathlib"]\n[[lean_lib]]\nname = "Mathlib"\nglobs = ["Mathlib.+"]\n[[lean_exe]]\nname = "cache"\nroot = "Cache"\n', encoding="utf-8")
+        (M / "lean-toolchain").write_text(share.toolchain() + "\n", encoding="utf-8")
+        (M / "Cache.lean").write_text("def main (_ : List String) : IO Unit := pure ()\n", encoding="utf-8")
+        (M / "Mathlib/Data/Nat/Prime/Basic.lean").write_text("/-- stands in for the real one. -/\ndef Nat.Prime (p : Nat) : Prop := 2 ≤ p ∧ ∀ m, m ∣ p → m = 1 ∨ m = p\n\ntheorem Nat.Prime.two_le {p : Nat} (h : p.Prime) : 2 ≤ p := h.1\n", encoding="utf-8")
+        git("init", "-q", cwd=M); commit(M)
+        os.environ["MATHLIB"] = f"{M.as_uri()}|{git('rev-parse', 'HEAD', cwd=M).strip()}|"
+    PRIME = "/-- a prime is not one. -/\ntheorem not_one (p : Nat) (h : p.Prime) : p ≠ 1 := by have := h.two_le; omega\n\n/-- find a number that no prime is. -/\ndef Never (n : Nat) : Prop := ∀ p : Nat, p.Prime → p ≠ n\n"
+    P = project("ann", "Ponds", "1111111111", "Ann Lee", PRIME)
+    edit(P / "Ponds/Claims.lean", "import Ponds.Data.Counts", "import Ponds.Data.Counts\nimport Mathlib.Data.Nat.Prime.Basic")
+    expect("Mathlib is not there by itself", there("check", cwd=P), 1, "Mathlib")
+    edit(P / "organum.toml", "# One entry per data file", "mathlib = true\n\n# One entry per data file")
+    expect("one line turns it on", there("check", cwd=P), 0, "Getting Mathlib", "2 claims hold", base.told())
+    expect("and it's fetched once", (int("Getting" in there("check", cwd=P)[1]), ""), 0)
+    there("certify", "Never", "--ai", "Robot", cwd=P)
+    (D / "one.lean").write_text("import Mathlib.Data.Nat.Prime.Basic\ntheorem answer : Never 1 := by intro p h; have := h.two_le; omega\n", encoding="utf-8")
+    expect("an answer may use it", there("answer", "Never", str(D / "one.lean"), cwd=P), 0, "accepted")
+    there("check", cwd=P); commit(P)
+    expect("Organum's own library doesn't take it", there("push", cwd=P), 1, "only work on plain Lean")
+    expect("it is published", there("publish", cwd=P, says="CC-BY-4.0|yes|yes|yes|no|yes"), 0, "version 1 is sent")
+    expect("and rechecked against Mathlib", github("ann/ponds", 1), 0)
+    R = project("ben", "Rain", "2222222222", "Ben")
+    expect("whoever has no Mathlib is told", there("use", "ann/ponds", cwd=R, says="yes"), 1, "Ponds builds on Mathlib", "mathlib = true")
+    edit(R / "organum.toml", "# One entry per data file", "mathlib = true\n\n# One entry per data file")
+    expect("whoever has it uses the work", there("use", "ann/ponds", cwd=R, says="yes"), 0, "Ponds is in this project", "claim not_one")
+    if not real:
+        os.environ["MATHLIB"] += "0" * 64
+        expect("other compiled files than the rechecked ones", there("check", cwd=R), 1, "is not the one Organum rechecked")
 
 print("all passed" if not fails else f"{fails} failed")
 sys.exit(bool(fails))

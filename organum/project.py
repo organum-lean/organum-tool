@@ -46,6 +46,8 @@ class Project:
         if not isinstance(self.before, dict) or set(self.before) - {"certify"}: raise Problem("organum.toml: the only moment under [before] is `certify`")
         self.explain = t.get("explain", {})             # who explains a challenge before it is certified, see explain.py
         if not isinstance(self.explain, dict) or set(self.explain) - {"run"}: raise Problem("organum.toml: [explain] takes `run`, a program that reads the question and prints the explanation")
+        self.mathlib = t.get("mathlib", False)          # see base.py
+        if not isinstance(self.mathlib, bool): raise Problem("organum.toml: `mathlib` is true or false")
         self.last_check = self.root / ".organum" / "check.json"
 
     def modules(self):

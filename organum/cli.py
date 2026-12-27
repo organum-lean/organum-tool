@@ -32,7 +32,7 @@ Everything stays on your machine until you type `organum publish`.
 import argparse, datetime, difflib, json, re, sys
 from pathlib import Path
 
-from . import again, ai, before as bef, challenges as chal, claims as cl, entering as ent, explain as exp, me, page as pg, plugins, records as rec, sentences, share, software, trust, why
+from . import again, ai, base, before as bef, challenges as chal, claims as cl, entering as ent, explain as exp, me, page as pg, plugins, records as rec, sentences, share, software, trust, why
 from .platform import Log, describe, files_hash, fingerprint, organum
 from .project import Problem, Project, build, find_lean, short as whose, write
 from .push import prepare
@@ -255,12 +255,14 @@ def check(a):
         theirs = share.used(p)
         for k in theirs.values(): print(f"✓ used      {k.project} by {k.by()}, signed and unchanged{k.helped()}")
         entries = organum() / "scripts" / "Entries.lean"
+        if p.mathlib: base.ready(p.root)
         build(p.root, why.explain, lambda out: again.report(p, out, entries, lambda index: record_ids(p, index)[0], after))
         index = p.index(entries)
         extra = [f"{e['name']} uses {', '.join(sorted(set(e['axioms']) - STANDARD))}" for e in index if set(e["axioms"]) - STANDARD]
         if extra: raise Problem("not proved from Lean's three axioms alone:\n" + "\n".join(extra))
         claims = [e for e in index if e["kind"] == "claim"]
         print(f"✓ proofs    {len(claims)} claims hold")
+        if p.mathlib: print(f"{'✓' if base.FINGERPRINT else '!'} mathlib   {base.told()}")
         others = share.asked(p)
         told, stated = cl.read(p, index, {**chal.saved(p), **others})
         by_name, more = record_ids(p, index)
@@ -337,6 +339,7 @@ def check(a):
 
 def built(p):
     """The project's declarations and claims, whatever the last check said."""
+    if p.mathlib: base.ready(p.root)
     build(p.root, why.explain)
     index = p.index(organum() / "scripts" / "Entries.lean")
     return index, cl.read(p, index)[1]
@@ -416,6 +419,7 @@ def freeze(a):
 
 def to_certify(p, name):
     """A challenge as it is now, and what to read before certifying it."""
+    if p.mathlib: base.ready(p.root)
     build(p.root, why.explain)
     index = p.index(organum() / "scripts" / "Entries.lean")
     full = chal.find(index, name)["name"]
@@ -539,6 +543,7 @@ def push(a):
     shown = sorted((picked | told) - public)
     answer = log.ask({"push": {"files": files_hash(p), "records": used, "shown": shown}})      # nothing is kept
     if example(p): raise Problem("the frog example of a new project is still here, and it isn't your work. Take it out with `organum remove --example`, then `organum check`")
+    if p.mathlib: raise Problem("this project uses Mathlib, and Organum's own repository takes only work on plain Lean. `organum publish` can")
     if share.used(p): raise Problem("this project uses what others published, and Organum's own repository can't take that yet. `organum publish` can")
     print("Preparing a push and running Organum's own checks on it ...", flush=True)
     where = {r["id"]: r["name"] for r in (json.loads(p.last_check.read_text(encoding="utf-8"))["records"] if p.last_check.is_file() else [])}

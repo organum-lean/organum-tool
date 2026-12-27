@@ -6,7 +6,7 @@ GitHub's signature that Organum's own check passed on it. Nothing of its author 
 import base64, functools, hashlib, io, json, os, re, tempfile, time, urllib.error, urllib.parse, urllib.request, zipfile
 from pathlib import Path
 
-from . import records as rec
+from . import base, records as rec
 from .platform import files_hash, organum, shared
 from .project import HERE, Problem, build, run, write
 
@@ -48,6 +48,8 @@ class Package:
 
     def uses(self): return [Package(base64.b64decode(z)) for z in self.bundle["used"].values()]
 
+    def mathlib(self): return self.bundle.get("mathlib")
+
     def ais(self): return [one_line(x, 80) for x in self.bundle["declared"].get("ais", [])]
 
     def helped(self): return f". Its author made it with an AI: {', '.join(self.ais())}" if self.ais() else ""
@@ -68,6 +70,9 @@ def sound(raw):
     ok = isinstance(b, dict) and b.get("format") == FORMAT and all(isinstance(b.get(k), str) for k in ("project", "number", "called", "lean", "data")) \
         and all(texts(b.get(k)) for k in ("words", "challenges", "wrong", "used")) and isinstance(b.get("declared"), dict) and isinstance(b.get("listing", []), list)
     if not ok: raise Problem("the published file has another form than this version of the tool knows. Update the tool")
+    if (m := b.get("mathlib")) is not None:
+        if not (isinstance(m, dict) and isinstance(m.get("rev"), str) and isinstance(m.get("modules"), list) and m["modules"] and all(isinstance(x, str) and base.MODULE.fullmatch(x) for x in m["modules"])): raise Problem("the published file doesn't say properly what it uses of Mathlib")
+        if m["rev"] != base.REV: raise Problem(f"{b['project']} is built on another Mathlib than {base.VERSION}, the one this version of the tool uses")
     if not KEY.fullmatch(f"{b['project']}_{b['number']}") or b["project"] == "Used": raise Problem("the published file has no proper name and number")
     if any(not KEY.fullmatch(k) for k in b["used"]): raise Problem("the published file uses something without a proper name and number")
     return b
@@ -136,7 +141,7 @@ def used(p):
 
 def files(k):
     """The files that make a package part of a project."""
-    needs = "".join(f"import Used.{n}\n" for n in sorted(k.bundle["used"]))
+    needs = "".join(f"import {m}\n" for m in (k.mathlib() or {"modules": []})["modules"]) + "".join(f"import Used.{n}\n" for n in sorted(k.bundle["used"]))
     return {"Used/Kept.lean": (HERE / "Kept.lean").read_text(encoding="utf-8"), f"used/{k.key}.data": k.bundle["data"],
             f"Used/{k.key}.lean": f"import Organum.Core\nimport Used.Kept\n{needs}\n/-! {k.project}, published in {k.facts['at'] if k.facts else 'a repository'}. Written by `organum use`; don't edit it.\nThe data: {digest(k.bundle['data'].encode())} -/\n\n"
                                   f'keep_declarations Organum.{k.key} from "used/{k.key}.data"\n'}
@@ -232,9 +237,10 @@ def make(p):
     if (p.root / "lean-toolchain").read_text(encoding="utf-8").strip() != toolchain(): raise Problem(f"this version of Organum publishes only projects on {toolchain()}. Put that in lean-toolchain")
     out = run(["lake", "env", "lean", "--run", str(HERE / "Pack.lean"), *p.modules()], p.root)
     if out.returncode: raise Problem("could not read the built files:\n" + (out.stderr + out.stdout).strip()[-800:])
-    to, retracted = names(p), rec.notes(p, "retractions")
+    to, retracted, of = names(p), rec.notes(p, "retractions"), base.imports(f.read_text(encoding="utf-8") for f in p.modules().values())
+    if of and not p.mathlib: raise Problem("the project imports Mathlib. Say so with `mathlib = true` in organum.toml")
     own = [r for r in last["records"] if r["name"].startswith(f"Organum.{p.name}.")]
-    return {"format": FORMAT, "project": p.name, "number": p.submitter, "called": p.who, "lean": toolchain(), "declared": publication(p)["declared"],
+    return {"format": FORMAT, "project": p.name, "number": p.submitter, "called": p.who, "lean": toolchain(), "declared": publication(p)["declared"], **({"mathlib": {"rev": base.REV, "modules": of}} if of else {}),
             "words": {to(d["name"]): d["doc"] for d in [*last["claims"], *own, *last["words"]]},
             "challenges": {to(n): chal.certifier(c) for n, c in chal.saved(p).items()},
             "wrong": {to(r["name"]): retracted[r["id"]]["reason"] for r in own if r["id"] in retracted},
@@ -265,7 +271,9 @@ def inspect(raw, blocked, checks=()):
             write(d / "lakefile.toml", f'name = "inspected"\ndefaultTargets = ["Used"]\n\n[[require]]\nname = "organum"\npath = {json.dumps(organum().as_posix())}\n')
             this = Package.__new__(Package); this.bundle, this.key, this.project, this.facts = b, key, b["project"], None
             install(d, [*inside.values(), this])
-            try: build(d)
+            try:
+                if any(k.mathlib() for k in [*inside.values(), this]): base.ready(d)
+                build(d)
             except Problem as e: errors.append("Lean does not accept it: " + str(e)[-600:])
             else:
                 write(d / "names", "\n".join(b["words"]) + "\n")
@@ -397,6 +405,7 @@ def use(p, at, yes):
     gather(k)
     lean = (p.root / "lean-toolchain").read_text(encoding="utf-8").strip() if (p.root / "lean-toolchain").is_file() else toolchain()
     if k.bundle["lean"] != lean: raise Problem(f"{m[1]} was published with {one_line(k.bundle['lean'])}, and this project is on {lean}. Both must be on the same version of Lean: ask its author to publish it again, or change this project")
+    if not p.mathlib and (on := [u.project for u in came.values() if u.mathlib()]): raise Problem(f"{', '.join(on)} builds on Mathlib, which this project doesn't have. To add it, put `mathlib = true` near the top of organum.toml, and run `organum check` once. It takes 8 GB of disk")
     mine = used(p)
     for key, u in mine.items():      # what stays must still find the versions it was made with
         if key not in came:
@@ -425,6 +434,7 @@ def use(p, at, yes):
 
 
 def build_used(p, keys):
+    if p.mathlib: base.ready(p.root)
     out = run(["lake", "build", *(f"Used.{k}" for k in keys)], p.root)
     if out.returncode: raise Problem("Lean does not accept what was taken in:\n" + (out.stdout + out.stderr).strip()[-600:])
 
