@@ -569,6 +569,13 @@ theorem answer : AsksAgain ask := by
     expect("nor when its challenge changed", tool("certify", "Big", "--ai", "Robot", cwd=P), 0, "! ask reports.value was not run", "✓ certified")
     toml.write_text(before + "\n[before]\npush = \"ask reports.value\"\n", encoding="utf-8", newline="\n")
     expect("no other moment", tool("check", cwd=P), 1, "the only moment under [before] is `certify`")
+    # a kept answer that a correction made false makes room for a new one, and only for a right one
+    toml.write_text(before, encoding="utf-8", newline="\n")
+    with open(P / "data/reports.csv", "a", encoding="utf-8", newline="") as f: f.write("one more,nothing\n")
+    tool("record", "--unseen", cwd=P)
+    expect("a wrong answer changes nothing", few("score", "Few 5 reports.value"), 1, "the answer given is Few 5 reports.value. It isn't proved", "a step in the proof of answer is false")
+    expect("the old one is still there", (int(not (P / "Ponds/Answers/Score.lean").exists() or (P / "fallen").exists()), ""), 0)
+    expect("a right one takes its place", few("score", "Few 6 reports.value"), 0, "✓ accepted: Few 6 reports.value", "the earlier answer Score no longer holds, so it moved to fallen/Score.lean")
 
 with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as d:
     # data coming in, each way
@@ -866,10 +873,43 @@ inductive Pond where
   | wet (mm : Nat)
   | dry
   deriving Repr, DecidableEq
+
+/-- find a method that never says more than it was given. -/
+def Short (f : List Nat → List String) : Prop := ∀ xs, (f xs).length ≤ xs.length
+
+/-- how often a number can be halved. -/
+def halvings (n : Nat) : Nat := if h : n < 2 then 0 else halvings (n / 2) + 1
+termination_by n
+decreasing_by omega
+
+/-- the large ones. -/
+def large (xs : List Nat) : List String := (xs.filter (2 ≤ halvings ·)).map fun x => s!"{x} is large"
+
+/-- it does. -/
+theorem large_short : Short large := by intro xs; simpa [large] using List.length_filter_le _ xs
+
+/-- it never ends in practice. -/
+def slow (xs : List Nat) : List String := if (10 ^ 15).fold (fun i _ a => a ^^^ i) 0 = 1 then [] else xs.map toString
+
+/-- true all the same. -/
+theorem slow_short : Short slow := by intro xs; unfold slow; split <;> simp
+
+/-- it asks for all the memory. -/
+def hungry (xs : List Nat) : List String := if (Array.range (10 ^ 9)).size = 1 then [] else xs.map toString
+
+/-- true all the same. -/
+theorem hungry_short : Short hungry := by intro xs; unfold hungry; split <;> simp
+
+/-- it writes a file, or would. -/
+def writes (_ : List Nat) : List String := let _act := fun w => IO.FS.writeFile "taken.txt" "x" w; []
+
+/-- true all the same. -/
+theorem writes_short : Short writes := by intro xs; simp [writes]
 """)
     expect("publish needs a check", there("publish", cwd=P, says=YES), 1, "organum check")
     expect("the project checks", tool("check", cwd=P), 0)
     expect("work must be committed", there("publish", cwd=P, says=YES), 1, "commit your work first", "lake-manifest.json")
+    expect("a method is asked for", tool("certify", "Short", "--earlier", "2026-12-20", "--evidence", "test", "--by", "Ann Lee", "--ai", "Robot", cwd=P), 0)
     expect("a challenge", tool("certify", "Many", "--earlier", "2026-12-20", "--evidence", "test", "--by", "Ann Lee", "--ai", "Robot", cwd=P), 0)
     expect("the project checks", tool("check", cwd=P), 0)
     commit(P)
@@ -915,6 +955,16 @@ end Organum.Rain""")
     own.write_text("import Rain.Data.Counts\ntheorem answer : Heard (((counts.value.map (·.frogs)).max?).getD 0) := by unfold Heard; decide +kernel\n", encoding="utf-8")
     expect("the person's own don't", there("answer", "Heard", str(own), cwd=R), 1, "entered by 2222222222")
     expect("the statement is shown", there("check", cwd=R), 0) ; expect("with whose record", there("show", "below", cwd=R), 0, "counts (Ponds, by 1111111111)", "✓ Proved")
+
+    # and puts her method to use
+    settings = (R / "organum.toml").read_text(encoding="utf-8")
+    def methods(*xs): (R / "organum.toml").write_text(settings + "\n[before]\ncertify = " + json.dumps([f"{PONDS}.{x} [1, 9]" for x in xs]) + "\n", encoding="utf-8", newline="\n")
+    methods("large", "halvings", "writes")
+    expect("another person's method runs", there("certify", "Heard", "--ai", "Robot", cwd=R), 0, "large: 9 is large", "halvings [1, 9] was not run", "writes [1, 9] was not run: it uses something that can reach outside Lean")
+    expect("the check says whose challenge it meets", there("check", cwd=R), 0, f"before certify: {PONDS}.large [1, 9], proved to meet {PONDS}.Short", "Ponds by Ann Lee")
+    methods("slow", "hungry", "large")
+    expect("one that never ends is stopped", there("certify", "Heard", "--ai", "Robot", cwd=R, run="from organum import before; before.SECONDS, before.MEMORY = 6, 1000; cli.main()"), 0, "slow [1, 9] was not run: it was stopped after 6 seconds", "hungry [1, 9] was not run: it was stopped when it took more than 1000 MB", "large: 9 is large")
+    (R / "organum.toml").write_text(settings, encoding="utf-8", newline="\n")
 
     # and answers what she asks
     six = D / "six.lean"
@@ -967,7 +1017,7 @@ end Organum.Rain""")
     (H / "eve/ponds").mkdir()
     T = project("dan", "Test", "4444444444", "Dan")
     def offered(data): (H / "eve/ponds/1.zip").write_bytes(data); return there("use", "eve/ponds", cwd=T, says="yes|yes")
-    expect("another check than ours", offered(signed(good, "eve/ponds", check=CHECK.replace("check-1", "main"))), 1, "another check than Organum's own")
+    expect("another check than ours", offered(signed(good, "eve/ponds", check=CHECK[:-40] + "1" * 40)), 1, "another check than Organum's own")
     expect("our check on a computer of theirs", offered(signed(good, "eve/ponds", computer="self-hosted")), 1, "GitHub's own computers")
     expect("another file than the one checked", offered(signed(good, "eve/ponds", digest="0" * 64)), 1, "not the file that was checked")
     expect("a blocked repository", offered(signed(good, "eve/ponds", repository="999")), 1, "Organum blocks this repository")

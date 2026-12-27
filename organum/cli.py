@@ -457,9 +457,16 @@ def answer(a):
     stem = rec.capital(re.sub(r"\W+", "_", a.name or file.stem).strip("_"))
     if not re.fullmatch(r"[A-Z]\w*", stem): raise Problem("name the answer with one word that starts with a letter: --name NAME")
     place = p.root / p.lean[0] / "Answers" / f"{stem}.lean"
-    if place.exists(): raise Problem(f"there is an answer named {stem} already. Give this one another name: --name NAME")
     if bad := rec.stale(p): raise Problem("\n".join(bad) + "\nrun `organum record`")
-    build(p.root, why.explain)
+    with again.aside(p, a.challenge) as fallen:
+        if place.exists(): raise Problem(f"there is an answer named {stem} already. Give this one another name: --name NAME")
+        fallen["replaced"] = not put(p, a, file, stem, place)
+        if not fallen["replaced"]: return 1
+        for old, now in fallen["moved"]: print(f"  the earlier answer {old} no longer holds, so it moved to {now}")
+
+
+def put(p, a, file, stem, place):
+    """Judge the file, and keep it if it is an answer. True if it was refused."""
     index = p.index(organum() / "scripts" / "Entries.lean")
     kept, others = chal.saved(p), share.asked(p)
     their = [n for n in others if n.removeprefix("Organum.") == a.challenge.removeprefix("Organum.")]

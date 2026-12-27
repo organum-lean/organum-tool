@@ -452,6 +452,15 @@ Before you answer:
 To use another method, get another answer accepted and name it here instead. For now, `certify` is the only moment, and
 the answer must give a list of texts.
 
+**Somebody else's method** arrives like any other work: `organum use OWNER/NAME`, then name it here in full, such as
+`"Ponds_1111111111.ask reports.value"`. If its author published the proof with it, that is enough, and the check names whose
+challenge it meets. Or certify a challenge of your own and prove that the method meets it. A method can only calculate:
+
+- What you took in is a definition that Lean's kernel checked. Your computer makes the program from it, so no program of the author arrives.
+- It isn't run if anything it uses can reach outside Lean (files, the network, other programs), or runs other code than its definition says.
+- It is stopped after 30 seconds, or when it takes more than 2 GB of memory. On Linux with `bubblewrap` it also has no network and can't write anything.
+- Its answer is text, shown to you on single lines. It can still be wrong or misleading where the challenge leaves room.
+
 **It can't weaken a check.** It runs only while a theorem says that it meets a challenge that is still certified as it
 stands. What it says is text for you to read, and it never counts as a yes or as a proof. One that can't run is named, and
 certifying goes on without it. `organum check` lists what runs, and what it was proved to do.

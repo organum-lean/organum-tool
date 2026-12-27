@@ -19,17 +19,25 @@ def explain(root, output, lean=None):
         if not path.is_file(): continue
         lines, found = path.read_text(encoding="utf-8").splitlines(), []
         for n, c in sorted(set(places), reverse=True):           # from the end, so that earlier places stay put
-            line = lines[n - 1] if n <= len(lines) else ""
-            if re.match(r"decide\b", line[c:]):
-                lines[n - 1] = line[:c] + re.sub(r"^decide(\s*\+\w+)*", "organum_why", line[c:])
-                found.append(n)
+            if undecided(lines, n, c): found.append(n)
         if not found: continue
         covered += sum(n in found for n, _ in places)
         answers = ask(root, lines, lean)
         for n in sorted(found):
             name = next((m[1] for l in reversed(lines[:n]) if (m := re.search(r"\b(?:theorem|lemma|example)\s+([^\s:({\[]+)", l))), "a claim")
+            start = next((i for i in range(n - 1, -1, -1) if re.search(r"\b(?:theorem|lemma|example)\b", lines[i])), n - 1)
+            if not re.match(r"(?s)(?:(?!:=).)*:=\s*by\s*organum_why", "\n".join(lines[start:n])): name = f"a step in the proof of {name}"      # the claim itself may still be true
             said.append(words(name, f"{file}, line {n}", answers.get(n)))
     return said, bool(errors) and covered == len(errors)
+
+
+def undecided(lines, n, at=None):
+    """Put the tactic where a failed `decide` stands on line n; False if none stands there."""
+    line = lines[n - 1] if n <= len(lines) else ""
+    places = [m for m in re.finditer(r"(?<![\w.])decide\b(\s*\+\w+)*", line) if at is None or m.start() == at]
+    for m in reversed(places): line = line[:m.start()] + "organum_why" + line[m.end():]
+    if places: lines[n - 1] = line
+    return bool(places)
 
 
 def ask(root, lines, lean=None):

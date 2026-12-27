@@ -11,8 +11,9 @@ from .platform import files_hash, organum, shared
 from .project import HERE, Problem, build, run, write
 
 HUB = "https://github.com/"
-# Organum's own check, by its exact version. A branch or a commit won't do: anybody's fork can bring those.
-CHECKS = [HUB + "organum-lean/organum-tool/.github/workflows/check-and-attest.yml@refs/tags/check-1"]
+# Organum's own check, by the exact commits of the versions that count. Whatever name one is called by, a commit's content can't change.
+WORKFLOW = HUB + "organum-lean/organum-tool/.github/workflows/check-and-attest.yml"
+CHECKS = [f"{WORKFLOW}@{c}" for c in ("0" * 40,)]
 BLOCKLIST = "https://raw.githubusercontent.com/organum-lean/organum-tool/main/blocklist.txt"
 LARGEST = 100 * 2**20      # bytes, of a published file once unpacked
 FORMAT, TAG = 1, "organum-"
@@ -80,7 +81,7 @@ def attested(attestation):
             v = said[f"1.3.6.1.4.1.57264.1.{n}"]
             return v[2 + (v[1] & 127 if v[1] > 127 else 0):].decode()
         subject, = json.loads(payload)["subject"]
-        return {"check": of(9), "computer": of(11), "digest": subject["digest"].get("sha256", ""), "repository": of(15), "account": of(17),
+        return {"check": f"{of(9).split('@')[0]}@{of(10)}", "computer": of(11), "digest": subject["digest"].get("sha256", ""), "repository": of(15), "account": of(17),
                 "at": of(12).removeprefix(HUB), "commit": of(13), "owner": of(16).removeprefix(HUB)}
     except Exception: return None      # whatever is wrong with it, it is no signature
 
@@ -236,7 +237,7 @@ def make(p):
             "used": {k: base64.b64encode(u.zip).decode() for k, u in used(p).items()}, "data": renamed(out.stdout, p.name, p.submitter)}
 
 
-def inspect(raw, blocked):
+def inspect(raw, blocked, checks=()):
     """The bundle with its `listing`, once everything in it was read again without running anything of its author's. Raises why it may
     not be published."""
     b, errors, listing, certificates = sound(raw), [], [], []
@@ -251,7 +252,7 @@ def inspect(raw, blocked):
             gather(k.bundle)
     gather(b)
     if inside:
-        rule = {"checks": CHECKS, "blocked": blocked, "accounts": [], "allowed": []}
+        rule = {"checks": [*CHECKS, *checks], "blocked": blocked, "accounts": [], "allowed": []}
         errors += [f"{k.key}, which it uses: {no}" for k, (no, _) in zip(inside.values(), shared(policy=rule, offers=[k.offer() for k in inside.values()])["unused"]) if no]
     if not errors:
         with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as d:
@@ -276,12 +277,12 @@ def inspect(raw, blocked):
 
 
 def main(args):
-    """For the workflow on GitHub: `python -m organum.share make OUT`, in the project; `python -m organum.share inspect IN OUT`, anywhere."""
+    """For the workflow on GitHub: `python -m organum.share make OUT`, in the project; `python -m organum.share inspect IN OUT COMMIT`, anywhere."""
     from .project import Project, find_lean
     find_lean()
     if args[0] == "make": Path(args[1]).write_text(json.dumps(make(Project()), ensure_ascii=False), encoding="utf-8")
     elif args[0] == "inspect":
-        raw = inspect(Path(args[1]).read_bytes(), blocklist())
+        raw = inspect(Path(args[1]).read_bytes(), blocklist(), [f"{WORKFLOW}@{args[3]}"] if args[3:] else ())      # the commit of the workflow that runs this
         Path(args[2]).write_bytes(raw)
         print(digest(raw))
 
@@ -299,7 +300,7 @@ on:
 permissions: {{}}
 jobs:
   organum:
-    uses: {CHECKS[-1].removeprefix(HUB).replace("refs/tags/", "")}
+    uses: {CHECKS[-1].removeprefix(HUB)}
     permissions:
       contents: write        # to put the checked file beside the version
       id-token: write        # to sign that it passed

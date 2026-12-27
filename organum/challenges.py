@@ -254,6 +254,8 @@ def judge(p, file, text, module, challenge, stem):
             words, everything = why.explain(d, errors, lean)
             here = "(?:" + re.escape(str(src)) + "|" + re.escape(src.name) + ")"
             tidy = lambda t: re.sub(here + r"(?:, line |:)(\d+)(?::\d+)?", place, t)
+            says = next((" ".join(s.split()) for s in reversed(re.findall(r"(?ms)^theorem\s[^:]*:\s*(.*?)\s*:=", text)) if re.search(rf"\b{re.escape(title)}\b", s)), None)
+            if says: words = [f"the answer given is {says}. It isn't proved:", *words]
             return no("\n".join(map(tidy, words)) if everything else "Lean does not accept it:\n" + tidy("\n".join(said.splitlines()[:20])), bool(seal))
         again = program("leanchecker", STEM)
         if again.returncode: return no("Lean's kernel does not accept it when it checks the compiled file again:\n" + (again.stdout + again.stderr).strip()[:400], bool(seal))
