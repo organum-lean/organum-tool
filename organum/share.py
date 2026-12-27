@@ -271,9 +271,8 @@ def inspect(raw, blocked, checks=()):
             write(d / "lakefile.toml", f'name = "inspected"\ndefaultTargets = ["Used"]\n\n[[require]]\nname = "organum"\npath = {json.dumps(organum().as_posix())}\n')
             this = Package.__new__(Package); this.bundle, this.key, this.project, this.facts = b, key, b["project"], None
             install(d, [*inside.values(), this])
-            try:
-                if any(k.mathlib() for k in [*inside.values(), this]): base.ready(d)
-                build(d)
+            if any(k.mathlib() for k in [*inside.values(), this]): base.ready(d)
+            try: build(d)
             except Problem as e: errors.append("Lean does not accept it: " + str(e)[-600:])
             else:
                 write(d / "names", "\n".join(b["words"]) + "\n")

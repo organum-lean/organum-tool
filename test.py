@@ -1095,6 +1095,7 @@ with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as d:
         (M / "Mathlib/Data/Nat/Prime/Basic.lean").write_text("/-- stands in for the real one. -/\ndef Nat.Prime (p : Nat) : Prop := 2 ≤ p ∧ ∀ m, m ∣ p → m = 1 ∨ m = p\n\ntheorem Nat.Prime.two_le {p : Nat} (h : p.Prime) : 2 ≤ p := h.1\n", encoding="utf-8")
         git("init", "-q", cwd=M); commit(M)
         os.environ["MATHLIB"] = f"{M.as_uri()}|{git('rev-parse', 'HEAD', cwd=M).strip()}|"
+        base.FINGERPRINT = None
     PRIME = "/-- a prime is not one. -/\ntheorem not_one (p : Nat) (h : p.Prime) : p ≠ 1 := by have := h.two_le; omega\n\n/-- find a number that no prime is. -/\ndef Never (n : Nat) : Prop := ∀ p : Nat, p.Prime → p ≠ n\n"
     P = project("ann", "Ponds", "1111111111", "Ann Lee", PRIME)
     edit(P / "Ponds/Claims.lean", "import Ponds.Data.Counts", "import Ponds.Data.Counts\nimport Mathlib.Data.Nat.Prime.Basic")

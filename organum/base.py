@@ -7,7 +7,7 @@ from pathlib import Path
 from .project import Problem, run, write
 
 URL, VERSION, REV = "https://github.com/leanprover-community/mathlib4", "v4.37.0-rc2", "0c200c9b54fe785fbaeea52be8f47c60245788bc"
-FINGERPRINT = None
+FINGERPRINT = "6a4285c5e931aa4251c8d3f91c79dbfdd4db5db56c7b5d698eafe924877a6aac"      # Dec 27, 2026: `leanchecker --fresh Mathlib`, 25 minutes
 MODULE = re.compile(r"Mathlib(\.\w+)*")
 
 
