@@ -13,7 +13,7 @@ from .project import HERE, Problem, build, run, write
 HUB = "https://github.com/"
 # Organum's own check, by the exact commits of the versions that count. Whatever name one is called by, a commit's content can't change.
 WORKFLOW = HUB + "organum-lean/organum-tool/.github/workflows/check-and-attest.yml"
-CHECKS = [f"{WORKFLOW}@{c}" for c in ("942d4119d0a0120005c094521b1e013db909c31a",)]
+CHECKS = [f"{WORKFLOW}@{c}" for c in ("e3a050faec8400924c9cebe62d86657e23273839",)]
 BLOCKLIST = "https://raw.githubusercontent.com/organum-lean/organum-tool/main/blocklist.txt"
 LARGEST = 100 * 2**20      # bytes, of a published file once unpacked
 FORMAT, TAG = 1, "organum-"
