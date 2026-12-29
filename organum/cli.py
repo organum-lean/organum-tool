@@ -178,7 +178,7 @@ def settle(p, r, unseen):
 
 def entered(p, r):
     """Make a draft a record. Lean refuses it if something that must be known is not."""
-    rec.lean_text(p, r, "2000-01-01")
+    rec.buildable(p, r, rec.lean_text(p, r, "2000-01-01"))
     toml = p.root / "organum.toml"
     write(toml, toml.read_text(encoding="utf-8").rstrip() + "\n\n" + rec.entry(r))
     ent.drop(p, r["name"])
@@ -535,7 +535,9 @@ def to_certify(p, name):
     told = cl.tell(p, {full, *kept})
     by_name = record_ids(p, index)[0]
     helped = list(bef.lines(bef.run(p, "certify", chal.state(p, told, by_name, index, all_here=False)))) if p.before else []
-    ch = chal.about(told, full, trust.limits(p, index, [full]).get(full), prints.project(p))
+    data = prints.project(p)
+    ch = chal.about(told, full, trust.limits(p, index, [full]).get(full), data)
+    ch["borrowed"] = prints.borrowed(p, data, full)
     if no := trust.refusals(p, [(full, ch["limits"])]): raise Problem(f"no answer could ever count: {no[full].replace('it rests', f'{chal.brief(full)} itself rests', 1)}")
     return index, ch, by_name, helped
 
@@ -695,7 +697,7 @@ def put(p, a, file, stem, place):
     if their: told[full]["doc"] = others[full]["says"]
     ch = chal.about(told, full, trust.limits(p, [{"name": n} for n in others[full]["beside"]] if their else index, [full]).get(full), None if their else prints.project(p))
     if not their and chal.old_form(kept[full]): raise Problem(f"{short} was certified with an older version of the tool, whose fingerprints other programs can't make. Certify it again first: organum certify {short}")
-    if not their and ch["fingerprint"] != kept[full]["fingerprint"]: raise Problem(f"{short} changed since it was {chal.certifier(kept[full])}. Certify it again first")
+    if not their and not chal.same(kept[full], ch): raise Problem(f"{short} changed since it was {chal.certifier(kept[full])}. Certify it again first")
     try: text = file.read_text(encoding="utf-8-sig")
     except UnicodeDecodeError: raise Problem(f"{a.file} is not saved as UTF-8")
     r, whole, seal = chal.judge(p, file, text, entry["module"], full, stem, a.ai)

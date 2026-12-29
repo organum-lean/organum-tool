@@ -1,11 +1,12 @@
 """Data files as Organum records. One path for every kind of observation: a table (CSV, TSV, JSON or
 JSON lines), one row per observation, and a line in organum.toml saying where it came from. The Lean
 file is written from the table and never edited by hand, so `organum check` can write it again and compare."""
-import csv, datetime, hashlib, json, re, urllib.parse
+import csv, datetime, hashlib, json, re, tempfile, urllib.parse
 from decimal import Decimal, InvalidOperation
+from pathlib import Path
 
 from .plugins import output
-from .project import Problem, write
+from .project import Problem, run, write
 
 ORIGINS = ("program", "instrument", "person", "paper")
 KEYWORDS = set("""abbrev at axiom by class def deriving do else end example extends for from fun have if import in
@@ -13,6 +14,7 @@ inductive instance let macro match mut mutual namespace notation of open prefix 
 structure syntax then theorem universe variable where while with Type Prop Sort true false""".split())
 FORMATS = (".csv", ".tsv", ".json", ".jsonl")
 RUN = ("command", "language", "version", "code", "inputs", "output", "who", "day")      # the details of a program's run, as Organum/Standard.lean wants them
+TRIED = 30_000          # from this length on, Lean tries a table before it is entered
 MAX_BYTES = 90_000      # Organum takes files under 100 KB
 
 
@@ -341,6 +343,19 @@ end Organum.{p.name}
     return text
 
 
+def buildable(p, r, text):
+    """Refuse a table that is too long for Lean in one piece. How long that is depends on what the cells hold, so a long one is tried."""
+    if len(text.encode()) < TRIED: return
+    run(["lake", "build", *re.findall(r"(?m)^import (\S+)", text)], p.root)      # in a new project nothing is built yet
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as d:
+        write(Path(d) / "Table.lean", text)
+        out = run(["lake", "env", "lean", str(Path(d) / "Table.lean")], p.root)
+    if out.returncode:
+        n, said = len(table(p, p.root / r["file"])[1]), (out.stdout + out.stderr).strip()
+        if "maximum recursion depth" not in said: raise Problem(f"{r['name']}: Lean can't build it:\n{said[:600]}")
+        raise Problem(f"{r['name']}: Lean can't take {n} rows like these in one piece. Split the table into files of at most {n // 2} rows, and enter each as a record of its own")
+
+
 def entry(r):
     """A record's entry in organum.toml."""
     def value(v): return "{ " + ", ".join(f"{json.dumps(k, ensure_ascii=False)} = {json.dumps(x)}" for k, x in v.items()) + " }" if isinstance(v, dict) else json.dumps(v, ensure_ascii=False)
@@ -405,7 +420,9 @@ def refresh(p, look=None, only=None):
         if f.is_file():
             old = f.read_text(encoding="utf-8")
         if old is None or lean_text(p, r, day_of(f)) != old:
-            write(f, lean_text(p, r, datetime.date.today().isoformat()))
+            text = lean_text(p, r, datetime.date.today().isoformat())
+            if old is not None: buildable(p, r, text)      # a new one was tried when it came in
+            write(f, text)
             done.append(f.relative_to(p.root).as_posix())
     return done
 
