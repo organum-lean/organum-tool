@@ -89,9 +89,10 @@ end Organum.{p.name}
     if wrong:       # in Organum's own form, so that every certificate that lists the record shows it
         here = f"{p.name}Retractions{number}"
         home = {n: next(m for m, f in mods.items() if re.search(rf"(?m)^def {re.escape(n.rsplit('.', 1)[-1])}\s*:", f.read_text(encoding="utf-8"))) for n, _ in wrong}
+        more = f', who := "{p.submitter}", day := "{day}"' if "  who " in (box / "Organum" / "Core.lean").read_text(encoding="utf-8") else ""      # Organum before Dec 29, 2026 didn't ask
         body = "\n".join(f"""/-- a record that turned out wrong. -/
 def retraction{number}_{i} : Retraction :=
-  {{ record := "{n.removeprefix('Organum.')}", reason := "{REASON}{i}" }}
+  {{ record := "{n.removeprefix('Organum.')}", reason := "{REASON}{i}"{more} }}
 """ for i, (n, _) in enumerate(wrong, 1))
         write(box / "Organum" / f"{here}.lean", entry("\n".join(["import Organum.Core", *(f"import {m}" for m in sorted(set(home.values())))])
               + f"\n\nnamespace Organum.{p.name}\n\n{body}\nend Organum.{p.name}\n", here, renamed, p, day))

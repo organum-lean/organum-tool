@@ -1,0 +1,11 @@
+{
+ "about": "the spare key may announce a new key and nothing else",
+ "kind": "signed",
+ "given": {
+  "entry": "{\"maker\": {\"tag\": \"35b723ac784895d334f0022848297e36\", \"called\": \"Ann\", \"keys\": [{\"key\": \"ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIHEys457PbKEeqLR2mXmBfTmhdYtYEBxL6JCEMOMGOA8\", \"spare\": \"ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIGSuy9Mp2ILRGdXNinpMRExesZJ36zC0ByCjALhQ5P35\", \"since\": \"2026-12-01T00:00:00Z\"}]}, \"says\": \"three frogs\"}",
+  "signature": "-----BEGIN SSH SIGNATURE-----\nU1NIU0lHAAAAAQAAADMAAAALc3NoLWVkMjU1MTkAAAAgZK7L0ynYgtEZ1c2KekxETF6xkn\nfrMLQHIKMAuFDk/fkAAAAMc2lnbmVkLWVudHJ5AAAAAAAAAAZzaGE1MTIAAABTAAAAC3Nz\naC1lZDI1NTE5AAAAQEnJXg7jte1mw9GAfclRVCDydMMw014SZ7eITr0IAvLN5afPNajF8O\nQuA0VgN0+X9fvfya5v+0kN5HtVrkSaOw0=\n-----END SSH SIGNATURE-----\n"
+ },
+ "expect": {
+  "verdict": "refuse"
+ }
+}

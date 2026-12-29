@@ -10,7 +10,7 @@ from .project import Problem, short
 
 LINK = re.compile(r"\[((?:[^\[\]]|\[[^\[\]]*\])*)\]\(organum:([^\s()]*)\)")
 CODE = re.compile(r"(```.*?(?:```|\Z)|~~~.*?(?:~~~|\Z)|`[^`\n]*`)", re.S)
-OTHERS = re.compile(r"\b[A-Z]\w*_[1-9]\d{9}\.\w+(?:\.\w+)*")      # a name in what other people published
+OTHERS = re.compile(r"\b[A-Z]\w*_[0-9a-f]{32}\.\w+(?:\.\w+)*")      # a name in what other people published
 ADDRESS = "https://organum.invalid/"          # a name nobody can own; a connector catches the press
 
 
@@ -53,7 +53,7 @@ def views(p, names):
         rests = (now or c or {"records": []})["records"]
         q = answers.get(n)
         found.append({"verdict": "absent" if not c or after and not now else now["verdict"] if now else "proved", "current": current,
-                      "records": [ids[r] for r in rests if r in ids], "score": bool(q and not q["records"] and rests), "typed": bool(c and not rests and (c["typed"] or q))})
+                      "records": [ids[r] for r in rests if r in ids], "score": bool(q and not q["records"] and rests), "typed": bool(c and not rests and (c["typed"] or q)), "ran": any(records.get(r, {}).get("ran") for r in rests)})
         return len(found) - 1
 
     out = []

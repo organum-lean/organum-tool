@@ -24,6 +24,7 @@ jobs:
       - run: npm install -g @anthropic-ai/claude-code      # to try the plugin in it
       - run: pip install .
       - run: python test.py
+      - run: python cases/run.py python -m organum.case      # the cases that any program following the same rules must answer
 
   newcomer:      # a computer without Lean or uv, set up with one line and then used once
     strategy:

@@ -8,7 +8,7 @@ HERE = Path(__file__).resolve().parent
 # The words that had another name before Dec 27, 2026, and what to type now
 OLD = {"enter": "`organum record NAME` looks at what waits", "compare": "`organum record NAME --compared`", "retract": "`organum withdraw NAME --wrong \"why\"`",
        "remove": "`organum withdraw NAME` for a record of yours, `organum use --stop OWNER/PROJECT` for somebody else's work", "claims": "`organum show claims`", "page": "`organum show page`",
-       "log": "`organum show log`", "who": "`organum show me`, and `organum set name` or `organum set number` to change it", "ai": "`organum set ai NAME`, and `organum show me` lists yours",
+       "log": "`organum show log`", "who": "`organum show me`, and `organum set name` or `organum set key FILE` to use yours on another computer", "ai": "`organum set ai NAME`, and `organum show me` lists yours",
        "push": "`organum publish` publishes in a repository of your own. Organum's shared library isn't open yet"}
 OWN = {"new", "open", "record", "ask", "certify", "answer", "find", "show", "check", "publish", "use", "withdraw", "set", "freeze", *OLD}      # commands no plugin can replace
 
@@ -32,12 +32,12 @@ class Project:
         if not re.fullmatch(r"[A-Z]\w*", self.name):
             raise Problem("organum.toml: `name` must be a capitalised word, such as \"Ponds\"")
         if self.name == "Used": raise Problem("organum.toml: `Used` is the folder for other people's work. Give the project another name")
-        self.submitter = t.get("submitter", "")         # the tag every record carries, such as 4827105936
+        self.submitter = t.get("submitter", "")         # the tag every record carries, the fingerprint of their first key, see keys.py
         self.who = t.get("called") or self.submitter    # the name people read; it proves nothing
         self.known = {**t.get("people", {}), self.submitter: self.who} if self.who != self.submitter else dict(t.get("people", {}))      # names for tags, for reading
         try: self.known = {n: x["called"] for n, x in json.loads((self.root / "used" / "packages.json").read_text(encoding="utf-8"))["people"].items()} | self.known
         except (OSError, ValueError, KeyError): pass
-        self.opened = t.get("opened", "")               # the number of whoever wrote it first, in a copy that `organum open` made
+        self.opened = t.get("opened", "")               # the tag of whoever wrote it first, in a copy that `organum open` made
         self.lean = t.get("lean", [self.name])          # the project's Lean libraries
         self.software = t.get("software", [])           # Python files that use `follows`
         self.records = t.get("records", [])
@@ -102,7 +102,7 @@ class Project:
 
 def short(name):
     """The last part of a declaration's name, and whose it is if it was published by somebody else."""
-    m = re.match(r"Organum\.(\w+)_([1-9]\d{9})\.", name)
+    m = re.match(r"Organum\.(\w+)_([0-9a-f]{32})\.", name)
     return name.rsplit(".", 1)[-1] + (f" ({m[1]}, by {m[2]})" if m else "")
 
 

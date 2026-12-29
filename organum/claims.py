@@ -6,6 +6,7 @@ a new version with a reason, and the old one stays in claims/. What a claim says
 and which steps up are proved is read from Lean, never from the entry."""
 import datetime, hashlib, json, re
 
+from . import trust
 from .project import HERE, Problem, run, write
 
 ROLES = ("main", "part", "side", "future")
@@ -58,7 +59,11 @@ def read(p, index, challenges=()):
     told = tell(p, {*stated.values(), *samples.values(), *challenges})
     short = {full: n for n, full in stated.items()}
     about = [(d["name"], a) for d in told.values() for a in d.get("about", [])]
-    return told, [state(p, n, c, stated, samples.get(n), told, short, about) for n, c in named.items()]
+    out = [state(p, n, c, stated, samples.get(n), told, short, about) for n, c in named.items()]
+    ran = trust.runs(p, index) if any(s["answers"] for s in out) else ()
+    for s in out:
+        for a in s["answers"]: a["ran"] = [r for r in a["records"] if r in ran]
+    return told, out
 
 
 def state(p, name, c, stated, sample, told, short, about):
@@ -161,7 +166,7 @@ def status(s):
 
 def answer(s, a):
     said = ("reported" + (f" {', '.join(a['numbers'])}" if a["numbers"] else "")) if s["kind"] == "reports" and a["holds"] else "HOLDS" if a["holds"] else "DOES NOT HOLD"
-    return (f"{said} on {', '.join(r.rsplit('.', 1)[-1] for r in a['records'])}" + (f", assuming {'; '.join(a['assumes'])}" if a["assumes"] else "")
+    return (f"{said} on {', '.join(r.rsplit('.', 1)[-1] for r in a['records'])}" + (" (a program's run, which Lean didn't check)" if a.get("ran") else "") + (f", assuming {'; '.join(a['assumes'])}" if a["assumes"] else "")
             + (", but its sample was not shown to fit" if a["sample"] is False else ""))
 
 

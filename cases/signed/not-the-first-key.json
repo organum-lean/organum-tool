@@ -1,0 +1,11 @@
+{
+ "about": "the tag is not the fingerprint of the first key",
+ "kind": "signed",
+ "given": {
+  "entry": "{\"maker\": {\"tag\": \"35b723ac784895d334f0022848297e36\", \"called\": \"Ann\", \"keys\": [{\"key\": \"ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIIQnxl6mBALTq3+aU8jpmREinieN10/sz43vInWfZwaw\", \"spare\": \"\", \"since\": \"2026-12-01T00:00:00Z\"}]}, \"says\": \"three frogs\"}",
+  "signature": "-----BEGIN SSH SIGNATURE-----\nU1NIU0lHAAAAAQAAADMAAAALc3NoLWVkMjU1MTkAAAAghCfGXqYEAtOrf5pTyOmZESKeJ4\n3XT+zPje8idZ9nBrAAAAAMc2lnbmVkLWVudHJ5AAAAAAAAAAZzaGE1MTIAAABTAAAAC3Nz\naC1lZDI1NTE5AAAAQLA0b6Ez8pGdBuszWxp1xQCzIQmi5rAEjJ3FWrGuyZZpg+5C+bLjeW\nElGyFFgPAbnM/0xwIPBvK0UbEswbTbpgQ=\n-----END SSH SIGNATURE-----\n"
+ },
+ "expect": {
+  "verdict": "refuse"
+ }
+}

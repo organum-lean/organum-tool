@@ -62,7 +62,8 @@ def make(p, files):
             out.append(f"<article>{p_(s['text'])}{p_('Rests on ' + names(s['claims']), 'small')}" + (p_("Known difference: the paper says something else.", "warn") if s["known_difference"] else "") + "</article>")
     out.append("<h2>Everything proved</h2>")
     for t in c["claims"]:
-        rests = f"Rests on the records {names(t['records'])}." if t["records"] else (
+        ran = [r for r in t["records"] if records.get(r, {}).get("ran")]
+        rests = f"Rests on the records {names(t['records'])}." + (f" {names(ran)}: a program's run, and Lean didn't check what the program did." if ran else "") if t["records"] else (
             "Rests on no record, though it has figures or text typed in. No source is kept for them." if t["typed"] else "Rests on no record: mathematics, not a finding about the world.")
         out.append(f"<article>{p_(t['doc'] or t['name'])}{p_(p.label(t['name']), 'small')}{p_(rests, 'warn' if t['typed'] else 'small')}"
                    f"{p_(t['words'] and 'Uses the words ' + names(t['words']) + '.', 'small')}{lean(t['says'])}</article>")

@@ -1,0 +1,11 @@
+{
+ "about": "a new key that neither of them announced",
+ "kind": "signed",
+ "given": {
+  "entry": "{\"maker\": {\"tag\": \"35b723ac784895d334f0022848297e36\", \"called\": \"Ann\", \"keys\": [{\"key\": \"ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIHEys457PbKEeqLR2mXmBfTmhdYtYEBxL6JCEMOMGOA8\", \"spare\": \"ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIGSuy9Mp2ILRGdXNinpMRExesZJ36zC0ByCjALhQ5P35\", \"since\": \"2026-12-01T00:00:00Z\"}, {\"key\": \"ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIGbQi7CPrHE7KpiQTQ2YpU2PN+4ORiixdb2+3GabP287\", \"spare\": \"\", \"since\": \"2026-12-05T00:00:00Z\", \"signature\": \"-----BEGIN SSH SIGNATURE-----\\nU1NIU0lHAAAAAQAAADMAAAALc3NoLWVkMjU1MTkAAAAghCfGXqYEAtOrf5pTyOmZESKeJ4\\n3XT+zPje8idZ9nBrAAAAAKa2V5LWNoYW5nZQAAAAAAAAAGc2hhNTEyAAAAUwAAAAtzc2gt\\nZWQyNTUxOQAAAECcERxphoyrYNKl+nsDMcs1/gI3Itog7g8R6EmxOzKkYmVdnvNZbmIdng\\nwS3FA1v8vVJPjNErYv4PWBaAxQwpkN\\n-----END SSH SIGNATURE-----\\n\"}]}, \"says\": \"three frogs\"}",
+  "signature": "-----BEGIN SSH SIGNATURE-----\nU1NIU0lHAAAAAQAAADMAAAALc3NoLWVkMjU1MTkAAAAgZtCLsI+scTsqmJBNDZilTY837g\n5GKLF1vb7cZps/bzsAAAAMc2lnbmVkLWVudHJ5AAAAAAAAAAZzaGE1MTIAAABTAAAAC3Nz\naC1lZDI1NTE5AAAAQNv5sJirfDPP1c9CjHD+wfYRWt+4m8snZ5TIxBkHsWJkJzIVY4si5e\n/nSq1Xj5z2o9FvA0Kk3D6k1Kmz4ofb2wQ=\n-----END SSH SIGNATURE-----\n"
+ },
+ "expect": {
+  "verdict": "refuse"
+ }
+}

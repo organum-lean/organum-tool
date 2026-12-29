@@ -1,0 +1,18 @@
+{
+ "about": "an objection is shown and doesn't count for everybody",
+ "kind": "mark",
+ "given": {
+  "owner": "22222222222222222222222222222222",
+  "retraction": {
+   "record": "Organum.Ponds.counts",
+   "reason": "the sensor was broken",
+   "who": "11111111111111111111111111111111",
+   "day": "2026-12-29",
+   "replacement": null
+  }
+ },
+ "expect": {
+  "verdict": "accept",
+  "counts": false
+ }
+}

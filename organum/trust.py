@@ -1,6 +1,6 @@
 """Whose records an answer rests on, and which AI helped. A challenge says what it allows in definitions beside it:
 
-  def LivelyPond_people : List String := ["4827105936"]      only records these people entered
+  def LivelyPond_people : List String := ["8c1f0b…"]      only records these people entered
   def LivelyPond_sources : List String := ["clinicaltrials.gov"]   only records fetched from these sources
   def LivelyPond_no_ai : Bool := true      only work for which nobody names an AI
 
@@ -10,7 +10,7 @@ import json, re
 from .platform import allowed
 from .project import HERE, Problem
 
-TAG = re.compile(r"[1-9]\d{9}|[a-z][a-z0-9-]*:[A-Za-z0-9][\w.@-]*", re.ASCII)      # an Organum number, or a place and an account there
+TAG = re.compile(r"[0-9a-f]{32}|[a-z][a-z0-9-]*:[A-Za-z0-9][\w.@-]*", re.ASCII)      # a maker's tag, or a place and an account there
 ENDS = {"people": "_people", "sources": "_sources", "noAI": "_no_ai"}
 MADE = {"Answers": re.compile(r"(?m)^/-! An answer to .*?\. Made with (.+)\. -/$"), "Asked": re.compile(r"(?m)^Written with (.+)\. -/$")}
 WRITTEN = r"(?:(?!-/).)*?\bWritten with ([^\n]+?)\.\s*-/"      # at the end of the words above a definition, or of a note `/-! ... -/` for its whole file
@@ -31,9 +31,9 @@ def limits(p, index, challenges):
             if given: out.setdefault(c, {"people": None, "sources": None})[k] = True
             continue
         given = read.get(n, {}).get("lists")
-        if given is None: raise Problem(f"{n} must be a list of texts, such as [\"4827105936\"]")
+        if given is None: raise Problem(f"{n} must be a list of texts, such as [\"8c1f0b…\"]")
         bad = [x for x in given if not (TAG.fullmatch(x) if k == "people" else re.fullmatch(r"[a-z0-9][a-z0-9.-]*\.[a-z]+", x))]
-        if bad: raise Problem(f"{n}: {bad[0]!r} is not " + ("somebody's number, such as 4827105936. It stands in each of their records, and `organum show me` shows yours" if k == "people" else "a source's address without https://, such as clinicaltrials.gov"))
+        if bad: raise Problem(f"{n}: {bad[0]!r} is not " + ("somebody's tag of 32 letters and digits. It stands in each of their records, and `organum show me` shows yours" if k == "people" else "a source's address without https://, such as clinicaltrials.gov"))
         out.setdefault(c, {"people": None, "sources": None})[k] = given
     return out
 
@@ -58,15 +58,15 @@ def writers(p, index):
 
 def authors(p, index):
     """Who wrote each definition, claim and challenge that can be used here, for a person to read. For what others published, Organum's check
-    confirmed the number, and which AI helped is what its author said."""
+    confirmed the tag, and which AI helped is what its author said."""
     from . import share      # which is above this file
     ais, recorded = writers(p, index), {f"Organum.{p.name}.{r['name']}" for r in p.records}
     with_ = lambda xs: f", written with {', '.join(xs)}" if xs else ""
     me = f"{p.known.get(p.opened, p.opened)} ({p.opened}), in the project this is a copy of, unless it was changed here" if p.opened else p.who + (f" ({p.submitter})" if p.submitter not in ("", p.who) else "")
     out = {e["name"]: me + with_(ais.get(e["name"])) for e in index if e["lines"] and e["name"] not in recorded}
     for k in share.used(p).values():
-        for d in k.bundle["listing"]:
-            if d["kind"] != "record": out[d["name"]] = f"{share.one_line(k.bundle['called'], 80)} ({k.number}), in {k.project}{with_(k.wrote(d['name']))}"
+        for d in k.listing:
+            if d["kind"] != "record": out[d["name"]] = f"{k.called(80)} ({k.tag}), in {k.project}{with_(k.wrote(d['name']))}"
     return out
 
 
@@ -88,6 +88,15 @@ def tagged(p):
     return {m: f" (made with an AI: {', '.join(ais)})" for m in p.modules() if (ais := helped(p, m))}
 
 
+def runs(p, index):
+    """The records that are what a program gave, here and in what others published. Which ways in are a program's is Lean's to say."""
+    from . import share      # which is above this file
+    from .platform import shared
+    routes = {e["name"]: e["intake"]["route"] for e in index if e["kind"] == "record"}
+    routes |= {d["name"]: d["intake"]["route"] for k in share.used(p).values() for d in k.listing if d.get("intake")}
+    return {n for n, ran in zip(routes, shared(routes=list(routes.values()))["ran"]) if ran} if routes else set()
+
+
 def origins(p, found):
     """Who entered each record, and where it was fetched, as far as somebody checked it: the tool, for this project's own
     records, and Organum's check, for those in Organum and those that people published. What another file says about itself is no proof."""
@@ -97,8 +106,8 @@ def origins(p, found):
     readers = {f"Organum.{p.name}.{r['name']}": r["read_by"] for r in p.records if r.get("read_by")}
     for r in found["records"]:
         shared = r["module"] not in own and (p.root / ".lake" / "packages" / "organum" / (r["module"].replace(".", "/") + ".lean")).is_file()
-        by = theirs.get((r["module"] or "").removeprefix("Used."))      # only its own number: the account behind it was shown to the person
-        known = shared or r["module"] in own and r["submitter"] in (p.submitter, entered.get(r["name"])) or by and r["submitter"] == by.number
+        by = theirs.get((r["module"] or "").removeprefix("Used."))      # only its own tag: the person allowed it
+        known = shared or r["module"] in own and r["submitter"] in (p.submitter, entered.get(r["name"])) or by and r["submitter"] == by.tag
         route = r["route"] or ""
         reader = re.search(r" Read from the original by an AI: (.*?)\.(?: |$)", by.bundle["words"].get(r["name"], "")) if by else None
         ais = [*by.ais(), *([reader[1]] if reader else [])] if by else [readers[r["name"]]] if r["name"] in readers else []
