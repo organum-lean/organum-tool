@@ -744,7 +744,9 @@ with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as d:
     expect("rows typed by hand", person("evening\nOne visit\nmy notebook\npond, frogs\nnorth, 4\nsouth\n\"south, low\", 6\n\nyes\n", "record", "--typed"), 0,
            "row 2 has 1 cells", "south, low", "evening is a record")
     expect("their record", lean("Evening"), 0, '⟨"south, low", 6⟩', "Came from a person: my notebook. -/")
-    expect("nobody will look", tool("record", str(outside), "--name", "quick", "--about", "One visit", "--from", "program", "--unseen", cwd=P), 0, "quick is a record")
+    expect("nobody will look", tool("record", str(outside), "--name", "quick", "--about", "One visit", "--from", "program", "--unseen", cwd=P), 0, "quick is a record", "Not known: the command, the program's version and what it read")
+    expect("a paper that isn't here", tool("record", str(outside), "--name", "paperless", "--about", "One visit", "--from", "paper", "--unseen", cwd=P), 0, "not said which", "whether a person or an AI read it")
+    expect("taken out again", tool("withdraw", "paperless", cwd=P), 0, "took paperless out")
     expect("so the record says it", lean("Quick"), 0, "Nobody looked at it before it was entered.")
 
     # an address
@@ -778,7 +780,7 @@ print("Here it is:\\n```csv\\npond,mean,found_in\\nnorth,5.5,Table 1\\nsouth,4.5
     expect("the person agrees", person("yes\n", "record", "smith2020"), 0, "it can be wrong. Compare it with data/originals/smith2020.txt", "smith2020 is a record")
     expect("its record names the AI", lean("Smith2020"), 0, "Read from the original by an AI: Robot 1.", "from 1 original file, sha256:")
     expect("an AI that read it elsewhere", tool("record", str(outside), "--name", "smith", "--ai", "Claude", "--about", "x", "--from", "paper", cwd=P), 1, "--originals the file it read")
-    expect("is named too", tool("record", str(outside), "--name", "smith", "--ai", "Claude", "--originals", str(paper), "--about", "x", "--from", "paper", cwd=P), 1, "by an AI: Claude", "data/originals/smith2020.txt")
+    expect("is named too", tool("record", str(outside), "--name", "smith", "--ai", "Claude", "--originals", str(paper), "--about", "x", "--from", "paper", cwd=P), 1, "by an AI: Claude", "Not known: where in the original each row stands", "data/originals/smith2020.txt")
     expect("dropped", tool("withdraw", "smith", cwd=P), 0, "dropped the draft smith")
 
     # an address with a key
@@ -894,7 +896,11 @@ theorem answer : Heard (mine.value.headD 0) := by unfold Heard; decide
     expect("a record under another name for its type", tries("Heard", "alias", renamed_), 1, "nothing shows who entered that")
     expect("one with a name like Organum's own", tries("Heard", "likeours", renamed_.replace("def mine", "def _root_.Organum.Record.mine").replace("(mine", "(_root_.Organum.Record.mine")), 1, "nothing shows who entered that")
     expect("one made inside the answer", tries("Heard", "inside", re.sub(r"(?s)/-- frogs.*?intake := (.*?) }\n", r"/-- a number. -/\ndef n : Nat := (Record.mk [20] \1).value.headD 0\n", own).replace("(mine.value.headD 0)", "n")), 1, "made without being entered")
-    edit(claims, "end Organum.Ponds", "/-- some record holds a number above seven. -/\ndef Any : Prop := ∃ r : Record (List Nat), 7 < r.value.headD 0\n\n/-- there are no frogs. -/\ndef Never : Prop := (7 : Nat) < 0\n\nend Organum.Ponds")
+    edit(claims, "end Organum.Ponds", "/-- some record holds a number above seven. -/\ndef Any : Prop := ∃ r : Record (List Nat), 7 < r.value.headD 0\n\n/-- there are no frogs. -/\ndef Never : Prop := (7 : Nat) < 0\n\n/-- a number is over the first count. -/\ndef Over : Prop := ∃ n : Nat, counts.value.length < n\n\nend Organum.Ponds")
+    expect("a challenge that leaves something open", tool("certify", "Over", "--ai", "Robot", cwd=P), 0, "It leaves something for the answer to choose")
+    expect("what an answer types in is shown", tries("Over", "typed_in", re.sub(r"(?s)/-- frogs.*?intake := .*? }\n", "", own).replace("Heard (mine.value.headD 0) := by unfold Heard; decide", "Over := ⟨4321, by decide⟩")), 0, "accepted", "Typed into it, so no record says where it comes from: 4321")
+    expect("and in the check", tool("check", cwd=P), 0, "typed into it, and in no record: 4321")
+    (P / "Ponds/Answers/Typed_in.lean").unlink(); (P / "challenges/Over.json").unlink()
     tool("certify", "Any", "--ai", "Robot", cwd=P); tool("certify", "Never", "--ai", "Robot", cwd=P)
     expect("without limits it counts, and is named", tries("Any", "open", renamed_.replace("Heard (mine.value.headD 0) := by unfold Heard; decide", "Any := ⟨mine, by decide⟩") + "/-- nothing is said about x. -/\ntheorem aside (x : Empty) : Never := x.elim\n"), 0, "accepted", "mine (which came with the answer, and nobody entered it as a record)")
     expect("and in the check, where a proof under a condition answers nothing", tool("check", cwd=P), 0, "! rests on mine", never=("answered by Ponds.Answers.Open.aside",))
@@ -992,7 +998,7 @@ with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as d:
     expect("somebody looks at what it gave", tool(*run, cwd=P), 1, "Nothing is entered until", "rounds")
     expect("a program's run is entered", tool("record", "dice", "--unseen", cwd=P), 0, "dice is a record")
     lean = (P / "Ponds/Data/Dice.lean").read_text(encoding="utf-8")
-    expect("with its details in the record", (0, lean), 0, 'route := "run: python dice.py seed.txt; Python 3.', "; code dice.py sha256:", "; read seed.txt sha256:", "; gave sha256:", f"run by {ANN} on ", "Lean didn't check what the program did")
+    expect("with its details in the record", (0, lean), 0, 'route := "run: python dice.py seed.txt; Python 3.', "; code dice.py sha256:", "; read seed.txt sha256:", "; gave sha256:", f"run by {ANN} on ", "Lean didn't check what the program did", "Not known: whether the program read files that aren't named", never=("speaks of",))
     edit(P / "Ponds/Claims.lean", "import Ponds.Data.Counts", "import Ponds.Data.Counts\nimport Ponds.Data.Dice")
     edit(P / "Ponds/Claims.lean", "end Organum.Ponds", "/-- between a tenth and a quarter of the rounds gave seven. -/\ntheorem some_sevens : dice.value.all (fun r => r.rounds < 10 * r.sevens ∧ 4 * r.sevens < r.rounds) = true := by decide +kernel\n\n/-- find how many rounds there were. -/\ndef Rounds (n : Nat) : Prop := dice.value.map (·.rounds) = [n]\n\nend Organum.Ponds")
     expect("the check says what it is", tool("check", cwd=P), 0, "Ponds.some_sevens: dice (a program's run)", "Lean didn't check what the program did", "Ponds.mean_frogs: counts\n")
@@ -1003,6 +1009,10 @@ with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as d:
     expect("it can be repeated", tool("record", "dice", "--again", cwd=P), 0, "gave the same again")
     (P / "seed.txt").write_text("9", encoding="utf-8")
     expect("a check doesn't run it again", tool("check", cwd=P), 0, "3 claims hold")
+    (P / "genes").mkdir(); (P / "genes/a.txt").write_text("4", encoding="utf-8")
+    (P / "reads.py").write_text("print('n')\nprint(open('seed.txt').read() + open('genes/' + 'a.txt').read())\n", encoding="utf-8")
+    expect("a program that reads what nobody named", tool("record", "--run", "python reads.py", "--name", "reads", "--about", "one number", cwd=P), 1, "whether the program read files that aren't named", "speaks of genes/, genes/a.txt, seed.txt", "--inputs FILE")
+    expect("dropped", tool("withdraw", "reads", cwd=P), 0, "dropped the draft reads")
     expect("other input, other result", tool("record", "dice", "--again", cwd=P), 1, "gives something else now", "seed.txt changed since the recorded run")
     table = (P / "data/dice.csv").read_text(encoding="utf-8")
     (P / "data/dice.csv").write_text("rounds,sevens\n1000,999\n", encoding="utf-8", newline="\n")

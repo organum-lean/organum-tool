@@ -113,6 +113,8 @@ def question(p, index, ch, helped=(), explained=None):
             + "\nWho wrote these definitions:\n" + "\n".join("  " + l for l in trust.grouped(trust.authors(p, index), sorted(ch["meaning"] - set(ch["records"])))) + "\n"
             + (f"\nIt is about the records: {', '.join(n.rsplit('.', 1)[-1] for n in ch['records'])}\n" + "".join(f"  {there[n][0]}\n" for n in ch["records"] if n in there) if ch["records"] else
                "\n! It names no record. Any data it needs is typed in or comes with the answer, and its source isn't kept here.\n")
+            + ("\n! It leaves something for the answer to choose, so an answer may bring figures of its own that no record holds. The tool shows them, and can't refuse them.\n"
+               "  To rule that out, name the records and leave nothing open.\n" if ch["records"] and leaves_open(own) else "")
             + whose_count(p, ch, there)
             + ("\nBefore you answer:\n" + "\n".join("  " + l for l in helped) + "\n" if helped else ""))
 
@@ -133,6 +135,23 @@ def typed_in(texts):
     """The figures and texts in some Lean, each once. The names of things and the words above them don't count."""
     bare = re.sub(r"/-.*?-/|--[^\n]*", " ", "\n".join(texts), flags=re.S) if texts else ""
     return list(dict.fromkeys(re.findall(r'"(?:[^"\\]|\\.)*"|(?<![\w.\'!?])\d+(?:\.\d+)?(?![\w\'])', bare)))
+
+
+OPEN = re.compile(r"∃|Σ|//|¬\s*\(?\s*∀|\b(?:Exists|Nonempty|Subtype|Sigma|PSigma|Inhabited)\b")
+
+
+def leaves_open(texts):
+    """Whether a challenge, the first of these texts, asks for something to exist or has a blank to fill, so that an answer brings it. As far as the
+    text shows; nothing is refused by it."""
+    bare = [re.sub(r"/-.*?-/|--[^\n]*", " ", t, flags=re.S) for t in texts]
+    return bool(OPEN.search("\n".join(bare)) or bare and re.search(r"\bdef\s+[^\s({\[:]+\s*[({\[]", bare[0]))
+
+
+def brought(p, index, ch, texts):
+    """The figures and texts typed into an answer that its challenge doesn't hold, if the challenge leaves something for the answer to bring.
+    In any other answer they are only steps of a proof, and can't change what is proved."""
+    asked = lean_text(p, index, ch)
+    return [x for x in typed_in(texts) if x not in typed_in(asked)] if not asked or not ch["records"] or leaves_open(asked) else []
 
 
 def certify(p, index, ch, ids, ai, earlier=None, helped=(), explained=None):
@@ -233,9 +252,10 @@ def state(p, told, ids, index, all_here=True, wrong=()):
     for full, c in kept.items():
         ch, (found, no) = abouts[full], given.get(full, ([], {}))
         answers = [n for n, *_ in found]
+        texts = {n: f.read_text(encoding="utf-8") for n in answers if (f := p.modules().get(told[n].get("module")))}
         moved = [n for n in ch["records"] if n in c.get("records", {}) and ids.get(n) != c["records"][n]]
         out.append({"name": full, "says": ch["says"], "by": c["by"], "doubt": doubt(c), "when": c["when"], "certified": certifier(c), "old_form": old_form(c),
-                    "same": c["fingerprint"] == ch["fingerprint"], "answers": answers, "refused": no, "allows": trust.lines(p, ch["limits"]) if ch["limits"] else [], "said": {n: said(p, x) + basis(rs, ch["records"], ran, on) + by.get(told[n].get("module"), "") for n, x, rs, on in found}, "records": ch["records"], "words": sorted(ch["meaning"] - set(ch["records"])), "corrected": moved})
+                    "same": c["fingerprint"] == ch["fingerprint"], "answers": answers, "refused": no, "allows": trust.lines(p, ch["limits"]) if ch["limits"] else [], "said": {n: said(p, x) + basis(rs, ch["records"], ran, on) + by.get(told[n].get("module"), "") for n, x, rs, on in found}, "typed": {n: ts for n, t in texts.items() if (ts := brought(p, index, ch, [t]))}, "records": ch["records"], "words": sorted(ch["meaning"] - set(ch["records"])), "corrected": moved})
     return out
 
 
@@ -252,6 +272,9 @@ def theirs(p, told, asked, ran=(), wrong=()):
     return out
 
 
+def some(xs, most=12): return ", ".join(xs[:most]) + (f" and {len(xs) - most} more" if len(xs) > most else "")
+
+
 def lines(stated):
     for s in stated:
         yield f"  {brief(s['name'])}: {' '.join(s['says'].split())}"
@@ -259,6 +282,7 @@ def lines(stated):
         for n in s["answers"]:
             if no := s.get("fallen", {}).get(n): yield f"    ! {brief(n)} no longer counts as an answer: {no}"
             else: yield f"    answered by {brief(n)}: {s['said'][n]}"
+            if ts := s.get("typed", {}).get(n): yield f"      ! typed into it, and in no record: {some(ts)}"
         for n, why_ in s["refused"].items(): yield f"    ! {brief(n)} doesn't count: {why_}"
         for a in s["allows"]: yield f"    {a}"
         if s["corrected"]: yield f"    corrected since it was certified: {', '.join(n.rsplit('.', 1)[-1] for n in s['corrected'])}"

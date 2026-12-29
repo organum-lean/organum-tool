@@ -1,7 +1,7 @@
 """How data comes in: a file from anywhere, an address, rows typed by hand, or a paper or picture that an AI reads. All of them
 become a table under data/ and a draft in .organum/drafts/. A person sees the draft, and only then is it a record.
 What must be known before it is entered, and what the record then says, is Lean's (Organum/PlatformEntry.lean)."""
-import csv, datetime, hashlib, io, json, platform, re, shutil, sys, unicodedata, urllib.error, urllib.parse, urllib.request
+import csv, datetime, hashlib, io, json, os, platform, re, shutil, sys, unicodedata, urllib.error, urllib.parse, urllib.request
 from pathlib import Path
 
 from . import ai, records as rec
@@ -183,9 +183,39 @@ def bring(p, a, ask):
             (p.root / r["file"]).unlink()
             raise Problem(f"{r['read_by']} did not answer with a table ({e}). It said:\n" + "\n".join("  " + plain(l, 200) for l in table.splitlines()[:8]))
     if r.get("fetched_from") or r.get("read_by"): r["original_sha256"] = rec.original_hash(p, r)
+    if lacks := unknown(p, r): r["unknown"] = lacks
     rec.lean_text(p, r, "2000-01-01", draft=True)      # refuse a table we cannot read
     save(p, r)
     return r
+
+
+def unknown(p, r):
+    """What this record can't say about how it came in. It is entered with it, so that a reader sees what is missing."""
+    spoken = spoken_of(p, r["run"]) if r.get("run") else []
+    kept = bool(r.get("originals") or r.get("fetched_from"))
+    columns = [re.sub(r"\W+", "_", c.lower()) for c in rec.table(p, p.root / r["file"])[0]]
+    return [what for missing, what in (
+        (not r.get("detail") and not kept and not r.get("run"), f"which {r['from']}"),
+        (r["from"] == "paper" and not kept, "what the paper says, since no copy is kept here"),
+        (r["from"] == "paper" and not r.get("read_by") and not r.get("made_by") and not r.get("fetched_from"), "whether a person or an AI read it"),
+        (r.get("read_by") and "found_in" not in columns, "where in the original each row stands"),
+        (r.get("run"), "whether the program read files that aren't named" + (f". Its text speaks of {', '.join(spoken)}" if spoken else "")),
+        (r["from"] == "program" and not r.get("run") and not r.get("made_by"), "the command, the program's version and what it read")) if missing]
+
+
+def spoken_of(p, run, most=5):
+    """Files and folders of the project whose names stand in a program's text and that its run doesn't name. A hint: a program can put a name
+    together, or read outside the project."""
+    named = [f for f, _ in [*run["code"], *run["inputs"]]]
+    text = "\n".join((p.root / f).read_bytes().decode("utf-8", "replace") for f, _ in run["code"])
+    found = []
+    for d, folders, files in os.walk(p.root):
+        folders[:] = [x for x in folders if x[0] != "." and x != "__pycache__"]
+        at = lambda x: (Path(d) / x).relative_to(p.root).as_posix()
+        found += [at(x) + "/" for x in folders if re.search(rf"(?<![\w.-]){re.escape(x)}[/\\\"']", text) and not any(n.startswith(at(x) + "/") for n in named)]
+        found += [at(x) for x in files if at(x) not in named and re.search(rf"(?<![\w.-]){re.escape(x)}(?![\w-])", text)]
+    found.sort()
+    return found[:most] + (["others"] if len(found) > most else [])
 
 
 def ran(p, a):
@@ -251,6 +281,7 @@ def preview(p, r):
     if cut: lines.insert(21, f"... {len(rows) - 25} more rows ...")
     width = max(len(plain(c)) for c in columns)
     said = [f"{r['name']}: {len(rows)} row{'s' * (len(rows) != 1)}. One row is: {plain(r['about'], 300)}", f"  came from  {plain(rec.origin(p, r | {'unseen': False}), 1000)}"]
+    if r.get("run") and r.get("unknown"): said.append(f"  ! not known  {plain('; '.join(r['unknown']), 500)}\n    If it read other files, start over and name each: --inputs FILE")
     if r.get("asked"): said.append(f"  asked for  {plain(r['asked'], 300)}")
     if r.get("originals"): said.append(f"  original   {', '.join(f.relative_to(p.root).as_posix() for f in rec.originals(p, r)[:5])}")
     said += [f"  table      {r['file']}", "", *("  " + l for l in lines), "", "  Each column is entered as:"]

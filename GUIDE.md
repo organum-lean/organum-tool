@@ -202,7 +202,8 @@ organum record spring.csv --about "Frogs heard in spring, one row per visit" --f
 yourself, answer `frogs=Rat` instead of `yes`, or give `--type frogs=Rat`. The types are `Nat`, `Int`, `Rat`, `Bool` and `String`.
 
 **The record says how it came in.** If it was fetched, from where and on which day. If an AI read it, which AI. If nobody looked (`--unseen`,
-for scripts), that nobody did. The table can change later: `organum record` alone shows you what it is now and enters it again. What was fetched, and
+for scripts), that nobody did. What it can't say is listed under "Not known": which paper, whether an AI read it, where in the original
+a row stands, or how a program was run. The tool can't tell that an AI read something if nobody says so. The table can change later: `organum record` alone shows you what it is now and enters it again. What was fetched, and
 the original of what an AI read, can't change without the check failing.
 
 **If the source gives something that isn't a flat table,** such as JSON with lists inside, keep it as the original and name a program that makes the
@@ -246,6 +247,10 @@ organum record dice --again
 
 The program prints a table as CSV. The record keeps the command, the language and its version, a fingerprint of the program, of each file it read and of what it gave, who ran it, and when. Files that
 the command names are found by themselves; name others with `--inputs`. For Python the version is found too.
+
+**The tool can't see what a program reads.** So each such record says that it isn't known whether the program read files that nobody named. If
+the program's text speaks of files in your project that aren't named, the tool shows which. If the files came from another program,
+record that run too.
 
 **Lean doesn't check what the program did.** What you prove from the record is true of what the program gave, and the check, the page and `organum find` say so wherever something rests on such a run. `--again` runs it once more
 and says whether it still gives the same. The ordinary check doesn't run it, but it refuses a table that isn't the one the run gave.
@@ -340,7 +345,13 @@ organum certify LivelyPond
 ```
 
 The tool shows the words, the Lean, every word of yours it is made of, the records, and the figures typed into it, then asks you. A limit you chose, such as the 4 above, is fine
-there. A figure that was measured or read somewhere belongs in a record: typed into a challenge, it would never show on the certificate. It keeps your
+there. A figure that was measured or read somewhere belongs in a record: typed into a challenge, it would never show on the certificate.
+
+**To rule out figures without a record,** enter the data first, look at it, and write a challenge that names those records and leaves nothing to
+choose. Then every accepted answer is about those records, whatever else is typed into its proof. A challenge that asks for something to exist,
+or has a blank to fill, lets the answer bring figures of its own. `organum answer` and `organum check` show them, and can't refuse them.
+
+It keeps your
 answer in `challenges/LivelyPond.json`. Commit that file with the challenge. If the words or the Lean change later,
 `organum check` fails until you certify it again. Correcting a record doesn't undo it, since what you ask for stays the same;
 the check says that the data was corrected.

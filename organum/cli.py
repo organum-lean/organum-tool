@@ -734,6 +734,8 @@ def put(p, a, file, stem, place):
             print("  ! It has text of its own, and Lean doesn't know what words mean. It checked only what the challenge asks about them.\n"
                   "    An exception or a promise can hide there, so read the text yourself before you use it.")
         print(f"  rests on: {', '.join(whose(n) + A_RUN * (n in runs) + chal.LOOSE * behind[x['theorem']].get(n, True) for n in x['records']) or 'no record'}")
+        if typed := chal.brought(p, index, ch, [text]):
+            print(f"  ! Typed into it, so no record says where it comes from: {chal.some(typed)}\n    A figure that the proof only needs on the way is fine. What was measured, read or worked out somewhere else belongs in a record.")
         if runs & {*x["records"]}: print("  ! A program's run is part of it, and Lean didn't check what the program did. It is true of what the program gave")
         if not ch["records"] and x["about"]: print("  measured: this is true of what was recorded there. It isn't proved for other cases")
         elif not ch["records"]: print("  ! If the challenge is about results, this shows nothing about them: no source is kept for its data")

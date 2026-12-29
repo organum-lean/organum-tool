@@ -225,14 +225,17 @@ def origin(p, r):
     told = came_in(p, r)[0] if (p.root / r["file"]).is_file() else ""
     if r.get("run"): return run_route(run_details(r)) + (f". {comment(r['detail'])}" if r.get("detail") else "")
     said = r["from"] + (f": {comment(r['detail'])}" if r.get("detail") else "")
-    if not told: return said if r.get("detail") else f"{said}: not said which"
-    return said.rstrip(".") + ("." if r.get("detail") else ":") + told.rstrip(".")
+    lacks = "; ".join(comment(x) for x in r.get("unknown", []) if told or not x.startswith("which "))
+    lacks = f". Not known: {lacks}" if lacks else ""
+    if not told: return (said if r.get("detail") else f"{said}: not said which").rstrip("." if lacks else "") + lacks
+    return said.rstrip(".") + ("." if r.get("detail") else ":") + told.rstrip(".") + lacks
 
 
 def came(p, r):
     """The sentence above a record on where it came from."""
     if not r.get("run"): return "Came from a " + comment(origin(p, r))
     d, more = r["run"], came_in(p, r)[0].rstrip(".")
+    if lacks := r.get("unknown"): more = more + "." * bool(more) + " Not known: " + comment("; ".join(lacks))
     return comment(f"What `{d['command']}` gave ({d['language']} {d['version']}), run by {d['who']} on {d['day']}. Lean didn't check what the program did" + (f". {r['detail'].rstrip('.')}" if r.get("detail") else "") + "." * bool(more)) + more
 
 
