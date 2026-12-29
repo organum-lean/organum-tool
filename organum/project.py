@@ -1,5 +1,5 @@
 """The local project: its settings (organum.toml), its Lean files, and what Lean says they declare."""
-import json, os, re, shutil, subprocess, tomllib
+import atexit, functools, json, os, re, shutil, subprocess, sys, tempfile, time, tomllib
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -121,6 +121,43 @@ def run(cmd, cwd, **kw):
         return subprocess.run(cmd, cwd=cwd, capture_output=True, text=True, encoding="utf-8", **kw)
     except FileNotFoundError:
         raise Problem(f"`{cmd[0]}` not found. " + ("Install Lean: https://lean-lang.org/install/" if cmd[0] == "lake" else ""))
+
+
+class Stopped(Problem): """It took more than it may."""
+
+
+def watched(cmd, cwd, env, seconds, memory):
+    """Run it, and stop it when it takes longer than so many seconds or more than so many MB of memory."""
+    it = subprocess.Popen(cmd, cwd=cwd, env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, encoding="utf-8", errors="replace")
+    end, wait = time.monotonic() + seconds, 0.2
+    try:
+        while True:
+            try: out, err = it.communicate(timeout=wait); return subprocess.CompletedProcess(cmd, it.returncode, out, err)
+            except subprocess.TimeoutExpired: wait = min(2, wait * 1.5)
+            if time.monotonic() > end: raise Stopped(f"it was stopped after {seconds // 60} minutes")
+            if takes(it.pid) > memory: raise Stopped(f"it was stopped when it took more than {memory >> 10} GB of memory")
+    finally:
+        if it.poll() is None: it.kill(); it.communicate()
+
+
+def takes(pid):
+    """The memory, in MB, that this program and those it started hold now. Lean limits its own only while it reads a file."""
+    if sys.platform == "win32":
+        said = subprocess.run(["tasklist", "/FI", f"PID eq {pid}", "/FO", "CSV", "/NH"], capture_output=True, text=True, errors="replace").stdout
+        return int("0" + re.sub(r"\D", "", said.strip().rsplit('","', 1)[-1])) >> 10
+    rows = [tuple(map(int, l.split())) for l in subprocess.run(["ps", "-A", "-o", "pid=,ppid=,rss="], capture_output=True, text=True).stdout.splitlines()]
+    ours = {pid}
+    while more := {a for a, b, _ in rows if b in ours} - ours: ours |= more
+    return sum(kb for a, _, kb in rows if a in ours) >> 10
+
+
+@functools.lru_cache(maxsize=None)
+def script(name):
+    """One of the Lean scripts beside this file that follow Behind.lean, with that in front, as one file for as long as this command runs."""
+    d = Path(tempfile.mkdtemp())
+    atexit.register(shutil.rmtree, d, ignore_errors=True)
+    write(d / f"{name}.lean", "\n".join((HERE / f"{n}.lean").read_text(encoding="utf-8") for n in ("Behind", name)))
+    return d / f"{name}.lean"
 
 
 def build(cwd, explain=None, instead=None):

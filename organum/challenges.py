@@ -7,10 +7,12 @@ import datetime, importlib.util, json, os, re, shutil, sys, tempfile
 from pathlib import Path
 
 from . import base, prints, trust, why
-from .project import HERE, Problem, run, short, write
+from .platform import shared
+from .project import Problem, Stopped, run, script, short, watched, write
 
 STANDARD = {"propext", "Classical.choice", "Quot.sound"}
 STEM = "OrganumAnswer"
+SECONDS, MEMORY = 1200, 12288      # what Lean may take for each step of judging an answer, the memory in MB
 
 
 def brief(name): return name.removeprefix("Organum.")
@@ -173,47 +175,80 @@ def said(p, statement, most=200):
     return s if len(s) <= most else s[:most] + " ..."
 
 
-def basis(records, asked, ran=()):
+LOOSE = " (which came with the answer, and nobody entered it as a record)"
+
+
+def basis(records, asked, ran=(), behind={}):
     """What an answer's own statement speaks of, where the challenge names no record. A result on recorded cases is not a proof about others."""
     run = " (it rests on a program's run, which Lean didn't check)" if {*records} & {*ran} else ""
+    loose = [n for n, x in behind.items() if x]
+    if loose: return f" (! rests on {', '.join(short(n) for n in loose)}{LOOSE})" + run
     if asked: return run
     of = ", ".join(short(n) for n in records)
-    return f" (measured: true of what {of} recorded, not proved for other cases)" + run if records else " (rests on no record)"
+    return f" (measured: true of what {of} recorded, not proved for other cases)" + run if records else " (rests on no record)" if not behind else f" (rests on {', '.join(short(n) for n in behind)})"
 
 
-def state(p, told, ids, index, all_here=True):
+def decide(p, pairs, about_, wrong):
+    """Why each of these theorems isn't accepted as an answer to its challenge, or None: {theorem: why}. Then, for each, the records behind its proof, and
+    which of them nobody is known to have entered: {theorem: {record: whether nobody is}}. `about_` gives, for each challenge, its fingerprint
+    now, its certification and its limits; `wrong` are the records that count as wrong. Lean decides, on everything that is behind the proof
+    (Organum/PlatformDecide.lean, `accepted_follows_the_rules`). `organum answer` and `organum check` both end here."""
+    if not pairs: return {}, {}
+    read = {(d["theorem"], c): d for d, (_, c) in zip(p.lean_json(script("Proof"), *p.all_modules(), "--", *(x for pair in pairs for x in pair)), pairs, strict=True)}
+    found, out, behind = trust.whose(p, sorted({t for t, _ in pairs})), {}, {}
+    for t, c in pairs:
+        asked, certified, limits = about_[c]
+        made = {n: n.removeprefix("Organum.") + " (made without being entered)" for n in found[t]["made"]}
+        origins = trust.origins(p, found[t])
+        behind[t] = {o["record"]: not o["who"] for o in origins}
+        question = {"asked": asked, "certified": certified and {"challenge": c, "fingerprint": certified["fingerprint"], "who": certified.get("who") or "unknown", "day": certified.get("when") or "unknown"},
+                    "exact": read[t, c]["exact"], "wrong": sorted(wrong), "limits": {"people": None, "sources": None, "noAI": False, **(limits or {})}, "ais": trust.helped(p, found[t].get("module")), "origins": origins}
+        why_ = shared(decide={"theorem": t, "behind": read[t, c]["behind"], "question": question})["undecided"]
+        for n, says in made.items(): why_ = why_ and why_.replace(n, says)
+        out[t] = why_ and trust.named(p, re.sub(r"(rests on|known about) Organum\.", r"\1 ", why_).removeprefix("the challenge doesn't allow it: "))
+    return out, behind
+
+
+WRONG = "it rests on a record that is marked as wrong"
+
+
+def answering(p, told, about_, wrong):
+    """The theorems that answer each of these challenges, as (name, what it says, the records its statement speaks of, those behind its proof), and why others that state one don't count."""
+    found = {c: [(d["name"], d["says"], a["records"]) for d in told.values() for a in d.get("about", []) if a["claim"] == c and a["holds"] and a["fixed"] and a["bare"]] for c in about_}
+    no, behind = decide(p, [(n, c) for c, l in found.items() for n, *_ in l], about_, wrong)
+    refused = {n: w for n, w in no.items() if w and w != WRONG}      # what a mark ends stays in the list, and says so there
+    return {c: ([(*x, behind[x[0]]) for x in l if x[0] not in refused], {n: refused[n] for n, *_ in l if n in refused}) for c, l in found.items()}
+
+
+def state(p, told, ids, index, all_here=True, wrong=()):
     """Each certified challenge, whether it is still what was certified, and what answers it. One that left the project is a mistake,
     unless not `all_here`: then it is passed over."""
     by, out, limits = trust.tagged(p), [], trust.limits(p, index, [n for n in saved(p) if n in told])
     data, ran = (prints.project(p), trust.runs(p, index)) if saved(p) else (None, ())
-    for full, c in saved(p).items():
-        if full not in told and not all_here: continue
-        if full not in told: raise Problem(f"the challenge {full} was certified, but is no longer in the project. Put it back, or delete its file in challenges/")
-        ch = about(told, full, limits.get(full), data)
-        found = [(d["name"], d["says"], a["records"]) for d in told.values() for a in d.get("about", [])
-                 if a["claim"] == full and a["holds"] and a["fixed"] and not a["assumes"] and not a["from"]]
-        no = trust.refusals(p, [(n, ch["limits"]) for n, *_ in found])
-        found = [x for x in found if x[0] not in no]
+    kept = {full: c for full, c in saved(p).items() if all_here or full in told}
+    if lost := next((n for n in kept if n not in told), None): raise Problem(f"the challenge {lost} was certified, but is no longer in the project. Put it back, or delete its file in challenges/")
+    if kept:
+        abouts = {full: about(told, full, limits.get(full), data) for full in kept}
+        given = answering(p, told, {full: (abouts[full]["fingerprint"], c, limits.get(full)) for full, c in kept.items() if c["fingerprint"] == abouts[full]["fingerprint"]}, wrong)
+    for full, c in kept.items():
+        ch, (found, no) = abouts[full], given.get(full, ([], {}))
         answers = [n for n, *_ in found]
         moved = [n for n in ch["records"] if n in c.get("records", {}) and ids.get(n) != c["records"][n]]
         out.append({"name": full, "says": ch["says"], "by": c["by"], "doubt": doubt(c), "when": c["when"], "certified": certifier(c), "old_form": old_form(c),
-                    "same": c["fingerprint"] == ch["fingerprint"], "answers": answers, "refused": no, "allows": trust.lines(p, ch["limits"]) if ch["limits"] else [], "said": {n: said(p, x) + basis(rs, ch["records"], ran) + by.get(told[n].get("module"), "") for n, x, rs in found}, "records": ch["records"], "words": sorted(ch["meaning"] - set(ch["records"])), "corrected": moved})
+                    "same": c["fingerprint"] == ch["fingerprint"], "answers": answers, "refused": no, "allows": trust.lines(p, ch["limits"]) if ch["limits"] else [], "said": {n: said(p, x) + basis(rs, ch["records"], ran, on) + by.get(told[n].get("module"), "") for n, x, rs, on in found}, "records": ch["records"], "words": sorted(ch["meaning"] - set(ch["records"])), "corrected": moved})
     return out
 
 
-def theirs(p, told, asked, ran=()):
+def theirs(p, told, asked, ran=(), wrong=()):
     """The challenges of other people that this project answers, as `state` gives its own. `asked` are those of share.asked."""
     by, out, there = trust.tagged(p), [], [n for n in asked if n in told]
     limits = trust.limits(p, [{"name": n} for c in asked.values() for n in c["beside"]], there)
+    given = answering(p, told, {n: (asked[n]["fingerprint"], asked[n], limits.get(n)) for n in there}, wrong)      # it is signed, so it can't have changed since
     for full in there:
-        c = asked[full]
-        found = [(d["name"], d["says"], a["records"]) for d in told.values() for a in d.get("about", [])
-                 if a["claim"] == full and a["holds"] and a["fixed"] and not a["assumes"] and not a["from"]]
-        if not found: continue
-        no = trust.refusals(p, [(n, limits.get(full)) for n, *_ in found])
-        found = [x for x in found if x[0] not in no]
+        c, (found, no) = asked[full], given[full]
+        if not found and not no: continue
         out.append({"name": full, "says": c["says"], "by": c["by"], "doubt": c["doubt"], "when": "", "certified": c["certified"], "same": True, "answers": [n for n, *_ in found], "refused": no,
-                    "allows": trust.lines(p, limits[full]) if limits.get(full) else [], "said": {n: said(p, x) + basis(rs, told[full]["uses"], ran) + by.get(told[n].get("module"), "") for n, x, rs in found}, "records": told[full]["uses"], "words": sorted({n for n, _ in told[full]["meaning"]} - set(told[full]["uses"])), "corrected": []})
+                    "allows": trust.lines(p, limits[full]) if limits.get(full) else [], "said": {n: said(p, x) + basis(rs, told[full]["uses"], ran, on) + by.get(told[n].get("module"), "") for n, x, rs, on in found}, "records": told[full]["uses"], "words": sorted({n for n, _ in told[full]["meaning"]} - set(told[full]["uses"])), "corrected": []})
     return out
 
 
@@ -315,6 +350,12 @@ def described(text, answers, title):
 
 
 def judge(p, file, text, module, challenge, stem, ai=None):
+    """The same as `judged`, for an answer that may never end."""
+    try: return judged(p, file, text, module, challenge, stem, ai)
+    except Stopped as e: return {"ok": False, "why": f"it wasn't checked to the end: {e}. Try a proof that takes less"}, "", None
+
+
+def judged(p, file, text, module, challenge, stem, ai=None):
     """({"ok", "why" or "answers"}, the file as one of the project, whether it was compiled in a sealed space)."""
     title = challenge.rsplit(".", 1)[-1]
     full, after, added = wrapped(p, text, stem, module, title, ai)
@@ -327,7 +368,7 @@ def judge(p, file, text, module, challenge, stem, ai=None):
         seal, env = sealed(d), lean_env(p)
         env["LEAN_PATH"] = os.pathsep.join([env["LEAN_PATH"], str(d)])
         tools = Path(env["LEAN_SYSROOT"]) / "bin"
-        program = lambda name, *a: run([*(seal or []), str(tools / name), *map(str, a)], d, env={**os.environ, **env})
+        program = lambda name, *a: watched([*(seal or []), str(tools / name), *map(str, a)], d, {**os.environ, **env}, SECONDS, MEMORY)
         def lean(f, *a):
             if not seal or f.parent == d: return program("lean", *a, f)
             shutil.copy(f, d / "Why.lean")                      # only this folder is open to a sealed command
@@ -347,7 +388,7 @@ def judge(p, file, text, module, challenge, stem, ai=None):
             return no("\n".join(map(tidy, words)) if everything else "Lean does not accept it:\n" + tidy("\n".join(said.splitlines()[:20])), bool(seal))
         again = program("leanchecker", STEM)
         if again.returncode: return no("Lean's kernel does not accept it when it checks the compiled file again:\n" + (again.stdout + again.stderr).strip()[:400], bool(seal))
-        got = program("lean", "--run", HERE / "Judge.lean", module, STEM, challenge)
+        got = program("lean", "--run", script("Judge"), module, STEM, challenge)
         line = next((l for l in got.stdout.splitlines() if l.startswith("{")), None)
         if got.returncode or not line: raise Problem("the comparison stopped: " + (got.stderr + got.stdout).strip()[-400:])
         r = json.loads(line)

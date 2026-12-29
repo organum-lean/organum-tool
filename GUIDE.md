@@ -744,7 +744,8 @@ organum answer Ponds_4b27f05936c84d1ea2f09b8c5d317e60.LivelyPond north.lean
 
 The answer is checked against the challenge as its author certified it, and becomes part of your project. Publish yours, and it is found beside the challenge.
 
-`organum check` shows whose records your claims rest on, and says so when one no longer stands, because its author marked it as wrong or Organum blocked it. If an author only deleted their repository, your copy still counts, since it is signed, and you see a note that its source is gone. Commit the folders `used` and `Used` with your
+`organum check` shows whose records your claims rest on, and says so when one no longer stands, because its author marked it as wrong or Organum blocked it. If an author only deleted their repository, your copy still counts, since it is signed, and you see a note that its source is gone. The check looks for such news where the work was
+published, and says when it last looked. Without a connection it goes on, and says that a correction may be missing. Commit the folders `used` and `Used` with your
 work: they hold the very version you use, so nothing changes until you ask for a newer one.
 
 * **Nothing of theirs runs on your computer.** What comes in is data, and Lean's kernel checks every proof in it again. Their programs, build files and plug-ins never come along.
@@ -794,7 +795,7 @@ The rules are in Lean, each with a proof of what it means: [Standard.lean](https
 | Part | What it does | What you trust it for |
 | --- | --- | --- |
 | Lean's kernel | checks every proof, on GitHub and again on your computer | that a proof it accepts is one |
-| The rules in Lean | say what may be published, used and taken back, and what still stands | nothing: they are proved. Read whether they say what you want |
+| The rules in Lean | say which answer is accepted, what may be published, used and taken back, and what still stands | nothing: they are proved. Read whether they say what you want |
 | The tool | moves files and brings the rules their facts: whose tag, which records, what is signed | that these facts are right. It is tested, not proved |
 | GitHub | runs the check, signs what passed, and knows the accounts | that its computers did what they signed |
 | The author | says that a record is true and that they may share it | all of that. No program can see it |

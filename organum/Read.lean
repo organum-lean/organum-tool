@@ -1,7 +1,4 @@
-import Lean
-open Lean Meta
-
-/-! What a person reads about each declaration, and what each theorem says about the paper's claims. Usage:
+/-! Follows `Behind.lean`. What a person reads about each declaration, and what each theorem says about the paper's claims. Usage:
 `lake env lean --run Read.lean Mod.A Mod.B ... -- Claim.a Claim.b ...`. Prints one JSON line per
 declaration the author wrote:
 
@@ -10,7 +7,7 @@ declaration the author wrote:
   else what it says something equals (`count = 3`, `counts = [3, 4]`);
 * `holding`: the definitions it speaks of that have figures or text typed into them, records left out;
 * `typed`: whether a theorem that names no record has figures or text typed into it, so that a reader should be told;
-* `about`: what a theorem's conclusion says about each `claim` it names: whether it `holds`, what it `assumes`, which
+* `about`: what a theorem's conclusion says about each `claim` it names: whether it `holds`, what it `assumes`, whether it is `bare` of anything in front, which
   other claims it follows `from`, the `records` it is applied to, and `fixed`: whether it is about definite results;
 * `defined`: for a claim, all it is defined from, as text to hash;
 * `asks`: whether it is a definition or structure that gives a `Prop`; `meaning`: like `defined`, but with what records hold left
@@ -81,12 +78,12 @@ def numbers (t : Expr) : Array String :=
   if !s.isEmpty && s.all printed then s else equals t
 
 /-- every Organum name reachable from an expression, stopping at records. -/
-partial def reach (env : Environment) (e : Expr) : StateM NameSet Unit := do
+partial def named (env : Environment) (e : Expr) : StateM NameSet Unit := do
   for n in e.getUsedConstants do
     if (← get).contains n || !(`Organum).isPrefixOf n then continue
     modify (·.insert n)
     let some ci := env.find? n | continue
-    unless ci.type.isAppOf `Organum.Record do (ci.value?.forM (reach env))
+    unless isRecord env ci do (ci.value?.forM (named env))
 
 /-- the parts of `A ∧ B ∧ ...`, seeing through `let`. -/
 partial def parts : Expr → List Expr
@@ -111,13 +108,14 @@ def about (claims : List Name) (t : Expr) : MetaM (List Json) :=
         match claimOf claims xt with
         | some (n, true, _) => links := links.push n.toString
         | _ => assumes := assumes.push (toString (← ppExpr xt))
+      else if !c.containsFVar x.fvarId! && !(← xs.anyM fun y => return (← inferType y).containsFVar x.fvarId!) then assumes := assumes.push s!"that there is a {← ppExpr xt}"      -- nothing is said about it, and there may be none
     let env ← getEnv
     return (parts c).filterMap fun p => do
       let (n, holds, c) ← claimOf claims p
-      let ((), used) := (c.getAppArgs.forM (reach env)).run {}
-      let rs := used.toList.filter fun m => (env.find? m).any (·.type.isAppOf `Organum.Record)
+      let ((), used) := (c.getAppArgs.forM (named env)).run {}
+      let rs := used.toList.filter fun m => (env.find? m).any (isRecord env)
       return Json.mkObj [("claim", toJson n.toString), ("holds", toJson holds), ("assumes", toJson assumes),
-        ("from", toJson links), ("records", toJson (rs.map toString)), ("fixed", toJson (!c.hasFVar)),
+        ("bare", toJson xs.isEmpty), ("from", toJson links), ("records", toJson (rs.map toString)), ("fixed", toJson (!c.hasFVar)),
         ("numbers", toJson (c.getAppArgs.filterMap number?))]
 
 /-- everything in the project's own files that a claim is defined from, as Lean's kernel has it. Proofs are left out:
@@ -128,7 +126,7 @@ partial def definition (env : Environment) (mods : Array Nat) (closed : Bool) (n
   let some idx := env.getModuleIdxFor? n | return
   if !mods.contains idx.toNat then return
   let some ci := env.find? n | return
-  let value := if ci matches .thmInfo _ || (closed && ci.type.isAppOf `Organum.Record) then none else ci.value?
+  let value := if ci matches .thmInfo _ || (closed && isRecord env ci) then none else ci.value?
   modify fun (s, o) => (s, o.push (n, s!"{ci.type.dbgToString} := {(value.map Expr.dbgToString).getD ""}"))
   let more := match ci with | .inductInfo i => i.ctors.toArray | _ => #[]
   for m in ci.type.getUsedConstants ++ ((value.map Expr.getUsedConstants).getD #[]) ++ more do definition env mods closed m
@@ -136,22 +134,22 @@ partial def definition (env : Environment) (mods : Array Nat) (closed : Bool) (n
 /-- whether a statement that names no record holds typed-in data: it speaks of definite things and has figures in it, or in
     a value it uses. Single figures in a rule about everything, such as limits, are not data; a list of them is. -/
 def typedIn (env : Environment) (mods : Array Nat) (t : Expr) : Bool :=
-  let ((), said) := (reach env t).run {}
+  let ((), said) := (named env t).run {}
   let data := said.toList.filterMap fun n => do
     let ci ← env.find? n
     let idx ← env.getModuleIdxFor? n
     guard (mods.contains idx.toNat && ci matches .defnInfo _ && !ci.type.isForall)
     ci.value?
-  !(said.toList.any fun n => (env.find? n).any (·.type.isAppOf `Organum.Record)) &&
+  !(said.toList.any fun n => (env.find? n).any (isRecord env)) &&
     ((if t.isForall then inOneList t > 2 else literals t > 0) || data.any (literals · > 0))
 
 /-- the project's own definitions of one definite thing, below a statement, that have figures or text written into them. A record isn't one. -/
 def holding (env : Environment) (mods : Array Nat) (t : Expr) : List String :=
-  let ((), said) := (reach env t).run {}
+  let ((), said) := (named env t).run {}
   said.toList.filterMap fun n => do
     let ci ← env.find? n
     let idx ← env.getModuleIdxFor? n
-    guard (mods.contains idx.toNat && ci matches .defnInfo _ && !ci.type.isForall && !ci.type.isAppOf `Organum.Record)
+    guard (mods.contains idx.toNat && ci matches .defnInfo _ && !ci.type.isForall && !isRecord env ci)
     guard (literals (← ci.value?) > 0)
     return n.toString
 
@@ -181,7 +179,7 @@ unsafe def main (args : List String) : IO Unit := do
           let claim ← forallTelescope ci.type fun xs r => return r.isProp && !xs.isEmpty
           let ((), _, meaning) := (definition env idxs true n).run ({}, #[])
           let asks ← forallTelescope ci.type fun _ r => return r.isProp && (ci matches .defnInfo _ | .inductInfo _)
-          let uses := meaning.filter fun (m, _) => (env.find? m).any (·.type.isAppOf `Organum.Record)
+          let uses := meaning.filter fun (m, _) => (env.find? m).any (isRecord env)
           fields := fields ++ [("claim", toJson claim), ("asks", toJson asks), ("uses", toJson (uses.map (·.1.toString))),
             ("meaning", toJson (meaning.map fun (m, t) => #[m.toString, t]))]
         IO.println (Json.mkObj fields).compress

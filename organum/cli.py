@@ -311,7 +311,7 @@ def compare(p, a):
 def check(a):
     p = Project()
     p.last_check.unlink(missing_ok=True)
-    heard = share.heed(p)
+    _, heard = share.look(p)
     log, hashed, after = Log(p), files_hash(p), {}
     (p.root / ".organum" / "again.json").unlink(missing_ok=True)
     def failed(): log.do({"check": {"files": hashed, "passed": False, "records": [], "claims": []}})
@@ -335,7 +335,7 @@ def check(a):
         by_name, more = record_ids(p, index)
         before = again.last(p)
         if before and (line := again.held(before, by_name, claims)): print(line)
-        asked = chal.state(p, told, by_name, index) + chal.theirs(p, told, others, trust.runs(p, index))
+        asked = chal.state(p, told, by_name, index, wrong=marked(p, by_name)) + chal.theirs(p, told, others, trust.runs(p, index), marked(p, by_name))
         if late := [s["name"].removeprefix("Organum.") for s in asked if s.get("old_form")]:
             raise Problem("certified with an older version of the tool, whose fingerprints other programs can't make. Certify again:\n" + "\n".join(f"  organum certify {n}" for n in late))
         late = [f"{s['name']} changed since it was {s['certified']}. Change it back, or read it again: organum certify {s['name'].removeprefix('Organum.')}"
@@ -396,6 +396,7 @@ def check(a):
         for r in c["records"]:
             if r in lost: print(f"! {c['name'].removeprefix('Organum.')} rests on {whose(r)}, which no longer stands: {lost[r]}")
     for r, at in gone.items(): print(f"  The source of {whose(r)} is gone: {at} doesn't publish it any more. The copy here is signed, so it still counts")
+    for line in share.looked(p, {r for c in claims for r in c["records"]}): print(f"  {line}")
     for line in heard: print(line)
     for claim, i in answer["flagged"]: print(f"! {claim} rests on {i}, which was retracted")
     # for commands the project adds; the tool never reads it
@@ -410,7 +411,7 @@ def check(a):
         "records": [{"name": n, "id": i, "doc": told.get(n, {}).get("doc", ""), "compared": seen.get(n, ""), "ran": n in runs} for n, i in by_name.items()]
                    + [{"name": d["name"], "id": d["name"], "doc": share.one_line(k.bundle["words"].get(d["name"], "")), "compared": "", "ran": d["name"] in runs} for k in theirs.values() for d in k.listing
                       if d["kind"] == "record" and any(d["name"] in c["records"] for c in claims)],
-        "fallen": lost, "gone": gone,
+        "fallen": lost, "gone": gone, "looked": {r: "; ".join(share.looked(p, [r])) for r in {r for c in claims for r in c["records"]} if share.looked(p, [r])},
         "words": [{"name": n, "doc": told.get(n, {}).get("doc", ""), "lean": t} for n, t in lines.items()],
         "stated": stated, "challenges": asked, "sentences": said, "retracted": sorted({i for _, i in answer["flagged"]}), "retractions": [rec.retracted_as(t) for t in told_of.values()],
         "software": [{"text": r["text"], "agrees": r["ok"]} for r in results]}, indent=1, ensure_ascii=False) + "\n")
@@ -674,6 +675,12 @@ def submit(p, a, file):
         for old, now in fallen["moved"]: print(f"  the earlier answer {old} no longer holds, so it moved to {now}")
 
 
+def marked(p, by_name):
+    """The records that count as wrong: those of this project that were retracted, and those of other people that no longer stand."""
+    gone = {*Log(p).ask()["retracted"], *rec.notes(p, "retractions")}
+    return {n for n, i in by_name.items() if i in gone} | {*share.standing(p, {d["name"] for k in share.used(p).values() for d in k.listing if d["kind"] == "record"})[0]}
+
+
 def put(p, a, file, stem, place):
     """Judge the file, and keep it if it is an answer. True if it was refused."""
     index = p.index(organum() / "scripts" / "Entries.lean")
@@ -695,28 +702,27 @@ def put(p, a, file, stem, place):
     gone = {*Log(p).ask()["retracted"], *rec.notes(p, "retractions")}
     if r["ok"] and (old := sorted({n.rsplit(".", 1)[-1] for x in r["answers"] for n in x["records"] if by_name.get(n) in gone})):
         r = {"ok": False, "why": f"it rests on {', '.join(old)}, which was retracted"}
+    theirs = share.looked(p, {n for x in r["answers"] for n in x["records"]}) if r["ok"] else []
+    if theirs:
+        for line in share.look(p)[1]: print(line)
+        theirs = share.looked(p, {n for x in r["answers"] for n in x["records"]})
     if r["ok"] and (old := share.standing(p, {n for x in r["answers"] for n in x["records"]})[0]):
         r = {"ok": False, "why": "; ".join(f"it rests on {whose(n)}, which no longer stands: {w}" for n, w in old.items())}
     if seal is False: print("! compiled without a sealed-off space, which this computer doesn't offer. That matters only for a file from someone you don't trust.")
     if not r["ok"]:
         print(f"✗ refused: {r['why']}")
         return 1
-    asked = others[full]["fingerprint"] if their else ch["fingerprint"]
-    def last(x, outside=()):      # the rule that every program follows, in Lean, on what was found here
-        c = kept[full]
-        return shared(answer={"asked": asked, "certified": {"challenge": full, "fingerprint": asked if their else c["fingerprint"], "who": c.get("who") or "unknown", "day": c.get("when") or "unknown"}, "exact": True,
-                              "certificate": {"axioms": x["axioms"], "records": x["records"], "definitions": []}, "wrong": [n for n in x["records"] if by_name.get(n) in gone], "outside": list(outside)})["unaccepted"]
-    if why_ := next(filter(None, map(last, r["answers"])), None):
-        print(f"✗ refused: {why_}"); return 1
     write(place, chal.described(whole, r["answers"], short))
     try:
         build(p.root)
-        no = trust.refusals(p, [(x["theorem"], ch["limits"]) for x in r["answers"]])
+        no, behind = chal.decide(p, [(x["theorem"], full) for x in r["answers"]], {full: (others[full]["fingerprint"] if their else ch["fingerprint"], kept[full] if not their else others[full], ch["limits"])}, marked(p, by_name))
+        no = {n: w for n, w in no.items() if w}
     except Problem:
         place.unlink(); raise
     if no:
         place.unlink()
-        print(f"✗ refused: {'; '.join(dict.fromkeys(no.values()))}\n  Whose records count is up to whoever asks. To allow more, they change {short}_people or {short}_sources and certify it again")
+        more = "" if chal.trust.open_to_all(ch["limits"]) else f"\n  Whose records count is up to whoever asks. To allow more, they change {short}_people or {short}_sources and certify it again"
+        print(f"✗ refused: {'; '.join(dict.fromkeys(no.values()))}{more}")
         return 1
     index = p.index(organum() / "scripts" / "Entries.lean") if any(x["defined"] for x in r["answers"]) else index
     runs = trust.runs(p, p.index(organum() / "scripts" / "Entries.lean")) if any(x["records"] for x in r["answers"]) else set()
@@ -727,10 +733,11 @@ def put(p, a, file, stem, place):
         if chal.to_read(p, index, ch, x):
             print("  ! It has text of its own, and Lean doesn't know what words mean. It checked only what the challenge asks about them.\n"
                   "    An exception or a promise can hide there, so read the text yourself before you use it.")
-        print(f"  rests on: {', '.join(whose(n) + A_RUN * (n in runs) for n in x['records']) or 'no record'}")
+        print(f"  rests on: {', '.join(whose(n) + A_RUN * (n in runs) + chal.LOOSE * behind[x['theorem']].get(n, True) for n in x['records']) or 'no record'}")
         if runs & {*x["records"]}: print("  ! A program's run is part of it, and Lean didn't check what the program did. It is true of what the program gave")
         if not ch["records"] and x["about"]: print("  measured: this is true of what was recorded there. It isn't proved for other cases")
         elif not ch["records"]: print("  ! If the challenge is about results, this shows nothing about them: no source is kept for its data")
+    for line in theirs: print(f"  {line}")
     if chal.doubt(kept[full]): print(f"  ! the challenge was {others[full]['certified'] if their else chal.certifier(kept[full])}")
     if their: print(f"  the challenge was {others[full]['certified']}. When you publish this project, the answer is found with it")
     if a.ai: print(f"  made with an AI: {a.ai}")

@@ -42,6 +42,7 @@ jobs:
             entry.json
             entry.sig
             check.json
+            used/
 
   sign:      # runs nothing but GitHub's own actions and commands
     needs: inspect
@@ -69,6 +70,7 @@ jobs:
           ATTESTATION: ${{ steps.attest.outputs.bundle-path }}
         run: |
           cp "$ATTESTATION" attestation.json
-          zip -q organum.zip entry.json entry.sig check.json attestation.json
+          mkdir -p used      # the files it is built on, if there are any
+          zip -qr organum.zip entry.json entry.sig check.json attestation.json used
           gh release create "$GITHUB_REF_NAME" organum.zip --repo "$GITHUB_REPOSITORY" --verify-tag --title "Version ${GITHUB_REF_NAME#organum-}" \
             --notes "Passed Organum's check. To use it: organum use $GITHUB_REPOSITORY"

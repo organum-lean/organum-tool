@@ -8,7 +8,7 @@ They are part of what a person certifies. This finds the facts; what is refused 
 import json, re
 
 from .platform import allowed
-from .project import HERE, Problem
+from .project import Problem, script
 
 TAG = re.compile(r"[0-9a-f]{32}|[a-z][a-z0-9-]*:[A-Za-z0-9][\w.@-]*", re.ASCII)      # a maker's tag, or a place and an account there
 ENDS = {"people": "_people", "sources": "_sources", "noAI": "_no_ai"}
@@ -17,7 +17,7 @@ WRITTEN = r"(?:(?!-/).)*?\bWritten with ([^\n]+?)\.\s*-/"      # at the end of t
 ABOVE, NOTE = re.compile(r"\A/--" + WRITTEN, re.S), re.compile(r"/-!" + WRITTEN, re.S)
 
 
-def whose(p, names): return {d["name"]: d for d in p.lean_json(HERE / "Whose.lean", *p.all_modules(), "--", *names)} if names else {}
+def whose(p, names): return {d["name"]: d for d in p.lean_json(script("Whose"), *p.all_modules(), "--", *names)} if names else {}
 
 
 def limits(p, index, challenges):
@@ -103,16 +103,17 @@ def origins(p, found):
     from . import share      # which is above this file
     own, out, theirs = p.modules(), [], share.used(p)
     entered = {f"Organum.{p.name}.{r['name']}": r["submitter"] for r in p.records if r.get("submitter")}      # in a project that was opened; it can't be published as one's own
+    here = {f"Organum.{p.name}.{r['name']}" for r in p.records}      # what `organum record` entered. Another file of the project can say anything
     readers = {f"Organum.{p.name}.{r['name']}": r["read_by"] for r in p.records if r.get("read_by")}
     for r in found["records"]:
         shared = r["module"] not in own and (p.root / ".lake" / "packages" / "organum" / (r["module"].replace(".", "/") + ".lean")).is_file()
         by = theirs.get((r["module"] or "").removeprefix("Used."))      # only its own tag: the person allowed it
-        known = shared or r["module"] in own and r["submitter"] in (p.submitter, entered.get(r["name"])) or by and r["submitter"] == by.tag
+        known = shared or r["name"] in here and r["module"] in own and r["submitter"] in (p.submitter, entered.get(r["name"])) or by and r["submitter"] == by.tag
         route = r["route"] or ""
         reader = re.search(r" Read from the original by an AI: (.*?)\.(?: |$)", by.bundle["words"].get(r["name"], "")) if by else None
         ais = [*by.ais(), *([reader[1]] if reader else [])] if by else [readers[r["name"]]] if r["name"] in readers else []
-        out.append({"ais": list(dict.fromkeys(ais)), "record": r["name"].removeprefix("Organum."), "who": r["submitter"] if known else None, "source": route.removeprefix("fetch:") if known and not by and route.startswith("fetch:") else None})
-    return out + [{"ais": [], "record": n.removeprefix("Organum.") + " (made without being entered)", "who": None, "source": None} for n in found["made"]]
+        out.append({"ais": list(dict.fromkeys(ais)), "record": r["name"], "who": r["submitter"] if known else None, "source": route.removeprefix("fetch:") if known and not by and route.startswith("fetch:") else None})
+    return out + [{"ais": [], "record": n, "who": None, "source": None} for n in found["made"]]
 
 
 def open_to_all(l):
@@ -144,7 +145,7 @@ def refusals(p, asked):
     found = whose(p, sorted({n for n, _ in asked}))
     out = {}
     for n, l in asked:
-        if why := [named(p, w) for w in allowed(json.dumps({"noAI": False, **l}), json.dumps(helped(p, found[n].get("module"))), json.dumps(origins(p, found[n])))]: out[n] = "; ".join(why)
+        if why := [named(p, w.replace("it rests on Organum.", "it rests on ")) for w in allowed(json.dumps({"noAI": False, **l}), json.dumps(helped(p, found[n].get("module"))), json.dumps(origins(p, found[n])))]: out[n] = "; ".join(why)
     return out
 
 

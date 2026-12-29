@@ -33,12 +33,6 @@ def project(p):
     return of([exported(p), *(f.read_text(encoding="utf-8") for f in sorted((p.root / "used").glob("*.data")))], p.name)
 
 
-def package(bundle, key):
+def package(bundle, on, key):
     """The same for a published file, with the files it is built on. Each of those has its own long name in it."""
-    from .share import Package      # which is above this file
-    import base64
-    texts, todo = [bundle["data"]], list(bundle["used"].values())
-    while todo:
-        b = Package(base64.b64decode(todo.pop())).bundle
-        texts.append(b["data"]); todo += b["used"].values()
-    return of(texts, key)
+    return of([bundle["data"], *(u.bundle["data"] for u in on)], key)

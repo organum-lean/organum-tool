@@ -3,8 +3,11 @@ import Organum.PlatformShown
 import Organum.PlatformEntry
 import Organum.PlatformTrust
 import Organum.PlatformShared
+import Organum.PlatformDecide
 import Organum.Standard
 import Lean.Data.Json
+import Std.Data.HashMap
+import Std.Data.HashSet
 open Lean Organum Organum.Platform Organum.Standard
 
 /-! The program. It decides nothing itself: it reads a saved log and one question from standard
@@ -19,6 +22,7 @@ With `"limits"`, `"ais"` and `"origins"`, in `refusals`, why an answer that thes
 With `"answer"`, in `unaccepted`, why it is not accepted; with `"run"`, in `unrun`, why that run may not be entered; with `"mark"`, in `unmarked`, why that mark may not
 be made; with `"marks"`, in `wrong`, the records that count as wrong and in `objections` what others say; with `"intakes"`, in `incomplete`, which of them leave something
 blank; with `"routes"`, in `ran`, which of these ways in are a program's.
+With `"decide"`, in `undecided`, why a theorem isn't accepted as an answer, or null: from everything `behind` it, as Proof.lean read it, and the `question`.
 With `"publication"`, why it may not be published; with `"policy"` and `"offers"`, for each, why nobody may use it and why this person may not.
 With `"library"`, the records in `"rests"` that no longer stand, those whose source is gone, and the library after the removals in `"removals"`, or why one is refused.
 Every `shown` counts the records in `"fallen"` as gone too. -/
@@ -53,6 +57,30 @@ deriving instance ToJson, FromJson for Removal
 deriving instance ToJson, FromJson for Notice
 deriving instance ToJson, FromJson for Library
 
+deriving instance ToJson, FromJson for Question
+
+/-- one thing behind a proof, as it was read from the compiled files. -/
+structure Behind where
+  name : String
+  uses : List String
+  isAxiom : Bool
+  isRecord : Bool
+  deriving ToJson, FromJson
+
+/-- the last decision about an answer. `accepted_follows_the_rules` holds of it, since it is `decided` of what was read. Something that is used and
+    isn't in the list was not found, so nothing is accepted then. -/
+structure Decide where
+  «theorem» : String
+  behind : List Behind
+  question : Question
+  deriving FromJson
+
+def Decide.answer (d : Decide) : Option String :=
+  let table := Std.HashMap.ofList (d.behind.map fun b => (b.name, b))
+  let names := Std.HashSet.ofList (d.behind.map (·.name))
+  decided { uses := fun n => (table[n]?.map (·.uses)).getD [], isAxiom := fun n => table[n]?.any (·.isAxiom), isRecord := fun n => table[n]?.any (·.isRecord), name := id }
+    d.theorem { all := names.toList, has := names.contains, honest := fun _ h => by simpa using h } d.question
+
 /-- one removal, with who asks for it and when. -/
 structure Taking where
   who : String
@@ -71,6 +99,7 @@ def given [FromJson α] (j : Json) (name : String) : Except String (Option α) :
 def general (j : Json) : Except String (List (String × Json)) := do
   let mut out := []
   if let some a ← given (α := Standard.Answer) j "answer" then out := out ++ [("unaccepted", toJson (a.refusal leansAxioms))]
+  if let some d ← given (α := Decide) j "decide" then out := out ++ [("undecided", toJson d.answer)]
   if let some r ← given (α := Run) j "run" then out := out ++ [("unrun", toJson r.refusal)]
   if let some r ← given (α := Retraction) j "mark" then out := out ++ [("unmarked", toJson (refusalToMark r))]
   if let some l ← given (α := List Mark) j "marks" then out := out ++ [("wrong", toJson (Standard.fallen l)), ("objections", toJson (objections l))]

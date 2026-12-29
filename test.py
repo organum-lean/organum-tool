@@ -98,16 +98,16 @@ def signed(parts, at, **other):
     return share.zipped({**parts, "attestation.json": json.dumps(facts).encode()})
 def parts(z):
     """What a published file holds, without GitHub's signature."""
-    with zipfile.ZipFile(z) as f: return {n: f.read(n) for n in ("entry.json", "entry.sig", "check.json")}
-def resigned(b, who=None):
+    with zipfile.ZipFile(z) as f: return {n: f.read(n) for n in f.namelist() if n != "attestation.json"}
+def resigned(b, who=None, on=()):
     """A file that its author changed, signed by them again."""
-    return share.pack(b, keys.own(who or ANN)["private"])
+    return share.pack(b, keys.own(who or ANN)["private"], on)
 def github(at, version, **other):
     """What the workflow does with a version, step by step."""
     W = D / "work" / f"{at.replace('/', '-')}-{version}-{len(list(D.glob('work/*')))}"
     git("clone", "-q", "--branch", f"organum-{version}", str(H / (at + ".git")), str(W), cwd=D)
     got = there("inspect", str(W / share.MADE), str(W), cwd=D, run=PATHS)
-    if not got[0]: (H / at).mkdir(exist_ok=True); (H / at / f"{version}.zip").write_bytes(signed({n: (W / n).read_bytes() for n in ("entry.json", "entry.sig", "check.json")}, at, **other))
+    if not got[0]: (H / at).mkdir(exist_ok=True); (H / at / f"{version}.zip").write_bytes(signed({f.relative_to(W).as_posix(): f.read_bytes() for f in [*(W / n for n in ("entry.json", "entry.sig", "check.json")), *W.glob("used/*/*.*")] if f.is_file()}, at, **other))
     return got
 from organum import keys, share
 CHECK = share.CHECKS[-1]
@@ -887,6 +887,18 @@ theorem answer : Heard (mine.value.headD 0) := by unfold Heard; decide
 """
     expect("a record that only says who entered it", tries("Heard", "forged", made), 1, "nothing shows who entered that")
     expect("one hidden in a list", tries("Heard", "listed", made.replace("Record (List Nat) := {", "List (Record (List Nat)) := [{").replace(f'"{BEN}" }} }}', f'"{BEN}" }} }}]').replace("mine.value.headD 0", "(mine.map (·.value.headD 0)).headD 0")), 1, "nothing shows who entered that")
+    own = made.replace(BEN, ANN)
+    expect("one that says the asker entered it", tries("Heard", "borrowed", own), 1, "nothing shows who entered that")
+    expect("one that says it was fetched", tries("Published", "said", own.replace("Heard", "Published").replace('"manual"', '"fetch:clinicaltrials.gov"')), 1, "which was not fetched from a public source")
+    renamed_ = own.replace("def mine : Record (List Nat)", "abbrev N := Record (List Nat)\n/-- frogs. -/\ndef mine : N")
+    expect("a record under another name for its type", tries("Heard", "alias", renamed_), 1, "nothing shows who entered that")
+    expect("one with a name like Organum's own", tries("Heard", "likeours", renamed_.replace("def mine", "def _root_.Organum.Record.mine").replace("(mine", "(_root_.Organum.Record.mine")), 1, "nothing shows who entered that")
+    expect("one made inside the answer", tries("Heard", "inside", re.sub(r"(?s)/-- frogs.*?intake := (.*?) }\n", r"/-- a number. -/\ndef n : Nat := (Record.mk [20] \1).value.headD 0\n", own).replace("(mine.value.headD 0)", "n")), 1, "made without being entered")
+    edit(claims, "end Organum.Ponds", "/-- some record holds a number above seven. -/\ndef Any : Prop := ∃ r : Record (List Nat), 7 < r.value.headD 0\n\n/-- there are no frogs. -/\ndef Never : Prop := (7 : Nat) < 0\n\nend Organum.Ponds")
+    tool("certify", "Any", "--ai", "Robot", cwd=P); tool("certify", "Never", "--ai", "Robot", cwd=P)
+    expect("without limits it counts, and is named", tries("Any", "open", renamed_.replace("Heard (mine.value.headD 0) := by unfold Heard; decide", "Any := ⟨mine, by decide⟩") + "/-- nothing is said about x. -/\ntheorem aside (x : Empty) : Never := x.elim\n"), 0, "accepted", "mine (which came with the answer, and nobody entered it as a record)")
+    expect("and in the check, where a proof under a condition answers nothing", tool("check", cwd=P), 0, "! rests on mine", never=("answered by Ponds.Answers.Open.aside",))
+    (P / "Ponds/Answers/Open.lean").unlink(); [(P / f"challenges/{n}.json").unlink() for n in ("Any", "Never")]
     expect("from an allowed source, by anybody", tries("Published", "registry", heard("Published", "B", 9)), 0, "accepted")
     expect("not from it", tries("Published", "typed", heard("Published", "A", 8)), 1, "frogsSharedA, which was not fetched from a public source")
     expect("the check says it too", tool("check", cwd=P), 0, "answered by", f"It may rest only on records entered by: {ANN} (tester), {BEN}")
@@ -1126,7 +1138,7 @@ end Organum.Rain""")
     edit(claims, "def Heard (n : Nat) : Prop := 6 < n", f"def Heard (n : Nat) : Prop := 6 < n ∧ {PONDS}.halvings n < 9")
     expect("Ann's records are asked for", there("certify", "Heard", "--ai", "Robot", cwd=R), 0, f"{ANN} (Ann Lee)", f"counts: entered by Ann Lee ({ANN}), in Ponds. Source: ", f"halvings (Ponds, by {ANN}): how often a number can be halved. Written with Robot 4.",
            f"Heard: Ben ({BEN})\n", f"halvings: Ann Lee ({ANN}), in Ponds, written with Robot 4")
-    expect("and count as hers", there("answer", "Heard", str(ans), cwd=R), 0, "accepted", f"counts (Ponds, by {ANN})")
+    expect("and count as hers", there("answer", "Heard", str(ans), cwd=R), 0, "accepted", f"counts (Ponds, by {ANN})", "corrections to Ponds by Ann Lee: last looked on ")
     own = D / "own.lean"
     own.write_text("import Rain.Data.Counts\ntheorem answer : Heard (((counts.value.map (·.frogs)).max?).getD 0) := by unfold Heard; decide +kernel\n", encoding="utf-8")
     expect("the person's own don't", there("answer", "Heard", str(own), cwd=R), 1, f"entered by {BEN}")
@@ -1180,6 +1192,9 @@ end Organum.Rain""")
     tool("withdraw", "counts", "--wrong", "the ear was wrong", cwd=P); tool("check", cwd=P); commit(P)
     expect("Ann publishes that it was wrong", there("publish", cwd=P, says=YES), 0, "version 3 is signed")
     expect("which passes", github("ann/ponds", 3), 0)
+    expect("without a connection the check goes on", there("check", cwd=R, run="share.versions = lambda at: (_ for _ in ()).throw(share.Problem('no connection')); cli.main()"), 0,
+           "Couldn't look for corrections to Ponds by Ann Lee now: no connection. Last looked on ", "corrections to Ponds by Ann Lee: last looked on ", never=("no longer stands",))
+    expect("with one, it finds the correction by itself", there("check", cwd=R), 0, "no longer stands: its author said it is wrong", "corrections to Ponds by Ann Lee: last looked on ")
     expect("Ben hears of it", there("use", cwd=R), 0, "a newer version is there", "counts: its author says it is wrong: the ear was wrong")
     expect("and his claim is marked", there("check", cwd=R), 0, f"! Rain.below rests on counts (Ponds, by {ANN}), which no longer stands: its author said it is wrong")
     expect("without a check mark", there("show", "below", cwd=R), 0, "Rests on a record that was retracted", "no longer stands")
@@ -1252,9 +1267,9 @@ end Organum.Rain""")
     keys.keep(ANN, first, OLD_KEY)
 
     # and what the check itself must refuse, whatever the first computer hands over
-    def handed(change):
+    def handed(change, on=()):
         b = json.loads(good["entry.json"]); change(b)
-        (D / "made.zip").write_bytes(resigned(b))
+        (D / "made.zip").write_bytes(resigned(b, on=on))
         (D / "out").mkdir(exist_ok=True)
         return there("inspect", str(D / "made.zip"), str(D / "out"), cwd=D, run=PATHS)
     def data(a, b): return lambda x: x.update(data=re.sub(a, b, x["data"], count=1))
@@ -1265,7 +1280,12 @@ end Organum.Rain""")
     expect("a changed figure under an old proof", handed(data(r'"natVal":"7"', '"natVal":"8"')), 1, "Lean does not accept it")
     expect("names that aren't theirs", handed(lambda b: b.update(data=b["data"].replace(PONDS, f"Rain_{BEN}"))), 1, "Lean does not accept it", "is outside")
     expect("another Lean", handed(lambda b: b["checker"].update(version="somebody/lean4:v4.37.0-rc2")), 1, "it was made with somebody/lean4")
-    expect("somebody else's work, unsigned", handed(lambda b: b["used"].update({RAIN: base64.b64encode(signed(parts(H / "ben/rain/1.zip"), "ben/rain", check="mine")).decode()})), 1, "another check than Organum's own")
+    rain = share.Package(signed(parts(H / "ben/rain/1.zip"), "ben/rain", check="mine"))
+    on, named = [rain, *rain.uses()], {u.key: u.digest for u in [rain, *rain.uses()]}
+    expect("somebody else's work, unsigned", handed(lambda b: b["used"].update(named), on), 1, "another check than Organum's own")
+    expect("work it is built on left out", handed(lambda b: b["used"].update(named)), 1, "which isn't there")
+    expect("another version of it", handed(lambda b: b["used"].update({**named, RAIN: "0" * 64}), on), 1, f"uses another version of {RAIN}")
+    expect("work that it doesn't name", handed(lambda b: None, on), 1, "doesn't say that it uses that")
     MANY, COUNTS = f"Organum.{PONDS}.Many", f"Organum.{PONDS}.counts"
     expect("another certified question", handed(lambda b: b["words"].update({MANY: "find any number"})), 1, "Many is not what was certified")
     expect("limits that nobody certified", handed(lambda b: b["challenges"][MANY].update(limits={"people": [EVE], "sources": None})), 1, "Many is not what was certified")

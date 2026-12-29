@@ -1,7 +1,4 @@
-import Lean
-open Lean Meta
-
-/-! Whether a file answers a challenge. Usage:
+/-! Follows `Behind.lean`. Whether a file answers a challenge. Usage:
 `lean --run Judge.lean Challenge.Module Answer.Module Organum.X.Challenge`
 
 The challenge was compiled with the project, before the answer was. Both compiled files are loaded here as data, so
@@ -10,15 +7,6 @@ that states the challenge, the kernel is asked whether its proof proves that.
 
 Prints one JSON line: `ok`, `why` if not, and `answers`: for each, the `theorem`, what it `says`, the `axioms` and
 `records` that the challenge and the proof rest on, the records that the answer's own statement is `about`, and the words `defined` in the answer that its statement uses. -/
-
-/-- every constant reachable from `n`, through types, values and proofs. -/
-partial def reach (env : Environment) (n : Name) : StateM NameSet Unit := do
-  if (← get).contains n then return
-  modify (·.insert n)
-  let some ci := env.find? n | return
-  let more := match ci with | .inductInfo i => i.ctors.toArray | _ => #[]
-  for m in ci.type.getUsedConstants ++ ((ci.value? (allowOpaque := true)).map Expr.getUsedConstants |>.getD #[]) ++ more do
-    reach env m
 
 def refuse (why : String) : IO Unit := IO.println (Json.mkObj [("ok", false), ("why", why)]).compress
 
@@ -58,8 +46,8 @@ unsafe def main (args : List String) : IO Unit := do
     let ((), inArgs) := (says.getAppArgs.forM fun (a : Expr) => a.getUsedConstants.forM (reach env)).run {}
     let names (p : ConstantInfo → Bool) (s : NameSet) := toJson ((s.toList.filter fun m => (env.find? m).any p).map toString)
     found := found.push <| Json.mkObj [("theorem", n.toString), ("says", ← shown clean env says),
-      ("axioms", names (· matches .axiomInfo _) seen), ("records", names (·.type.isAppOf `Organum.Record) seen),
-      ("about", names (·.type.isAppOf `Organum.Record) inArgs),
+      ("axioms", names (· matches .axiomInfo _) seen), ("records", toJson (((seen.toList.filter fun m => (env.find? m).any (isRecord env)) ++ makesRecord env seen.toList).map toString)),
+      ("about", names (isRecord env) inArgs),
       ("defined", names (fun ci => own.contains ci.name && !(ci matches .thmInfo _ | .ctorInfo _ | .recInfo _)) inSays)]
   if found.isEmpty then return ← refuse (if near.isEmpty then "no theorem in it states the challenge" else near)
   IO.println (Json.mkObj [("ok", true), ("answers", toJson found)]).compress

@@ -7,7 +7,7 @@ and which steps up are proved is read from Lean, never from the entry."""
 import datetime, hashlib, json, re
 
 from . import trust
-from .project import HERE, Problem, run, write
+from .project import HERE, Problem, run, write, script
 
 ROLES = ("main", "part", "side", "future")
 FIELDS = {"name", "role", "supports", "because", "leaves_out", "test", "sample", "reports", "words"}
@@ -42,7 +42,7 @@ def find(index, name, what):
                   ". Write it in Lean, or give the claim `words` if Lean cannot state it"))
 
 
-def tell(p, names): return {d["name"]: d for d in p.lean_json(HERE / "Read.lean", *p.all_modules(), "--", *names)}
+def tell(p, names): return {d["name"]: d for d in p.lean_json(script("Read"), *p.all_modules(), "--", *names)}
 
 
 def typed(told, claims, stated):

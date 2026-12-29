@@ -56,6 +56,10 @@ def answers():
     a("proved", "a right answer that needs no record", "More", eight, {**OK, "records": [], "ran": []})
     a("rests-on-a-record", "the record behind an answer is named", "Heard", five, {**OK, "records": [counts], "ran": []})
     a("rests-on-a-run", "it is said that an answer rests on what a program gave", "MadeUp", "theorem answer : MadeUp 6 := by unfold MadeUp; decide", {**OK, "records": [simulated], "ran": [simulated]})
+    named = L.replace("/-- find a number above five", "/-- numbers with a source. -/\nabbrev Sourced := Record (List Nat)\n\n" + record("third", "frogs heard at a third pond", "[9]").replace("Record (List Nat)", "Sourced") + "\n/-- find a number above five")
+    a("record-under-another-type-name", "a record is named too when its type goes by another name", "More",
+      "theorem answer : More (third.value.headD 0) := by unfold More; decide", {**OK, "records": [P + "third"], "ran": []}, lib=named, certified=named)
+    a("for-somebody-who-is-not-there", "a proof about every member of an empty type shows nothing", "Heard", "theorem answer (x : Empty) : Heard 4 := x.elim", NO)
     a("record-on-the-way", "a record that only the proof uses is named too", "More",
       "theorem answer : More 9 := by\n  have h : 9 ∈ other.value := by decide\n  have k : ∀ x ∈ other.value, x = 9 → 5 < x := by decide\n  exact k 9 h rfl", {**OK, "records": [other], "ran": []})
     a("leans-own-assumptions", "a proof may use the three assumptions that Lean itself comes with", "More",

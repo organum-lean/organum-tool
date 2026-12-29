@@ -68,12 +68,15 @@ This repository holds only what is not in [Organum](https://github.com/organum-l
 from there, at the commit named in `organum/core/lakefile.toml`:
 
 * `Organum/Platform.lean` says what a user can do, when it is allowed, and what it makes public. The program
-  every command asks is compiled from it and the four files below. All are [proposed as entries](https://github.com/organum-lean/Organum/pull/5).
+  every command asks is compiled from it and the five files below. All are [proposed as entries](https://github.com/organum-lean/Organum/pull/5).
 * `Organum/PlatformShown.lean` says what a reader is told about a statement and when it may have a check mark.
 * `Organum/PlatformEntry.lean` says what must be known before data becomes a record, and what the record says about how it came in.
   Proved: what is entered has a source, somebody was asked to look, and the original is kept of what was fetched or read by an AI; a record an AI read names it.
 * `Organum/PlatformTrust.lean` says when an answer is refused because of whose records it rests on.
   Proved: an accepted answer rests only on records of the people, and from the sources, that the challenge allows.
+* `Organum/PlatformDecide.lean` makes the last decision about an answer, for `organum answer` and again for every `organum check`.
+  Proved: for an answer it accepts, the challenge is certified as it is now, Lean accepts a proof of exactly that, and whatever the proof leads to, in any number of steps,
+  an axiom is one of Lean's three and a record is listed, isn't marked as wrong and is one that the challenge allows. A search that missed something gives no answer at all.
 * `Organum/PlatformShared.lean` says what may be published, what may be used, who may take what back, and what then still stands.
   Proved: what is used is the very file that Organum's own check passed, from somebody you allowed; nothing has a check mark while a record it rests on is wrong, withdrawn or gone;
   an owner's deletion never takes away what somebody else's work rests on, in a shared library.
@@ -88,10 +91,10 @@ Proved in the platform's rules:
 * a published record that its author retracted has its retraction public too;
 * a retraction reaches every standing claim that rests on the record.
 
-Certifying challenges, comparing records with their sources and checking answers are not among these rules yet. The first two
-are kept as files in the project, and for the third Lean's kernel decides (`organum/Judge.lean`).
+Certifying challenges and comparing records with their sources are not among these rules yet. They are kept as files in the project.
+For answers, Lean's kernel says whether the proof is one (`organum/Judge.lean`), and `organum/Proof.lean` reads from the compiled files what is behind it.
 
-Not proved, and so trusted: the Python around it, which reads files, hashes them, keeps the log in
+Not proved, and so trusted: the short Lean scripts that read the compiled files; the Python around it, which reads files, hashes them, keeps the log in
 `.organum/log.jsonl`, runs Lean and Git, and prints; Lean's compiler; and your disk, since you can edit
 your own log before you publish.
 
