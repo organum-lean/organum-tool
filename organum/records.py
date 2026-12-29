@@ -232,8 +232,8 @@ def origin(p, r):
 def came(p, r):
     """The sentence above a record on where it came from."""
     if not r.get("run"): return "Came from a " + comment(origin(p, r))
-    d = r["run"]
-    return comment(f"What `{d['command']}` gave ({d['language']} {d['version']}), run by {d['who']} on {d['day']}. Lean didn't check what the program did" + (f". {r['detail'].rstrip('.')}" if r.get("detail") else "")) + came_in(p, r)[0].rstrip(".")
+    d, more = r["run"], came_in(p, r)[0].rstrip(".")
+    return comment(f"What `{d['command']}` gave ({d['language']} {d['version']}), run by {d['who']} on {d['day']}. Lean didn't check what the program did" + (f". {r['detail'].rstrip('.')}" if r.get("detail") else "") + "." * bool(more)) + more
 
 
 def kept_from(p, r):

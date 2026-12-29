@@ -307,7 +307,9 @@ says so, with the value Lean gets.
 
 **Take figures from records, not from memory.** If a claim has figures or text typed in and names no record, the check
 lists it. That's fine for mathematics and made-up examples. A figure you measured or read somewhere belongs in a
-record, or nobody can see where it came from. The tool doesn't notice a typed figure in a claim that also names a record.
+record, or nobody can see where it came from. It doesn't list a figure written straight into a claim that also names a record.
+The check also names every definition of yours that a claim uses and that has figures or text written into it. A limit you chose is fine there. Data isn't: it belongs in a record, or nobody sees where it came from.
+The tool finds what is typed, but it can't know which figures are yours to choose and which describe the world. That is for you to say, and for whoever certifies.
 
 Claims about more than fixed data need an ordinary Lean proof.
 
@@ -337,7 +339,8 @@ def LivelyPond (pond : String) : Prop :=
 organum certify LivelyPond
 ```
 
-The tool shows the words, the Lean, every word of yours it is made of and the records, then asks you. It keeps your
+The tool shows the words, the Lean, every word of yours it is made of, the records, and the figures typed into it, then asks you. A limit you chose, such as the 4 above, is fine
+there. A figure that was measured or read somewhere belongs in a record: typed into a challenge, it would never show on the certificate. It keeps your
 answer in `challenges/LivelyPond.json`. Commit that file with the challenge. If the words or the Lean change later,
 `organum check` fails until you certify it again. Correcting a record doesn't undo it, since what you ask for stays the same;
 the check says that the data was corrected.
@@ -825,6 +828,27 @@ certify for you or to write in `challenges/`. If it certifies as an AI, you are 
 
 This stops an AI that follows its instructions or makes a mistake. It isn't a lock: a program that runs under your account can do what you can.
 Look at the commit when it matters, and don't give an AI you don't trust an unrestricted terminal.
+
+## Use it with any other AI app
+
+Many AI apps can use outside tools through MCP, an open way of connecting them. Organum speaks it too. Install the tool with that part added:
+
+```
+uv tool install --force --python 3.13 "organum[mcp] @ git+https://github.com/organum-lean/organum-tool"
+```
+
+Then name it in your app's settings, with the full path of your project's folder. Most apps take this form:
+
+```json
+{"mcpServers": {"organum": {"command": "organum-mcp", "args": ["/home/ann/Ponds"]}}}
+```
+
+If the app doesn't find `organum-mcp`, give its full path, which `which organum-mcp` shows (`where organum-mcp` on Windows). Start one for each project.
+
+**The AI can** search what is known, read a challenge or a record with all it rests on, check the project, bring in data, and hand in an answer, which Lean accepts or refuses.
+
+**Only you can** say that a challenge asks for what you mean, say that you looked at the data, take in somebody else's work, sign, and publish. The connection has no tool for these. The AI tells you
+which command to type in a terminal of your own. As with Claude Code, this is no lock against an app that can also use your terminal.
 
 ## Plug-ins
 

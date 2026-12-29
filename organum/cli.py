@@ -318,7 +318,7 @@ def check(a):
     try:
         bad = rec.stale(p)
         if bad: raise Problem("\n".join(bad) + "\nrun `organum record`")
-        if p.records: print(f"✓ data      {len(p.records)} records match their files")
+        if p.records: print(f"✓ data      {again.count(len(p.records), 'record matches its file', 'records match their files')}")
         theirs = share.used(p)
         for k in theirs.values(): print(f"✓ used      {k.project} by {k.by()}, signed and unchanged{k.helped()}")
         entries = organum() / "scripts" / "Entries.lean"
@@ -328,7 +328,7 @@ def check(a):
         extra = [f"{e['name']} uses {', '.join(sorted(set(e['axioms']) - STANDARD))}" for e in index if set(e["axioms"]) - STANDARD]
         if extra: raise Problem("not proved from Lean's three axioms alone:\n" + "\n".join(extra))
         claims = [e for e in index if e["kind"] == "claim"]
-        print(f"✓ proofs    {len(claims)} claims hold")
+        print(f"✓ proofs    {again.count(len(claims), 'claim holds', 'claims hold')}")
         if p.mathlib: print(f"{'✓' if base.FINGERPRINT else '!'} mathlib   {base.told()}")
         others = share.asked(p)
         told, stated = cl.read(p, index, {**chal.saved(p), **others})
@@ -369,11 +369,14 @@ def check(a):
                                "claims": [[c["name"], [by_name[r] for r in c["records"] if r in by_name]] for c in claims]}})
     if left := ent.waiting(p): print(f"  not entered yet: {', '.join(left)} (organum record NAME)")
     runs = trust.runs(p, index)
-    if a.claims or len(claims) <= 12:
+    if claims and (a.claims or len(claims) <= 12):
         print("\nClaims, and the records each rests on:")
         for c in claims: print(f"  {c['name'].removeprefix('Organum.')}: {', '.join(whose(r) + A_RUN * (r in runs) for r in c['records']) or 'no record'}")
         if any(r in runs for c in claims for r in c["records"]): print("  What rests on a program's run is true of what that program gave. Lean didn't check what the program did")
     loose_figures = cl.typed(told, claims, stated)
+    if held := sorted({n for c in claims if c["name"] not in loose_figures for n in told.get(c["name"], {}).get("holding", []) if not n.startswith(f"Organum.{p.name}.Answers.")}):
+        print(f"\n! Figures or text are typed into {again.names([n.removeprefix(f'Organum.{p.name}.') for n in held], 6)}, and no record says where they come from.\n"
+              "  A limit that you chose is fine there. What was measured or read somewhere belongs in a record.")
     if loose_figures:
         print(f"\n! {again.count(len(loose_figures), 'claim has', 'claims have')} figures or text but no record: {again.names(loose_figures, 6)}. That's fine for mathematics and made-up examples.\n"
               "  Figures you measured or read somewhere belong in a record, so that readers see where they came from.")
@@ -381,6 +384,9 @@ def check(a):
         print("\nRecords compared with their source:\n" + "\n".join(f"  {n.rsplit('.', 1)[-1]}: {c}" for n, c in seen.items()))
         if rest := [n.rsplit(".", 1)[-1] for n in by_name if n not in seen]: print(f"  not yet: {again.names(rest)}")
     if told_of: print("\nRetracted:\n" + "\n".join(f"  {rec.retracted_as(t)}" for t in told_of.values()))
+    for s in asked:
+        s["fallen"] = {c["name"]: f"it rests on {again.names([whose(r) for r in bad])}, which " + ("was marked as wrong" if any(by_name.get(r) in told_of for r in bad) else "no longer stands") for c in claims if c["name"] in s["answers"]
+                       and (bad := [r for r in c["records"] if by_name.get(r) in told_of or r in lost])}
     if asked: print("\nChallenges:\n" + "\n".join(chal.lines(asked)))
     if new := chal.uncertified(p, index, {s["name"] for s in asked} | {s.get("lean") for s in stated}):
         print(f"\nNot certified: {again.names([n.removeprefix(f'Organum.{p.name}.') for n in new], 6)}. If somebody should answer it, read it and certify it: organum certify NAME")

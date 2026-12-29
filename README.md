@@ -31,8 +31,8 @@ The new project holds a small example: frogs counted by ear (`data/counts.csv`),
 (`Ponds/Claims.lean`), and a Python function that follows a Lean definition (`analysis.py`).
 
 ```
-✓ data      1 records match their files
-✓ proofs    1 claims hold
+✓ data      1 record matches its file
+✓ proofs    1 claim holds
 ✓ software  analysis.py: mean and mean agree on 1 recorded and 200 made-up inputs
 
 Claims, and the records each rests on:

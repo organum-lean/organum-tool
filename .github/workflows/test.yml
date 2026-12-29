@@ -22,7 +22,7 @@ jobs:
           build: false
           lake-package-directory: organum/core      # only to install the Lean version named there
       - run: npm install -g @anthropic-ai/claude-code      # to try the plugin in it
-      - run: pip install .
+      - run: pip install '.[mcp]'
       - run: python test.py
       - run: python cases/run.py python -m organum.case      # the cases that any program following the same rules must answer
 

@@ -13,9 +13,13 @@ dependencies = [
   "cryptography>=42",      # to sign what one publishes, and to check who signed
 ]
 
+[project.optional-dependencies]
+mcp = ["mcp>=2.4,<3"]      # to let an app that speaks MCP use the tool
+
 [project.scripts]
 organum = "organum.cli:main"
 organum-claude = "organum.claude_code:main"      # what the Claude Code plugin calls
+organum-mcp = "organum.connect_mcp:main"      # what any other app that speaks MCP calls
 
 [tool.setuptools]
 packages = ["organum", "organum.core"]

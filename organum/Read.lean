@@ -8,6 +8,7 @@ declaration the author wrote:
 * `doc`: its description, if any; `says`: for a theorem, its statement;
 * `numbers`: the numbers a theorem's statement gives: its quoted strings if all are numbers (`Prints x "0.246"`),
   else what it says something equals (`count = 3`, `counts = [3, 4]`);
+* `holding`: the definitions it speaks of that have figures or text typed into them, records left out;
 * `typed`: whether a theorem that names no record has figures or text typed into it, so that a reader should be told;
 * `about`: what a theorem's conclusion says about each `claim` it names: whether it `holds`, what it `assumes`, which
   other claims it follows `from`, the `records` it is applied to, and `fixed`: whether it is about definite results;
@@ -144,6 +145,16 @@ def typedIn (env : Environment) (mods : Array Nat) (t : Expr) : Bool :=
   !(said.toList.any fun n => (env.find? n).any (·.type.isAppOf `Organum.Record)) &&
     ((if t.isForall then inOneList t > 2 else literals t > 0) || data.any (literals · > 0))
 
+/-- the project's own definitions of one definite thing, below a statement, that have figures or text written into them. A record isn't one. -/
+def holding (env : Environment) (mods : Array Nat) (t : Expr) : List String :=
+  let ((), said) := (reach env t).run {}
+  said.toList.filterMap fun n => do
+    let ci ← env.find? n
+    let idx ← env.getModuleIdxFor? n
+    guard (mods.contains idx.toNat && ci matches .defnInfo _ && !ci.type.isForall && !ci.type.isAppOf `Organum.Record)
+    guard (literals (← ci.value?) > 0)
+    return n.toString
+
 unsafe def main (args : List String) : IO Unit := do
   initSearchPath (← findSysroot)
   enableInitializersExecution
@@ -163,7 +174,7 @@ unsafe def main (args : List String) : IO Unit := do
         let mut fields := [("name", toJson n.toString), ("module", toJson ((env.getModuleIdxFor? n).map fun i => env.header.moduleNames[i.toNat]!.toString)), ("doc", toJson doc)]
         if ci matches .thmInfo _ then
           fields := fields ++ [("says", toJson (toString (← ppExpr ci.type))), ("numbers", toJson (numbers ci.type))]
-            ++ [("about", toJson (← about claims ci.type)), ("typed", toJson (typedIn env idxs ci.type))]
+            ++ [("about", toJson (← about claims ci.type)), ("typed", toJson (typedIn env idxs ci.type)), ("holding", toJson (holding env idxs ci.type))]
         if claims.contains n then
           let ((), _, defs) := (definition env idxs false n).run ({}, #[])
           fields := fields ++ [("defined", toJson (defs.map fun (m, t) => #[m.toString, t]))]

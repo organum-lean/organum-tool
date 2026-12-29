@@ -451,7 +451,7 @@ end Organum.Ponds""")
                 if not more: break
                 out += more
             return os.waitstatus_to_exitcode(os.waitpid(pid, 0)[1]), out.decode()
-        expect("a person who doesn't agree", typed("no", "certify", "LivelyPond"), 1, "not certified")
+        expect("a person who doesn't agree", typed("no", "certify", "LivelyPond"), 1, "not certified", "Typed into it, so no record says where it comes from: 4")
         expect("a person who does", typed("yes", "certify", "LivelyPond"), 0, "certified by tester")
     expect("a right answer", answer("north", north), 0, '✓ accepted: LivelyPond "north"', "rests on: counts", "Ponds/Answers/North.lean")
     expect("the check lists it", tool("check", cwd=P), 0, "answered by Ponds.Answers.North.answer")
@@ -477,6 +477,31 @@ def rule : String := "No fishing at night."
 def Sign (lines : List String) : Prop := lines.head? = some rule
 
 end Organum.Ponds""")
+    # any app that speaks MCP: the same commands, and nothing that only a person may do
+    def app(*calls):
+        first = {"protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": {"name": "app", "version": "1"}}
+        app = subprocess.Popen([sys.executable, "-m", "organum.connect_mcp", str(P)], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, encoding="utf-8")
+        out = []
+        for n, (method, args) in enumerate([("initialize", first), *calls]):
+            app.stdin.write(json.dumps({"jsonrpc": "2.0", "id": n, "method": method, "params": args}) + "\n" + ('{"jsonrpc": "2.0", "method": "notifications/initialized"}\n' if not n else "")); app.stdin.flush()
+            while (said := json.loads(app.stdout.readline())).get("id") != n: pass
+            out.append(json.dumps(said["result"], ensure_ascii=False))
+        app.stdin.close(); app.wait(20)
+        return out[1:]
+    def use_of(tool_, **args): return "tools/call", {"name": tool_, "arguments": args}
+    offers, seen, option, brought, wrong_, right_ = app(("tools/list", {}), use_of("show", name="LivelyPond"), use_of("show", name="--help"),
+        use_of("record", name="ants", source="pond,ants\nnorth,40\n", about="one visit", came_from="person", detail="Ann"),
+        use_of("answer", challenge="LivelyPond", lean=f'theorem answer : LivelyPond "south" := {proof}\n', ai="Robot"),
+        use_of("answer", challenge="LivelyPond", lean=f'theorem answer : LivelyPond "north" := {proof}\n', ai="Robot"))
+    expect("an app that speaks MCP gets five tools", (0, str([t["name"] for t in json.loads(offers)["tools"]])), 0, "['find', 'show', 'check', 'record', 'answer']")
+    expect("it reads a challenge", (0, seen), 0, "at least 4 frogs")
+    expect("it can't slip in an option", (0, option), 0, "isn't a name or a word")
+    expect("what it brings in waits for a person", (0, brought), 0, "Nothing is entered until a person has looked at it")
+    expect("Lean refuses its wrong answer", (0, wrong_), 0, "refused")
+    expect("and takes its right one", (0, right_), 0, "accepted")
+    expect("the draft can go", tool("withdraw", "ants", cwd=P), 0, "dropped the draft")
+    for f in (P / "Ponds/Answers").glob("By*.lean"): f.unlink()
+
     expect("one nobody certified is named", tool("check", cwd=P), 0, "Not certified: Sign. If")
     tool("certify", "Sign", "--ai", "Robot", cwd=P)
     expect("until somebody does", (0, str("Not certified" in tool("check", cwd=P)[1])), 0, "False")
@@ -535,7 +560,7 @@ theorem three : two = 3 := by decide +kernel
     expect("a retracted record", tool("withdraw", "counts", "--wrong", "north was 6", cwd=P), 0)
     expect("no answer may rest on it", answer("late", north), 1, "✗ refused: it rests on counts, which was retracted")
     (P / ".organum/log.jsonl").unlink()
-    expect("somebody else's copy of the project knows", tool("check", cwd=P), 0, "rests on counts@", "Retracted:", "north was 6 (tester")
+    expect("somebody else's copy of the project knows", tool("check", cwd=P), 0, "rests on counts@", "Retracted:", "north was 6 (tester", "North.answer no longer counts as an answer: it rests on counts, which was marked as wrong")
     note = P / "challenges/LivelyPond.json"
     before = note.read_text(encoding="utf-8")
     note.write_text(json.dumps({**json.loads(before), "fingerprint": "0" * 16}), encoding="utf-8")
@@ -932,7 +957,7 @@ with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as d:
     expect("not while it is used", tool("withdraw", "--example", cwd=P), 1, "still used in Ponds/Claims.lean")
     edit(claims, "/-- the example is used. -/\ntheorem four : counts.value.length = 4 := by decide +kernel\n\n", "")
     expect("the example goes", tool("withdraw", "--example", cwd=P), 0, "took the example out", "analysis.py")
-    expect("the rest still checks", tool("check", cwd=P), 0, "1 records match", "Ponds.one: book")
+    expect("the rest still checks", tool("check", cwd=P), 0, "1 record matches", "Ponds.one: book")
     expect("only once", tool("withdraw", "--example", cwd=P), 1, "isn't here any more")
     expect("and can be pushed", push(cwd=P), 0, "Organum's checks pass")
     expect("without frogs", (0, "|".join(f.name for f in (P / ".organum/outbox/Organum").glob("Ponds*")) + "|"), 0, "PondsDataBook.lean")
@@ -1059,7 +1084,7 @@ theorem writes_short : Short writes := by intro xs; simp [writes]
     expect("a copy of one's own", there("open", "ann/ponds", "--submitter", CAT, "--called", "Cy", cwd=D / "opened", says="yes"), 0, "Ponds is a copy of your own", "organum use ann/ponds")
     os.environ["GIT_CONFIG_GLOBAL"] = str(D / "gitconfig")
     O = D / "opened/Ponds"
-    expect("its records stay Ann's", there("check", cwd=O), 0, "1 records match their files", "mean_frogs: counts")
+    expect("its records stay Ann's", there("check", cwd=O), 0, "1 record matches its file", "mean_frogs: counts")
     expect("and say so", (0, (O / "organum.toml").read_text(encoding="utf-8") + (O / "Ponds/Data/Counts.lean").read_text(encoding="utf-8")), 0, f'submitter = "{CAT}"', f'"{ANN}" = "Ann Lee"', f'submitter := "{ANN}"')
     expect("recording again keeps that", there("record", cwd=O), 0, "nothing changed")
     expect("her definitions stay hers", there("show", "Many", cwd=O), 0, f"By Ann Lee ({ANN}), in the project this is a copy of")
@@ -1125,7 +1150,8 @@ end Organum.Rain""")
     expect("whether an AI helped must be said", there("publish", cwd=R, says="CC-BY-4.0|yes|yes|yes||yes"), 1, "name the AI that helped, or say no")
     expect("Ben publishes too, with an AI's help", there("publish", cwd=R, says="CC-BY-4.0|yes|yes|yes|Robot 5|yes"), 0, "version 1 is signed")
     expect("it passes with Ann's inside", github("ben/rain", 1), 0)
-    expect("found with who builds on it", there("find", cwd=D, says="-"), 0, "used by ben/rain", "challenge Many: find a number of frogs", "answered in ben/rain", f"answers {PONDS}.Many", "challenge Heard")
+    expect("found with who builds on it", there("find", cwd=D, says="-"), 0, "used by ben/rain", "challenge Many: find a number of frogs", "answered in ben/rain", "challenge Heard")
+    expect("and what answers it", there("find", "many", cwd=D, says="-"), 0, f"answers {PONDS}.Many")
     expect("the tag is shown", there("find", cwd=D, says="-"), 0, "made with an AI: Robot 5")
     left = there("find", "--no-ai", cwd=D, says="-")
     expect("or such work is left out", (left[0] or int("Rain by Ben" in left[1]), left[1]), 0, "Ponds by Ann Lee", "1 more made with an AI, left out")
@@ -1198,7 +1224,7 @@ end Organum.Rain""")
     real = json.dumps(next(a["bundle"] for a in said if "slsa" in a["predicateType"]))
     expect("a real signature is read", (0, str(share.attested(real))), 0, "'computer': 'github-hosted'", "'at': 'vitejs/vite'", "/.github/workflows/")
     expect("and a changed one isn't", (0, str(share.attested(real.replace('"payload":"e', '"payload":"f').replace('"payload": "e', '"payload": "f')))), 0, "None")
-    expect("nothing came in", (int((T / "Used").exists()), ""), 0)
+    expect("nothing came in", (len({f.stem for f in (T / "Used").rglob("*.lean")} - {"Kept"}), ""), 0)
     honest = json.loads(good["entry.json"])
     expect("nobody signed it", offered(signed({**good, "entry.sig": b""}, "eve/ponds")), 1, "maker's signature is missing")
     expect("somebody else signed it", offered(signed({**good, "entry.sig": keys.sign(keys.own(BEN)["private"], good["entry.json"], keys.ENTRY).encode()}, "eve/ponds")), 1, "maker's signature is missing")

@@ -105,6 +105,7 @@ def question(p, index, ch, helped=(), explained=None):
     if explained: explained = f"\nWhat {explained[1]} says that the Lean asks for (an explanation by a program, which can be wrong; it didn't see the words above):\n{show(explained[0])}\n"
     return (f"\nIn words:\n{show(ch['says'])}\n\nIn Lean:\n{show(own[0])}\n"
             + ("\nmade of these words:\n" + "\n\n".join(show(t) for t in own[1:]) + "\n" if own[1:] else "")
+            + (f"\nTyped into it, so no record says where it comes from: {', '.join(typed)}\n  A limit that you chose is fine. What was measured or read somewhere belongs in a record.\n" if (typed := typed_in(own)) else "")
             + (explained or "")
             + others_words(p, index, ch)
             + "\nWho wrote these definitions:\n" + "\n".join("  " + l for l in trust.grouped(trust.authors(p, index), sorted(ch["meaning"] - set(ch["records"])))) + "\n"
@@ -112,6 +113,12 @@ def question(p, index, ch, helped=(), explained=None):
                "\n! It names no record. Any data it needs is typed in or comes with the answer, and its source isn't kept here.\n")
             + "\n" + "\n".join(trust.lines(p, ch["limits"])) + "\n"
             + ("\nBefore you answer:\n" + "\n".join("  " + l for l in helped) + "\n" if helped else ""))
+
+
+def typed_in(texts):
+    """The figures and texts in some Lean, each once. The names of things and the words above them don't count."""
+    bare = re.sub(r"/-.*?-/|--[^\n]*", " ", "\n".join(texts), flags=re.S) if texts else ""
+    return list(dict.fromkeys(re.findall(r'"(?:[^"\\]|\\.)*"|(?<![\w.\'!?])\d+(?:\.\d+)?(?![\w\'])', bare)))
 
 
 def certify(p, index, ch, ids, ai, earlier=None, helped=(), explained=None):
@@ -202,7 +209,9 @@ def lines(stated):
     for s in stated:
         yield f"  {brief(s['name'])}: {' '.join(s['says'].split())}"
         yield f"    {'! ' if s['doubt'] else ''}{s['certified']}" + ("" if s["answers"] else "; no answer yet")
-        for n in s["answers"]: yield f"    answered by {brief(n)}: {s['said'][n]}"
+        for n in s["answers"]:
+            if no := s.get("fallen", {}).get(n): yield f"    ! {brief(n)} no longer counts as an answer: {no}"
+            else: yield f"    answered by {brief(n)}: {s['said'][n]}"
         for n, why_ in s["refused"].items(): yield f"    ! {brief(n)} doesn't count: {why_}"
         for a in s["allows"]: yield f"    {a}"
         if s["corrected"]: yield f"    corrected since it was certified: {', '.join(n.rsplit('.', 1)[-1] for n in s['corrected'])}"
