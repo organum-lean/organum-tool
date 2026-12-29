@@ -5,6 +5,7 @@ import json, os, subprocess, sys
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
+sys.stdout.reconfigure(encoding="utf-8")      # Windows would refuse a mark such as ✗ here
 args, only = sys.argv[1:], ""
 if args[:1] == ["--only"]: only, args = args[1], args[2:]
 if not args: sys.exit(__doc__)
