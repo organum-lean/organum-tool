@@ -440,6 +440,20 @@ def LivelyPond_people : List String := lab
 A **group** is a list like `lab`, which several challenges can use. You can join lists with `++`. To allow only certain public sources, whoever fetched from them,
 add `LivelyPond_sources : List String := ["clinicaltrials.gov"]`. With both, a record must pass both. With neither, anybody's records count.
 
+Before you certify, you see whose records count, and each record in your project, and in the work of others that it uses, that an answer could rest on today, with who entered it and where it came from. Without a limit you
+are warned, because somebody could enter a made-up record that gives the answer they want:
+
+```
+Whose records count:
+  It may rest on anybody's records, from any source.
+  ! There is no limit. Somebody could enter a made-up record that gives the answer they want, and only the certificate would show it.
+    To count only your own records, write beside it:  def LivelyPond_people : List String := ["4b27f05936c84d1ea2f09b8c5d317e60"]
+  Records in this project, or in work that it uses, that an answer can rest on today:
+    counts: entered by you (4b27f05936c84d1ea2f09b8c5d317e60). Source: person: counted by ear
+```
+
+A source is what the person who entered the record says. Only the tag is checked, for work that somebody published.
+
 **Work made with an AI carries a tag, and that is all.** `organum answer NAME file.lean --ai "the AI's name"` keeps it with the answer, a record that
 an AI read names it, and `organum publish` asks whether one helped. Nothing is refused for it. Whoever would rather do without:
 

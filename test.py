@@ -20,9 +20,9 @@ def push(*args, cwd):
     return out.returncode, out.stdout + out.stderr
 
 
-def expect(label, got, code, *texts):
+def expect(label, got, code, *texts, never=()):
     global fails
-    ok = got[0] == code and all(t in got[1] for t in texts)
+    ok = got[0] == code and all(t in got[1] for t in texts) and not any(t in got[1] for t in never)
     print(("ok   " if ok else "FAIL ") + label + ("" if ok else f": exit {got[0]}\n{got[1]}"))
     fails += not ok
 
@@ -434,7 +434,7 @@ end Organum.Ponds""")
     expect("no answer before it is certified", answer("north", north), 1, "nobody has certified LivelyPond")
     expect("nobody at a terminal, so not certified", tool("certify", "LivelyPond", cwd=P), 1, "by the person who asks it", "--ai NAME")
     expect("a word that is no requirement", tool("certify", "mean", "--ai", "Robot", cwd=P), 1, "can't be a challenge")
-    expect("an AI is named as one", tool("certify", "LivelyPond", "--ai", "Robot", cwd=P), 0, "at least 4 frogs", "def LivelyPond", "about the records: counts", "certified by an AI, not a person: Robot")
+    expect("an AI is named as one", tool("certify", "LivelyPond", "--ai", "Robot", cwd=P), 0, "at least 4 frogs", "def LivelyPond", "about the records: counts", f"counts: entered by you ({ANN}). Source: ", "! There is no limit", f'def LivelyPond_people : List String := ["{ANN}"]', "certified by an AI, not a person: Robot")
     expect("and the check says so", tool("check", cwd=P), 0, "! certified by an AI, not a person: Robot", "no answer yet")
     expect("one certified before", tool("certify", "LivelyPond", "--ai", "Robot", "--earlier", "2026-01-02", "--by", "Ann", "--evidence", "commit 1a2b3c4", cwd=P), 0,
            "certified by Ann, 2026-01-02 (entered here on", "by an AI, Robot, from commit 1a2b3c4)")
@@ -869,8 +869,13 @@ end Organum.Ponds""")
     def tries(ask, name, text): return tool("answer", ask, file(name, text), cwd=P)
     def rests(ask, record, n): return f"import Organum.Shared{record}\ntheorem answer : {ask} {n} := by\n  have h := stepShared{record}\n  have : frogsShared{record}.value.head? = some {n} := by rw [h]; rfl\n  unfold {ask}; decide\n"
     def heard(ask, record, n): return f"import Organum.Shared{record}\ntheorem answer : {ask} (frogsShared{record}.value.headD 0) := by unfold {ask}; decide\n"
-    expect("the person sees whose records count", tool("certify", "Heard", "--ai", "Robot", cwd=P), 0, f"It may rest only on records entered by: {ANN} (tester), {BEN}")
-    expect("and which sources", tool("certify", "Published", "--ai", "Robot", cwd=P), 0, "It may rest only on records fetched from: clinicaltrials.gov")
+    expect("the person sees whose records count", tool("certify", "Heard", "--ai", "Robot", cwd=P), 0, f"It may rest only on records entered by: {ANN} (tester), {BEN}",
+           "that an answer can rest on today:", f"counts: entered by you ({ANN}). Source: person: counted by ear", never=("There is no limit",))
+    expect("and which sources", tool("certify", "Published", "--ai", "Robot", cwd=P), 0, "It may rest only on records fetched from: clinicaltrials.gov", "1 other record here doesn't fit these limits", never=("There is no limit", "counts: entered by"))
+    edit(claims, "Prop := 7 < n\n/-- which", "Prop := frogsSharedB.value.headD 0 ≤ n\n/-- which")
+    expect("where a record comes from that it names", tool("certify", "Published", "--ai", "Robot", cwd=P), 0, f"  frogsSharedB: entered by {CAT}. Source: fetch:clinicaltrials.gov")
+    edit(claims, "Prop := frogsSharedB.value.headD 0 ≤ n\n/-- which", "Prop := 7 < n\n/-- which")
+    tool("certify", "Published", "--ai", "Robot", cwd=P)
     expect("a record of somebody allowed", tries("Heard", "fromlab", heard("Heard", "A", 8)), 0, "accepted", "frogsSharedA")
     expect("a record of somebody else", tries("Heard", "stranger", heard("Heard", "B", 9)), 1, f"frogsSharedB, entered by {CAT}, whose records the challenge doesn't allow", "Heard_people")
     expect("only on the way, inside a proof", tries("Heard", "hidden", rests("Heard", "B", 9)), 1, f"entered by {CAT}")
@@ -1119,7 +1124,7 @@ end Organum.Rain""")
     ans = D / "ans.lean"
     ans.write_text(f"import Used.{PONDS}\ntheorem answer : Heard ((({PONDS}.counts.value.map (·.frogs)).max?).getD 0) := by unfold Heard; decide +kernel\n", encoding="utf-8")
     edit(claims, "def Heard (n : Nat) : Prop := 6 < n", f"def Heard (n : Nat) : Prop := 6 < n ∧ {PONDS}.halvings n < 9")
-    expect("Ann's records are asked for", there("certify", "Heard", "--ai", "Robot", cwd=R), 0, f"{ANN} (Ann Lee)", f"halvings (Ponds, by {ANN}): how often a number can be halved. Written with Robot 4.",
+    expect("Ann's records are asked for", there("certify", "Heard", "--ai", "Robot", cwd=R), 0, f"{ANN} (Ann Lee)", f"counts: entered by Ann Lee ({ANN}), in Ponds. Source: ", f"halvings (Ponds, by {ANN}): how often a number can be halved. Written with Robot 4.",
            f"Heard: Ben ({BEN})\n", f"halvings: Ann Lee ({ANN}), in Ponds, written with Robot 4")
     expect("and count as hers", there("answer", "Heard", str(ans), cwd=R), 0, "accepted", f"counts (Ponds, by {ANN})")
     own = D / "own.lean"

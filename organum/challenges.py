@@ -100,7 +100,7 @@ def question(p, index, ch, helped=(), explained=None):
     """What a person reads before certifying: the words, the Lean, what it is made of, and its records. `helped` are lines to read before answering."""
     unfinished = [e["name"] for e in index if e["name"] in ch["meaning"] and "sorryAx" in e["axioms"]]
     if unfinished: raise Problem(f"{ch['name']} is not finished: {', '.join(unfinished)} uses `sorry`")
-    own = lean_text(p, index, ch)
+    own, there = lean_text(p, index, ch), trust.entered(p, index, ch["name"], ch["limits"])
     show = lambda t: "\n".join("  " + l for l in t.splitlines())
     if explained: explained = f"\nWhat {explained[1]} says that the Lean asks for (an explanation by a program, which can be wrong; it didn't see the words above):\n{show(explained[0])}\n"
     return (f"\nIn words:\n{show(ch['says'])}\n\nIn Lean:\n{show(own[0])}\n"
@@ -109,10 +109,22 @@ def question(p, index, ch, helped=(), explained=None):
             + (explained or "")
             + others_words(p, index, ch)
             + "\nWho wrote these definitions:\n" + "\n".join("  " + l for l in trust.grouped(trust.authors(p, index), sorted(ch["meaning"] - set(ch["records"])))) + "\n"
-            + (f"\nIt is about the records: {', '.join(n.rsplit('.', 1)[-1] for n in ch['records'])}\n" if ch["records"] else
+            + (f"\nIt is about the records: {', '.join(n.rsplit('.', 1)[-1] for n in ch['records'])}\n" + "".join(f"  {there[n][0]}\n" for n in ch["records"] if n in there) if ch["records"] else
                "\n! It names no record. Any data it needs is typed in or comes with the answer, and its source isn't kept here.\n")
-            + "\n" + "\n".join(trust.lines(p, ch["limits"])) + "\n"
+            + whose_count(p, ch, there)
             + ("\nBefore you answer:\n" + "\n".join("  " + l for l in helped) + "\n" if helped else ""))
+
+
+def whose_count(p, ch, there):
+    """Whose records an answer may rest on, a warning if there is no limit, and the records here that it could use today."""
+    out = ["", "Whose records count:", *(f"  {l}" for l in trust.lines(p, ch["limits"]))]
+    if trust.open_to_all(ch["limits"]):
+        out += ["  ! There is no limit. Somebody could enter a made-up record that gives the answer they want, and only the certificate would show it.",
+                f"    To count only your own records, write beside it:  def {short(ch['name'])}_people : List String := [\"{p.submitter or 'your tag'}\"]"]
+    more = [says for n, (says, fits) in there.items() if fits and n not in ch["records"]]
+    if more: out += [f"  {'Other r' if ch['records'] else 'R'}ecords in this project, or in work that it uses, that an answer can rest on today:", *(f"    {x}" for x in more[:20]), *([f"    and {len(more) - 20} more"] if len(more) > 20 else [])]
+    if (no := sum(not fits for _, fits in there.values())): out.append(f"  {no} other record{'s' * (no > 1)} here {'do' if no > 1 else 'does'}n't fit these limits.")
+    return "\n".join(out) + "\n"
 
 
 def typed_in(texts):

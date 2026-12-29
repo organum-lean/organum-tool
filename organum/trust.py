@@ -115,6 +115,29 @@ def origins(p, found):
     return out + [{"ais": [], "record": n.removeprefix("Organum.") + " (made without being entered)", "who": None, "source": None} for n in found["made"]]
 
 
+def open_to_all(l):
+    """Whether a challenge takes records from anybody and from any source."""
+    return not l or l["people"] is None and l["sources"] is None
+
+
+def entered(p, index, challenge, limits):
+    """The records of this project, of the work it uses, and those that the challenge names: {name: (who entered it and where it came from, for a person to read; whether the limits allow it)}."""
+    from . import share      # which is above this file
+    found = [{"name": e["name"], "module": e["module"], "submitter": e["intake"]["submitter"], "route": e["intake"]["route"]} for e in index if e["kind"] == "record" and not e["module"].startswith("Used.")]
+    theirs = share.used(p)
+    found += [{"name": d["name"], "module": f"Used.{k.key}", "submitter": d["intake"]["submitter"], "route": d["intake"]["route"]} for k in theirs.values() for d in k.listing if d.get("intake")]
+    there = {r["name"] for r in found}
+    found += [r for r in whose(p, [challenge]).get(challenge, {"records": []})["records"] if r["name"] not in there]
+    out = {}
+    for r, o in zip(found, origins(p, {"records": found, "made": []})):
+        k = theirs.get(r["module"].removeprefix("Used."))
+        who = f"{k.called(80)} ({k.tag}), in {k.project}" if k else f"you ({o['who']})" if o["who"] and o["who"] == p.submitter else named(p, o["who"]) if o["who"] else "somebody, and nothing shows who"
+        route = share.one_line(r["route"] or "", 200)
+        came = "it doesn't say from where" if route in ("", "<not a literal>") else "typed in by hand" if route == "manual" else route
+        out[r["name"]] = (f"{r['name'].rsplit('.', 1)[-1]}: entered by {who}. Source: {came}", not limits or not allowed(json.dumps({"noAI": False, **limits}), "[]", json.dumps([o])))
+    return out
+
+
 def refusals(p, asked):
     """Why each of these declarations doesn't count, if it doesn't. `asked` are (name, limits) pairs."""
     asked = [(n, l) for n, l in asked if l]
