@@ -21,8 +21,9 @@ def server(root):
     s, looks = MCPServer("organum", instructions=ABOUT), ToolAnnotations(readOnlyHint=True)
 
     def organum(*args):
-        """One command, with nobody at the terminal, so that nothing a person must say can be said here."""
-        out = subprocess.run([sys.executable, "-c", "from organum.cli import main; main()", *args], cwd=root, stdin=subprocess.DEVNULL, capture_output=True, text=True, encoding="utf-8")
+        """One command, with nobody at the terminal, so that nothing a person must say can be said here. That is an empty
+        pipe, since Windows takes its empty device for a terminal."""
+        out = subprocess.run([sys.executable, "-c", "from organum.cli import main; main()", *args], cwd=root, input="", capture_output=True, text=True, encoding="utf-8")
         return (out.stdout + out.stderr).strip() or "done"
 
     def word(*xs):
