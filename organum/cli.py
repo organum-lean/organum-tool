@@ -705,7 +705,7 @@ def put(p, a, file, stem, place):
     def last(x, outside=()):      # the rule that every program follows, in Lean, on what was found here
         c = kept[full]
         return shared(answer={"asked": asked, "certified": {"challenge": full, "fingerprint": asked if their else c["fingerprint"], "who": c.get("who") or "unknown", "day": c.get("when") or "unknown"}, "exact": True,
-                              "certificate": {"axioms": x["axioms"], "records": x["records"], "definitions": [], "answers": []}, "wrong": [n for n in x["records"] if by_name.get(n) in gone], "outside": list(outside)})["unaccepted"]
+                              "certificate": {"axioms": x["axioms"], "records": x["records"], "definitions": []}, "wrong": [n for n in x["records"] if by_name.get(n) in gone], "outside": list(outside)})["unaccepted"]
     if why_ := next(filter(None, map(last, r["answers"])), None):
         print(f"✗ refused: {why_}"); return 1
     write(place, chal.described(whole, r["answers"], short))

@@ -37,7 +37,7 @@ unsafe def main (args : List String) : IO Unit := do
       let ((), said) := (ci.type.getUsedConstants.forM (reach env)).run {}
       let definitions := (said.toList.filter fun m => m != n && (names.contains m || isInstanceCore env m && !(`Organum.Core).isPrefixOf m) &&
         (env.find? m).any fun c => !isRecord c && !(c matches .thmInfo _)).map toString
-      certificates := certificates.push <| Json.mkObj [("axioms", toJson axioms), ("records", toJson rests), ("definitions", toJson definitions), ("answers", toJson ([] : List String))]
+      certificates := certificates.push <| Json.mkObj [("axioms", toJson axioms), ("records", toJson rests), ("definitions", toJson definitions)]
       if !isRecord ci && !names.contains n then continue
       let kind := if isRecord ci then "record" else if ci matches .thmInfo _ then "claim" else "word"
       let mut more := [("name", toJson n.toString), ("kind", toJson kind)]
