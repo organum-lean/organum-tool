@@ -52,6 +52,9 @@ class Project:
         if not isinstance(self.before, dict) or set(self.before) - {"certify"}: raise Problem("organum.toml: the only moment under [before] is `certify`")
         self.explain = t.get("explain", {})             # who explains a challenge before it is certified, see explain.py
         if not isinstance(self.explain, dict) or set(self.explain) - {"run"}: raise Problem("organum.toml: [explain] takes `run`, a program that reads the question and prints the explanation")
+        self.needs = t.get("needs", {})                 # programs that get data an AI asks for, see drafting.py
+        if not isinstance(self.needs, dict) or any(not re.fullmatch(r"[a-z]\w*", n, re.ASCII) or not isinstance(x, dict) or set(x) - {"run", "about", "asks", "with"} or not {"run", "about", "asks"} <= set(x) or not all(isinstance(v, str) and v.strip() for v in x.values()) for n, x in self.needs.items()):
+            raise Problem('organum.toml: each program under [needs] has a name and says what it runs, what one row is and what it must be told: papers = { run = "python tools/papers.py", about = "one paper", asks = "a topic, in a few words" }')
         self.mathlib = t.get("mathlib", False)          # see base.py
         if not isinstance(self.mathlib, bool): raise Problem("organum.toml: `mathlib` is true or false")
         self.last_check = self.root / ".organum" / "check.json"

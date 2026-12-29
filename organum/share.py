@@ -113,7 +113,7 @@ def sound(raw):
     def certification(c):
         e = c.get("entered") if isinstance(c, dict) else None
         return has(c, "who", "by", "when", "fingerprint") and isinstance(c.get("ai"), bool) and has(c.get("checker"), "name", "version") and isinstance(c.get("limits"), (dict, type(None))) \
-            and (e is None or has(e, "by", "when", "evidence") and isinstance(e.get("ai"), bool))
+            and (e is None or has(e, "by", "when", "evidence") and isinstance(e.get("ai"), bool)) and (c.get("explained") is None or has(c["explained"], "by", "says"))
     files = lambda l: isinstance(l, list) and all(has(f, "file", "fingerprint") for f in l)
     def run_(r): return has(r, "command", "language", "version", "output", "who", "day") and files(r.get("code")) and files(r.get("inputs"))
     ok = is_text(b.get("project"), b.get("data")) and has(b.get("maker"), "tag", "called") and has(b.get("checker"), "name", "version") and isinstance(b.get("declared"), dict) \
@@ -315,7 +315,7 @@ def make(p):
     b = {"used": {n: base64.b64encode(u.zip).decode() for n, u in used(p).items()}, "data": data}
     said, runs = prints.package(b, f"{p.name}_{p.submitter}"), {f"Organum.{p.name}.{r['name']}": rec.run_details(r) for r in p.records if r.get("run")}
     now = {r["id"]: to(r["name"]) for r in own}
-    keep_ = ("who", "by", "ai", "when", "entered", "fingerprint", "checker", "limits")
+    keep_ = ("who", "by", "ai", "when", "entered", "fingerprint", "checker", "limits", "explained")
     return {"standard": STANDARD, "project": p.name, "maker": {"tag": p.submitter, "called": p.who, "keys": k["keys"]}, "checker": {"name": "Lean", "version": toolchain()},
             "declared": publication(p)["declared"], **({"mathlib": {"rev": base.REV, "modules": of}} if of else {}), "words": words,
             "records": {to(r["name"]): {"fingerprint": said.record(to(r["name"]), r["doc"]), **({"run": runs[r["name"]]} if r["name"] in runs else {})} for r in own},
@@ -508,6 +508,7 @@ def described(k, words=(), answers=None):
         if d.get("states") in asks: text.append(f"      answers {d['states'].removeprefix(f'Organum.{k.key}.').removeprefix('Organum.')}")
         if kind == "challenge":
             text.append(f"      {k.certified(d['name'])}")
+            if x := b["challenges"][d["name"]].get("explained"): text.append(f"      before that, {one_line(x['by'], 80)} put its Lean in plain words: {one_line(x['says'])}")
             if answers is not None: text.append("      answered in " + ", ".join(sorted(answers[d["name"]])) if answers.get(d["name"]) else "      open: no answer published yet")
         if d["name"] in b["wrong"]: text.append(f"      ! its author says it is wrong: {one_line(b['wrong'][d['name']]['reason'])}")
         if not words or any(w in " ".join([k.project, *text]).lower() for w in words): out.append((("challenge", "claim", "record", "word").index(kind), text))

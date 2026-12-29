@@ -26,7 +26,7 @@ https://github.com/organum-lean/organum-tool/blob/main/GUIDE.md
 
 Everything stays on your machine until you type `organum publish`.
 """
-import argparse, contextlib, datetime, difflib, io, json, re, sys, tempfile
+import argparse, contextlib, datetime, difflib, io, json, re, shlex, subprocess, sys, tempfile
 from pathlib import Path
 
 from . import again, ai, base, keys, prints, before as bef, challenges as chal, claims as cl, drafting, entering as ent, explain as exp, me, page as pg, plugins, records as rec, sentences, share, software, trust, why
@@ -598,9 +598,9 @@ def wish(a):
           + f"\n\nNothing counts yet. If this is what you want: organum certify {name}\nIf not, change {place.relative_to(p.root).as_posix()}, or delete that file and ask again in other words")
 
 
-def tried(p, a):
+def tried(p, a, round=1):
     """Have the person's own AI answer a challenge. Each try is judged like anybody's answer."""
-    c = ai.chosen(a.ai)
+    chosen, c = a.ai, ai.chosen(a.ai)
     built(p)
     index = p.index(organum() / "scripts" / "Entries.lean")
     others = share.asked(p)
@@ -610,7 +610,7 @@ def tried(p, a):
     last = full.rsplit(".", 1)[-1]
     told = cl.tell(p, [full])[full]
     beside = "" if full not in others else f"The challenge and what it uses, as `{module}` holds them:\n\n" + "\n\n".join(f"{n} : {d}" for n, d in told["meaning"]) + "\n\n"
-    question = drafting.ANSWER.format(challenge=full, last=full.removeprefix("Organum.") if full in others else last, module=module, rules=drafting.rules(p),
+    question = drafting.ANSWER.format(challenge=full, last=full.removeprefix("Organum.") if full in others else last, module=module, rules=drafting.rules(p), gets=drafting.gets(p),
                                       says=others[full]["says"] if full in others else told["doc"]) + beside + drafting.sources(p, rows=True)
     stem = next(s for n in range(1, 1000) if not (p.root / p.lean[0] / "Answers" / f"{(s := rec.capital(last) + 'Answer' + (str(n) if n > 1 else ''))}.lean").exists())
     with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as d:
@@ -620,13 +620,37 @@ def tried(p, a):
             a.ai, a.file, said = who, str(file), io.StringIO()
             with contextlib.redirect_stdout(said): refused = submit(p, a, file)
             return (None, said.getvalue().removeprefix("✗ refused: ")) if refused else (said.getvalue(), None)
-        tries = []
-        try: print(drafting.attempts(c, question, "the challenge and this project's Lean, with the rows of its data,", judge, tries), end="")
+        tries, missing = [], None
+        try: print(drafting.attempts(c, question, "the challenge and this project's Lean, with the rows of its data,", judge, tries, p), end="")
+        except drafting.Needs as e: missing = e
         finally:
             if tries:
                 at = next(f for n in range(1, 1000) if not (f := p.root / "ai" / f"{stem}{f'-{n}' if n > 1 else ''}.md").exists())
                 write(at, drafting.story(last, told["doc"], tries))
                 print(f"  what it tried is in {at.relative_to(p.root).as_posix()}")
+    if not missing: return 0
+    if not get(p, missing): return 1
+    if round >= 5: raise Problem(f"it asked for data {round} times. Look at what it asked for, then go on: organum answer {a.challenge}")
+    a.file, a.ai = None, chosen
+    print(f"Trying {last} again, with the new data ...", flush=True)
+    return tried(Project(p.root), a, round + 1)
+
+
+def get(p, missing):
+    """Data that an AI says is missing: say what, and run the project's program for it if the person agrees. True if a record came in."""
+    print(f"{missing.who} says that data is missing: {missing.what}\nThat is only its opinion, and nothing was entered.")
+    if not missing.name:
+        print("If you agree, enter that data yourself (`organum record`), then run the same command again."); return False
+    x, taken = p.needs[missing.name], {*(r.get("name") for r in p.records), *ent.waiting(p)}
+    name = next(n for i in range(1, 1000) if (n := missing.name + (str(i) if i > 1 else "")) not in taken)
+    command = f"{x['run']} {shlex.quote(missing.told)}"
+    more = ["--run", command, "--name", name, "--about", x["about"], *(["--with", x["with"]] if x.get("with") else [])]
+    print(f"This project has a program for that. It would run:\n  {command}")
+    if not sys.stdin.isatty():
+        print(f"In a terminal of your own, `organum answer` asks you and goes on by itself. Or run: organum record {shlex.join(more)}"); return False
+    if not person_says("Run it"): print("Nothing was run."); return False
+    sys.stdout.flush()
+    return not subprocess.run([sys.executable, "-c", "from organum.cli import main; main()", "record", *more], cwd=p.root).returncode
 
 
 def answer(a):

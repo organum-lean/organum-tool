@@ -1055,6 +1055,7 @@ theorem writes_short : Short writes := by intro xs; simp [writes]
     expect("work must be committed", there("publish", cwd=P, says=YES), 1, "commit your work first", "lake-manifest.json")
     expect("a method is asked for", tool("certify", "Short", "--earlier", "2026-12-20", "--evidence", "test", "--by", "Ann Lee", "--ai", "Robot", cwd=P), 0)
     expect("a challenge", tool("certify", "Many", "--earlier", "2026-12-20", "--evidence", "test", "--by", "Ann Lee", "--ai", "Robot", cwd=P), 0)
+    note = P / "challenges/Many.json"; note.write_text(json.dumps({**json.loads(note.read_text(encoding="utf-8")), "explained": {"by": "Robot", "says": "It asks for a number of frogs."}}), encoding="utf-8")      # as --explain keeps it
     expect("the project checks", tool("check", cwd=P), 0)
     commit(P)
     expect("an AI does not publish", there("publish", cwd=P), 1, "only a person publishes")
@@ -1151,7 +1152,7 @@ end Organum.Rain""")
     expect("Ben publishes too, with an AI's help", there("publish", cwd=R, says="CC-BY-4.0|yes|yes|yes|Robot 5|yes"), 0, "version 1 is signed")
     expect("it passes with Ann's inside", github("ben/rain", 1), 0)
     expect("found with who builds on it", there("find", cwd=D, says="-"), 0, "used by ben/rain", "challenge Many: find a number of frogs", "answered in ben/rain", "challenge Heard")
-    expect("and what answers it", there("find", "many", cwd=D, says="-"), 0, f"answers {PONDS}.Many")
+    expect("and what answers it", there("find", "many", cwd=D, says="-"), 0, f"answers {PONDS}.Many", "before that, Robot put its Lean in plain words: It asks for a number of frogs.")
     expect("the tag is shown", there("find", cwd=D, says="-"), 0, "made with an AI: Robot 5")
     left = there("find", "--no-ai", cwd=D, says="-")
     expect("or such work is left out", (left[0] or int("Rain by Ben" in left[1]), left[1]), 0, "Ponds by Ann Lee", "1 more made with an AI, left out")
@@ -1314,6 +1315,35 @@ says = sorted(D.glob("say*"))[0]; print(says.read_text(encoding="utf-8")); says.
     expect("it saw the rows, and why it was refused", (0, (D / "asked1.txt").read_text(encoding="utf-8")), 0, "north", "It was refused:")
     says("IMPOSSIBLE: no pond is that lively.")
     expect("it may give up", tool("answer", "Lively", cwd=P), 1, "it can't be done: no pond is that lively", "only its opinion")
+    # it says which data is missing, and a program of the project gets it once the person agrees
+    says("NEEDS: how many frogs the west pond had.\nREQUEST ponds: west")
+    expect("it says what is missing", tool("answer", "Lively", cwd=P), 1, "data is missing: how many frogs the west pond had.", "only its opinion", "enter that data yourself")
+    (P / "tools").mkdir(exist_ok=True)
+    (P / "tools/ponds.py").write_text("import sys\nprint('pond,frogs')\nprint(sys.argv[1] + ',7')\n", encoding="utf-8")
+    kept_toml = (P / "organum.toml").read_text(encoding="utf-8")
+    edit(P / "organum.toml", "\n[[records]]", '\n[needs]\nponds = { run = "python tools/ponds.py", about = "one visit", asks = "the name of a pond" }\n\n[[records]]')
+    says("**NEEDS**: how many frogs\nthe west pond had.\n\nREQUEST ponds: the west; rm -r x")
+    expect("and how to get it", tool("answer", "Lively", cwd=P), 1, "how many frogs the west pond had.", "python tools/ponds.py 'the west; rm -r x'", "In a terminal of your own")
+    expect("it knew what it may ask for", (0, max(D.glob("asked*.txt"), key=lambda f: int(f.stem[5:])).read_text(encoding="utf-8")), 0, "- REQUEST ponds: the name of a pond. Each row it brings is one visit.")
+    says("NEEDS: it.\nREQUEST ponds: --all")
+    expect("nothing that can pass for an option", tool("answer", "Lively", cwd=P), 1, "enter that data yourself")
+    expect("nothing came in by itself", (int((P / "data/ponds.csv").exists()), ""), 0)
+    if os.name != "nt":
+        import pty
+        says("NEEDS: the west pond.\nREQUEST ponds: west", lean("north"))
+        pid, fd = pty.fork()
+        if not pid: os.chdir(P); os.execv(sys.executable, [sys.executable, "-c", "from organum.cli import main; main()", "answer", "Lively"])
+        os.write(fd, b"yes\nyes\n"); out = b""
+        while True:
+            try: more = os.read(fd, 4096)
+            except OSError: break
+            if not more: break
+            out += more
+        expect("the person agrees twice, and it goes on", (os.waitstatus_to_exitcode(os.waitpid(pid, 0)[1]), out.decode()), 0, "Run it", "ponds is a record", "again, with the new data", 'accepted: Lively "north"')
+        expect("what the program gave is a run", (0, (P / "Ponds/Data/Ponds.lean").read_text(encoding="utf-8")), 0, "run: python tools/ponds.py west")
+        tool("withdraw", "ponds", cwd=P)
+        [f.unlink() for f in (P / "Ponds/Answers").glob("LivelyAnswer2*.lean")]
+    (P / "organum.toml").write_text(kept_toml, encoding="utf-8")
     expect("all of it checks", tool("check", cwd=P), 0, "Lively", "made with an AI: Robot 1")
     expect("who wrote it", tool("find", "lively", "--here", cwd=P), 0, "challenge Ponds.Lively", ", written with Robot 1")
     expect("without what an AI made", tool("find", "lively", "--here", "--no-ai", cwd=P), 0, "2 made with an AI, left out")

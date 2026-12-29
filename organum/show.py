@@ -101,6 +101,7 @@ def drawn(p, v, told, asked, claims, records, ids, after, retracted, kept, last)
     if q:
         a, c = asked[v["asked"]], kept.get(q["name"])
         lines.append(["✓" if a[2] else "!", a[1] + (f": {chal.certifier(c).removeprefix('certified by an AI, not a person: ').removeprefix('certified by ')}" if c else ""), not a[2]])
+        if c and (x := c.get("explained")): lines.append(["", f"Before that, {x['by']} put its Lean in plain words, which can be wrong: {' '.join(x['says'].split())}", False])
     if state: claim(v["full"], state, "") if not state[2] else lines.append(["✓", f"{state[1]}: {says(v['full'])}", False])
     for n, i in v.get("answers", []):
         lines.append([mark(told[i]), f"{told[i][1]}: {says(n)}", not told[i][2]])

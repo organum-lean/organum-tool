@@ -142,7 +142,7 @@ def bring(p, a, ask):
     if not name: raise Problem("give it a name: --name NAME")
     name = name[0].lower() + name[1:]
     if not re.fullmatch(r"[a-z]\w*", name, re.ASCII) or name in rec.KEYWORDS: raise Problem(f"{name!r} can't be its name. Give one word that starts with a letter: --name NAME")
-    if any(r.get("name") == name for r in p.records): raise Problem(f"there is a record {name} already. If its file changed, run `organum record` alone.")
+    if any(r.get("name") == name for r in p.records): raise Problem(f"there is a record {name} already. If its file changed, run `organum record` alone. To enter it in another way, such as with another --type, take it out first: organum withdraw {name}")
     c = ai.chosen(a.ai) if a.ask else None
     about = ask(a.about, "What is one row")
     origin, detail = a.origin or ("person" if a.typed else "program" if a.run_ else None), a.detail

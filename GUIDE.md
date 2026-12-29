@@ -352,7 +352,7 @@ organum certify LivelyPond --explain
 ```
 
 It says what an answer must deliver and what the Lean leaves open. It gets the Lean without your words above it, so it can't just repeat what you hoped for. It can be wrong, so the text is marked as an
-AI's, the Lean stays beside it, and `challenges/LivelyPond.json` keeps which AI explained it and what it said. In Claude Code you can simply ask Claude. To use a program of your own instead, name it in `organum.toml`.
+AI's, the Lean stays beside it, and `challenges/LivelyPond.json` keeps which AI explained it and what it said. Readers see that too, also in what you publish, because your yes rests on it. In Claude Code you can simply ask Claude. To use a program of your own instead, name it in `organum.toml`.
 It reads the question and prints the explanation:
 
 ```toml
@@ -382,6 +382,16 @@ nothing behind.
 
 **Let your AI try:** `organum answer LivelyPond`, without a file. It gets the challenge and your project with its data, has three tries, and sees why each was refused. What
 is accepted carries the AI's name. Every try, with the reason it was refused, stays in the folder `ai/`, so that others can see the work. Delete it if you don't want to share it.
+
+**It can say that data is missing.** Then it says in plain words what it needs, and nothing is made up. You enter that data and run the same command again. If your project has a program that can get such data, name it in `organum.toml`:
+
+```toml
+[needs]
+papers = { run = "python tools/papers.py", about = "one paper", asks = "a topic, in a few words" }
+```
+
+The AI is told what each program must be given (`asks`), and may ask for one. You see the exact command and say whether it runs. What it prints becomes a record of a program's run, once you have looked at it, and the
+AI tries again with it. In a terminal this goes on by itself; elsewhere the tool prints the command to type. Every request stays in `ai/`, with the tries.
 
 **A score is not a proof about new cases.** Some challenges can only be measured, such as "make at most 80 mistakes on 50
 new requests". Then the results are a record, and the challenge takes them as an input. An answer proves the score *on that record*:
@@ -852,7 +862,7 @@ which command to type in a terminal of your own. As with Claude Code, this is no
 
 ## Plug-ins
 
-A plug-in is a small program, in any language, that you name in `organum.toml`. There are three kinds.
+A plug-in is a small program, in any language, that you name in `organum.toml`. There are four kinds. The fourth, which gets data that an AI asks for, is under [Ask for something](#ask-for-something-and-check-the-answers).
 
 ```toml
 [read]                                      # read another kind of file
