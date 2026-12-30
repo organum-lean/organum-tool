@@ -33,6 +33,9 @@ On macOS and Linux:
 curl -LsSf https://raw.githubusercontent.com/organum-lean/organum-tool/main/install.sh | sh
 ```
 
+Lean itself is a download of about 690 MB, and the installer tries it once before it goes on. On Windows, Smart App Control can keep Lean from
+starting. The installer then says so and stops, and so does the tool. Leave that protection on, and use another computer for now.
+
 Then open a new terminal and run `organum --help`. To update, run the same line again.
 
 **By hand.** You need [Lean](https://lean-lang.org/install/), [Git](https://git-scm.com/downloads) and [Python](https://www.python.org/downloads/) 3.11 or later. Then:

@@ -113,6 +113,42 @@ from organum import keys, share
 CHECK = share.CHECKS[-1]
 
 
+# where Windows doesn't let Lean start, simulated
+with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as d:
+    D = Path(d)
+    def says(code, out=""): return subprocess.run([sys.executable, "-c", f"""import subprocess
+from organum import project
+try: project.allowed_to_start(subprocess.CompletedProcess([], {code}, "", {out!r}), "lake"); print("goes on")
+except project.Blocked as e: print(e)"""], capture_output=True, text=True, encoding="utf-8").stdout
+    for label, said in (("lake is stopped", says(3236495362)), ("the same number with a sign", says(-1058471934)), ("Lean is stopped under lake", says(1, "error: Lean exited with code 3236495362")), ("elan can't start it", says(1, "could not start (os error 4551)"))):
+        expect(label, (0, said), 0, "Windows doesn't let Lean start", "Your project isn't the cause", "Leave the protection on")
+    expect("an ordinary mistake isn't that", (0, says(1, "error: unknown identifier")), 0, "goes on")
+    expect("nor is a number in a program that worked", (0, says(0, "3236495362")), 0, "goes on")
+    # Lean that doesn't run for another reason
+    out = subprocess.run([sys.executable, "-c", f"""import subprocess
+from organum import project
+project.subprocess.run = lambda cmd, **k: subprocess.CompletedProcess(cmd, 3, "no such library", "")
+try: project.build({str(D)!r})
+except project.Problem as e: print(e)"""], capture_output=True, text=True, encoding="utf-8").stdout
+    expect("the project isn't blamed", (0, out), 0, "Lean can't start on this computer", "code 3", "no such library", never=("does not accept",))
+    if shell := shutil.which("powershell") or shutil.which("pwsh"):
+        def installs(code, runs="", there=""):
+            """The installer, with stand-ins for all that it would install or start."""
+            (D / "try.ps1").write_text(f"""$env:Path = $env:Path
+function git {{}}; function lake {{}}; function lean {{}}
+function Invoke-RestMethod {{ "leanprover/lean4:v9.9.9" }}
+function elan {{ if ($args[0] -eq 'toolchain') {{ '{there}'; return }}; Write-Host ("ELAN " + ($args -join ' ')); {runs}; $global:LASTEXITCODE = {code} }}
+function uv {{ Write-Host ("UV " + ($args -join ' ')); $global:LASTEXITCODE = 0 }}
+try {{ Get-Content -Raw '{Path("install.ps1").resolve()}' | Invoke-Expression }} catch {{ Write-Host ("STOPPED " + $_); exit 1 }}
+""", encoding="utf-8")
+            out = subprocess.run([shell, "-NoProfile", "-ExecutionPolicy", "ByPass", "-File", str(D / "try.ps1")], capture_output=True, text=True, encoding="utf-8", errors="replace")
+            return out.returncode, out.stdout + out.stderr
+        expect("the installer tries Lean first", installs(0), 0, "about 690 MB", "ELAN run --install leanprover/lean4:v9.9.9 lean --version", "UV tool install", "Ready")
+        expect("which is there already", installs(0, there="leanprover/lean4:v9.9.9"), 0, "Ready", never=("690 MB",))
+        expect("the installer says that Windows stops Lean", installs(-1058471934), 1, "STOPPED Windows doesn't let Lean start", "Smart App Control", "Leave the protection on", never=("UV", "Ready"))
+        expect("or didn't start it at all", installs(0, "throw (New-Object System.ComponentModel.Win32Exception 4551)"), 1, "STOPPED Windows doesn't let Lean start", never=("UV",))
+        expect("another reason", installs(3), 1, "can't start on this computer", "0x00000003", never=("Smart App Control", "UV"))
+
 with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as d:
     expect("new", tool("new", "Ponds", "--submitter", ANN, "--called", "tester", cwd=d), 0, "Started")
     P = Path(d) / "Ponds"
