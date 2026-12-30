@@ -3,10 +3,12 @@ each entry carries the fingerprint of the one before. Rows of a table stay hidde
 
   organum-mcp --closed FOLDER         serves the doors (MCP over stdin and stdout); the plugin organum-closed starts it
   organum-mcp --closed FOLDER close   makes the trace a table for `organum record`
+  organum-mcp --closed FOLDER log N   prints its first N steps as the table that `finish` enters and Lean checks (Workflow.lean)
 
 What this can't keep out: what a model remembers, and a person who switches the plugin off. Then Claude Code's own log says so."""
 import csv, datetime, hashlib, io, json, os, re, shutil, subprocess, sys, tempfile, urllib.parse, urllib.request
 from collections import Counter
+from importlib.metadata import version
 from pathlib import Path
 
 P = NAME = T = KEEP = None      # the project, set by `at`
@@ -28,6 +30,8 @@ TABLES = (".csv", ".tsv", ".json", ".jsonl", ".xlsx", ".xls", ".zip", ".gz", ".r
 def steps(): return [json.loads(l) for l in T.read_text(encoding="utf-8").splitlines()] if T.exists() else []
 
 
+WHO = os.environ.get("DOOR_WHO", "AI")      # who sits at this door: set by whoever starts it, never by a request
+
 CALL = None      # the request that is being answered, until an entry carries it
 
 
@@ -36,13 +40,13 @@ def call_of(door, a):
     return f"{door}: " + str(next((a[k] for k in ("address", "words", "file", "module", "challenge") if a.get(k) and (k != "file" or door == "read")), a.get("name", "")))
 
 
-def note(door, asked, got):
+def note(door, asked, got, who=None, about=""):
     """One more entry, written before the AI sees anything."""
     global CALL
     s = steps()
-    e = {"n": len(s) + 1, "door": door, "asked": asked, "got": sha(got), "at": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+    e = {"n": len(s) + 1, "who": who or WHO, "door": door, "asked": asked, **({"about": about} if about else {}), "got": sha(got), "at": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
          "before": s[-1]["mark"] if s else "start"}
-    if CALL and door != "certified": e["call"], CALL = CALL, None
+    if CALL and door not in ("certified", "opens", "values"): e["call"], CALL = CALL, None
     e["mark"] = sha(json.dumps(e, sort_keys=True).encode())
     T.parent.mkdir(exist_ok=True)
     with T.open("a", encoding="utf-8", newline="\n") as f: f.write(json.dumps(e, sort_keys=True) + "\n"); f.flush(); os.fsync(f.fileno())
@@ -55,9 +59,33 @@ def certified():
     for f in sorted((P / "challenges").glob("*.json")):
         d = json.loads(f.read_text(encoding="utf-8"))
         if d.get("ai"): continue      # only a person counts
-        if not any(s["door"] == "certified" and s["got"] == sha(f.read_bytes()) for s in steps()): note("certified", f.stem, f.read_bytes())
+        if not any(s["door"] == "certified" and s["got"] == sha(f.read_bytes()) for s in steps()):
+            note("certified", f.stem, f.read_bytes(), "person")
+            for table in opened_by(d): note("opens", table, b"", "person", f.stem)
         out.append(f.stem)
     return out
+
+
+def called(stem): return stem[:1].lower() + stem[1:]
+
+
+def opened_by(d):
+    """The tables that a certified challenge opens: the records it is about, and the saved files whose fingerprints it names."""
+    text = json.dumps(d)
+    of = {f.stem: print_of(f.stem) for f in sorted((P / NAME / "Data").glob("*.lean"))}
+    return [called(s) for s, m in of.items() if m and m in text or any(f"Organum.{NAME}.{called(s)}" in r for r in d.get("records", {}))] + \
+        [f"saved {m[:16]}" for m in sorted(set(re.findall(r"data/originals/\S+ sha256:([0-9a-f]{64})", text)))]
+
+
+def quoted(stem): return any(e["door"] == "quote" and e["asked"].startswith(f"{called(stem)}: ") for e in steps())      # what a paper prints is open to read
+
+
+def shown(*tables):
+    """Write down that the values of these tables are about to be shown."""
+    for t in tables: note("values", t, b"")
+
+
+def tables_in(modules): return [called(m.rsplit(".", 1)[-1]) for m in sorted(modules) if f"{NAME}.Data." in m and not quoted(m.rsplit(".", 1)[-1]) and not kept_back(m.rsplit(".", 1)[-1])]
 
 
 def print_of(name):
@@ -75,7 +103,7 @@ def hidden(mark):
 def kept_back(stem):
     """The same for a record: it is also open once a certified challenge is about it. (A fingerprint broken over two lines isn't found.)"""
     if (mark := print_of(stem)) and not hidden(mark): return False
-    if any(e["door"] == "quote" and e["asked"].startswith(f"{stem[:1].lower() + stem[1:]}: ") for e in steps()): return False      # what a paper prints is open to read
+    if quoted(stem): return False
     about = [json.loads((P / "challenges" / f"{c}.json").read_text(encoding="utf-8")).get("records", {}) for c in certified()]
     return not any(f"Organum.{NAME}.{stem[:1].lower() + stem[1:]}" in r for r in about)
 
@@ -146,6 +174,7 @@ def open_(address, start=0):
     f = KEEP / f"{sha(b)[:16]}{Path(urllib.parse.urlparse(address).path).suffix[:8] or '.txt'}"
     f.write_bytes(b)
     e = note("shape" if hide else "open", address, b)
+    if table and not hide: shown(f"saved {sha(b)[:16]}")
     if hide:
         try: return f"step {e['n']}: a table, saved as {f.name}. {shape(b)}. Its rows stay hidden until a person certifies the challenge."
         except Exception: return f"step {e['n']}: a data file, saved as {f.name}. Its content stays hidden, and it isn't a CSV table."
@@ -249,11 +278,12 @@ def quote(file, name, about, figures):
 
 def draft(module, text):
     """Save a Lean file with definitions and challenges, and compile it. A table that is still hidden is empty while it compiles."""
-    if not re.fullmatch(r"[A-Z]\w{0,30}", module) or module in ("Data", "Answers", "Process", "Trace", "Claims"): raise ValueError("give a module name such as Challenge")
+    if not re.fullmatch(r"[A-Z]\w{0,30}", module) or module in ("Data", "Answers", "Process", "Trace", "Claims", "Workflow"): raise ValueError("give a module name such as Challenge")
     note("draft", module, text.encode())
     if bad := rules(text): return "refused: " + "; ".join(bad)
     if not re.search(rf"(?m)^namespace\s+Organum\.{NAME}\b", text): return f"refused: everything here belongs in the namespace Organum.{NAME}, which `organum check` asks for"
     (P / NAME / f"{module}.lean").write_text(text, encoding="utf-8", newline="\n")
+    shown(*tables_in(behind(text)))
     with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as d:
         d = Path(d) / NAME
         shutil.copytree(P, d, ignore=shutil.ignore_patterns("trace", "originals", "files", "*.csv", "build", "Answers"), symlinks=True)
@@ -281,7 +311,9 @@ def answer(challenge, text):
     if challenge not in certified(): return "no person has certified this challenge yet"
     note("answer", challenge, text.encode())
     if bad := rules(text): return "refused: " + "; ".join(bad)
+    if about_work(challenge): return f"refused: the log is handed in by the software and not by you. Use `finish` with {challenge}"
     if any(".Data." in m and kept_back(m.rsplit(".", 1)[-1]) for m in behind(text)): return "refused: it imports a table that is still hidden"
+    shown(*tables_in(behind(text) | behind(f"import {home_of(challenge)}")))
     with tempfile.TemporaryDirectory() as d:
         f = Path(d) / f"Try{len(steps())}.lean"
         f.write_text(text, encoding="utf-8")
@@ -297,8 +329,73 @@ def read(file, start=0):
     b = f.read_bytes()
     if ("Data" in f.parts and kept_back(f.stem)) or ("data" in f.parts and kept_back(f.stem[:1].upper() + f.stem[1:])): return "hidden until a person certifies a challenge about it"
     note("read", file, b)
+    if f.parent in (P / NAME / "Data", P / "data") and f.suffix in (".lean", ".csv") and not quoted(f.stem) and (P / NAME / "Data" / f"{f.stem[:1].upper() + f.stem[1:]}.lean").exists(): shown(called(f.stem))
     t = readable(b)
     return f"characters {start} to {min(len(t), start + 40000)} of {len(t)}\n{t[start:start + 40000]}"
+
+
+def home_of(challenge):
+    """The module in which a challenge stands."""
+    return next((f"{NAME}.{f.stem}" for f in sorted((P / NAME).glob("*.lean")) if re.search(rf"(?m)^def {re.escape(challenge)}\b", f.read_text(encoding="utf-8"))), f"{NAME}.Claims")
+
+
+def about_work(challenge):
+    """Whether a challenge is about the log of the work. Its log may only come from here."""
+    return "structure Step where" in "\n".join(json.loads((P / "challenges" / f"{challenge}.json").read_text(encoding="utf-8"))["lean"])
+
+
+def log_table(upto):
+    """The first steps as the table that Lean checks."""
+    o = io.StringIO(); w = csv.writer(o, lineterminator="\n"); w.writerow(["n", "who", "did", "what", "about", "before", "mark"])
+    for e in steps()[:int(upto)]: w.writerow([e["n"], e.get("who", "AI"), e["door"], " ".join(e["asked"].split())[:200] or "-", e.get("about") or "-", e["before"][:16], e["mark"][:16]])
+    return o.getvalue()
+
+
+def work_of(log):
+    """What `KeptRules` says about a log, worked out here. Lean refuses it if it is wrong."""
+    once = lambda l: list(dict.fromkeys(l))
+    tries = lambda c, did: sum(s["did"] == did and s["what"] == c for s in log)
+    late = once(s["about"] for i, s in enumerate(log) if s["did"] == "opens" and any(e["did"] == "values" and e["what"] == s["what"] for e in log[:i]))
+    return len(log), [(s, tries(s, "answer"), tries(s, "accepted")) for s in once(s["what"] for s in log if s["did"] == "certified")], late, log[-1]["mark"]
+
+
+def finish(challenge="HowIWorked"):
+    """Prove how the work was done, once everything else is answered. Give the name of the certified challenge about the log, `HowIWorked` unless you wrote a stricter one. The software enters the log and hands it in; you can't."""
+    if challenge not in certified(): return f"no person has certified {challenge} yet. It has to be certified before any value is shown"
+    if not about_work(challenge): return f"{challenge} isn't about the log. Use `answer`"
+    if n := broken(): return f"the log is broken at step {n}, so nothing can be proved about it"
+    if any("who" not in s for s in steps()): return "this log was begun by an older version, which didn't write down when values were shown. So nothing can be proved about it"
+    e = note("finish", challenge, b"")
+    upto = e["n"]
+    name = f"log{sum(s['door'] == 'finish' for s in steps())}"
+    said = organum("record", "--run", f"organum-mcp --closed . log {upto} trace/trace.jsonl", "--with", f"organum {version('organum')}, closed.py {sha(Path(__file__).read_bytes())[:16]}", "--name", name,
+                   "--about", "one step of the work, written down by the software", "--unseen",
+                   *[x for k in ("who", "did", "what", "about", "before", "mark") for x in ("--type", f"{k}=String")])
+    if f"✓ {name} is a record" not in said: return "the log couldn't be entered: " + said[-1500:]
+    count, questions, late, last = work_of(list(csv.DictReader(io.StringIO(log_table(upto)))))
+    q = lambda s: json.dumps(s, ensure_ascii=False)
+    work = f"⟨{count}, [{', '.join(f'({q(c)}, {a}, {b})' for c, a, b in questions)}], [{', '.join(map(q, late))}], {q(last)}⟩"
+    text = f"""import {NAME}.Data.{name[0].upper() + name[1:]}
+import {home_of(challenge)}
+
+theorem answer : {challenge} ({name}.value.map fun r => ⟨r.n, r.who, r.did, r.what, r.about, r.before, r.mark⟩) {work} := by
+  unfold {challenge}; decide +kernel
+"""
+    with tempfile.TemporaryDirectory() as d:
+        f = Path(d) / f"Work{upto}.lean"
+        f.write_text(text, encoding="utf-8")
+        said = organum("answer", challenge, str(f), "--ai", "none: put together by organum-mcp")
+    ok = "✓ accepted" in said
+    note("accepted" if ok else "refused", challenge, said.encode())
+    return (f"Lean accepts it: {challenge} holds for the log up to step {upto}.\n" if ok else f"Lean refuses it: the log up to step {upto} breaks a rule of {challenge}, or this check failed.\n{said[-1500:]}\n") + \
+        "".join(f"- {c}: {a} tries, {b} accepted\n" for c, a, b in questions) + (f"Certified after values of its own table were shown: {', '.join(late)}\n" if late else "") + \
+        "It rests on this software having written down every step. Someone with access to this computer could rewrite the whole log. What you do from now on isn't in it: use `finish` again."
+
+
+def set_up():
+    """The rules about the work, in Lean, in a project that doesn't have them yet."""
+    f = P / NAME / "Workflow.lean"
+    if f.parent.exists() and not f.exists(): f.write_text((Path(__file__).parent / "Workflow.lean").read_text(encoding="utf-8").replace("PROJECT", NAME), encoding="utf-8", newline="\n")
 
 
 def notes(text):
@@ -312,7 +409,7 @@ DOORS = {"search": (search, {"words": "string"}), "open": (open_, {"address": "s
          "record": (record, {"file": "string", "name": "string", "about": "string", "columns": "array", "as_names": "array", "from_row": "integer", "to_row": "integer", "id": "string"}),
          "run": (run, {"program": "string", "name": "string", "inputs": "array", "about": "string"}),
          "quote": (quote, {"file": "string", "name": "string", "about": "string", "figures": "list"}),
-         "draft": (draft, {"module": "string", "text": "string"}), "answer": (answer, {"challenge": "string", "text": "string"}), "notes": (notes, {"text": "string"})}
+         "draft": (draft, {"module": "string", "text": "string"}), "answer": (answer, {"challenge": "string", "text": "string"}), "finish": (finish, {"challenge": "string"}), "notes": (notes, {"text": "string"})}
 
 
 def doors(): return {k: v for k, v in DOORS.items() if k != "run" or (P / "programs" / "programs.json").exists()}      # fixed programs are put there by the person
@@ -328,7 +425,7 @@ def serve():
         if q == "initialize": r = {"protocolVersion": m["params"]["protocolVersion"], "capabilities": {"tools": {}}, "serverInfo": {"name": "door", "version": "0.1"}}
         elif q == "tools/list":
             r = {"tools": [{"name": n, "description": f.__doc__.strip(), "inputSchema": {"type": "object", "properties": {k: {"type": "array" if t == "list" else t, **({"items": {"type": "object" if t == "list" else "string"}} if t in ("array", "list") else {})} for k, t in a.items()},
-                 "required": [k for k in a if k not in ("start", "from_row", "to_row", "id") and n != "run"]}} for n, (f, a) in doors().items()]}
+                 "required": [k for k in a if k not in ("start", "from_row", "to_row", "id") and n not in ("run", "finish")]}} for n, (f, a) in doors().items()]}
         elif q == "tools/call":
             n, a = m["params"]["name"], m["params"].get("arguments") or {}
             CALL = call_of(n, a)
@@ -424,9 +521,10 @@ def hook(event):
     return {}
 
 
-def main(folder, what="serve"):
+def main(folder, what="serve", *more):
     from .project import Project, find_lean
     find_lean(); at(Project(Path(folder)).root)
-    if what == "serve": serve()
+    if what == "serve": set_up(); serve()
     elif what == "close": print(close())
-    else: sys.exit("organum-mcp --closed FOLDER [close]")
+    elif what == "log": print(log_table(more[0]), end="")
+    else: sys.exit("organum-mcp --closed FOLDER [close | log N]")

@@ -717,6 +717,63 @@ with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as d:
     expect("and a changed trace", hook("Stop", transcript_path=str(log)), 0, "broken at step")
 
 with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as d:
+    # the proof of how the work was done: the software writes the log, a person certifies the rules, and Lean checks one against the other
+    def closed_project(name):
+        tool("new", name, "--submitter", ANN, "--called", "tester", cwd=d)
+        P = Path(d) / name
+        tool("withdraw", "--example", cwd=P)
+        (P / "data/originals").mkdir(parents=True, exist_ok=True); (P / "data/originals" / f"{'a' * 16}.csv").write_text("pond,frogs\nMarshwood,41\nsouth,42\n", encoding="utf-8", newline="\n")
+        return P
+    def doors(P, *asks):
+        lines = "".join(json.dumps({"id": i, "method": "tools/call", "params": {"name": n, "arguments": a}}) + "\n" for i, (n, a) in enumerate(asks))
+        out = subprocess.run([sys.executable, "-c", "from organum.connect_mcp import main; main()", "--closed", str(P)], input=lines, capture_output=True, text=True, encoding="utf-8")
+        return out.returncode, "\n".join(json.loads(l)["result"]["content"][0]["text"] for l in out.stdout.splitlines()) + out.stderr
+    def certify(P, *names):
+        for n in names:
+            for args in (n, f"{n} yes"):
+                out = subprocess.run([sys.executable, "-c", "from organum.claude_code import main; main()", "--connector", "1"], capture_output=True, text=True, encoding="utf-8",
+                                     input=json.dumps({"hook_event_name": "UserPromptExpansion", "session_id": "c", "cwd": str(P), "command_name": "organum:certify", "command_args": args}))
+            expect(f"{n} is certified in {P.name}", (out.returncode, out.stdout), 0, "certified by tester")
+    enter = ("record", {"file": f"{'a' * 16}.csv", "name": "visits", "about": "one visit", "columns": ["pond", "frogs"], "as_names": ["pond", "frogs"]})
+    def ask(P, name, plus=""):
+        return "draft", {"module": f"Ask{name}", "text": f"import Organum.Core\nimport {P.name}.Data.Visits\nimport {P.name}.Workflow\n\n/-! A question. -/\n\nnamespace Organum.{P.name}\n\n/-- how many frogs were heard in all. -/\ndef {name} (answer : Nat) : Prop := answer = (visits.value.map (·.frogs)).sum\n{plus}\nend Organum.{P.name}\n"}
+    look = ("read", {"file": "data/visits.csv"})
+    def reply(P, name, n): return "answer", {"challenge": name, "text": f"import {P.name}.Ask{name}\n\ntheorem answer : {name} {n} := by unfold {name}; decide +kernel\n"}
+
+    P = closed_project("Good")
+    stricter = """
+/-- no more than three answers are handed in. -/
+def fewTries : Rule := fun before s => s.did != "answer" || (before.filter (·.did == "answer")).length < 3
+
+/-- the usual rules, and no more than three answers. -/
+def Stricter (log : List Step) (work : Work) : Prop := KeptRules "Stricter" log work ∧ Always fewTries log ∧
+  Refuses fewTries (List.replicate 4 ⟨1, "AI", "answer", "Q", "", "", ""⟩)
+"""
+    expect("the rules come with the project", doors(P, enter, ask(P, "Total", stricter), ("finish", {})), 0, "Lean accepts the text", "no person has certified HowIWorked yet")
+    certify(P, "HowIWorked", "Total", "Stricter")
+    typed_in = ("answer", {"challenge": "HowIWorked", "text": "import Good.Workflow\n\ntheorem answer : HowIWorked [] ⟨0, [], [], \"\"⟩ := by unfold HowIWorked; decide +kernel\n"})
+    expect("a session that kept the rules", doors(P, look, reply(P, "Total", 9), reply(P, "Total", 83), ("finish", {})), 0, "Marshwood", "✗ refused", "✓ accepted", "HowIWorked holds for the log up to step", "Total: 2 tries, 1 accepted")
+    expect("the AI can't hand in a log", doors(P, typed_in), 0, "refused: the log is handed in by the software")
+    expect("nor say who it is", doors(P, ("read", {"file": "notes.md", "who": "person"})), 0, "read takes file, start, and not who")
+    expect("a stricter rule that the AI wrote holds too", doors(P, ("finish", {"challenge": "Stricter"})), 0, "Stricter holds")
+    expect("until it is broken", doors(P, reply(P, "Total", 8), ("finish", {"challenge": "Stricter"})), 0, "Lean refuses it: the log")
+    doors(P, ask(P, "Again")); certify(P, "Again")
+    expect("a question asked after its values were seen is named", doors(P, ("finish", {})), 0, "HowIWorked holds", "values of its own table were shown: Again")
+    expect("and the check still holds", tool("check", cwd=P), 0, "answered by Good.Answers.Work")
+    edit(P / "trace/trace.jsonl", '"asked": "Total"', '"asked": "Other"')
+    expect("a changed log", doors(P, ("finish", {})), 0, "the log is broken at step")
+
+    P = closed_project("Older")
+    (P / "trace").mkdir(); first = {"n": 1, "door": "read", "asked": "notes.md", "got": "", "at": "", "before": "start"}
+    (P / "trace/trace.jsonl").write_text(json.dumps({**first, "mark": hashlib.sha256(json.dumps(first, sort_keys=True).encode()).hexdigest()}, sort_keys=True) + "\n", encoding="utf-8")
+    doors(P); certify(P, "HowIWorked")
+    expect("a log that an older version began", doors(P, ("finish", {})), 0, "begun by an older version", never=("HowIWorked holds",))
+
+    P = closed_project("Late")
+    doors(P, enter, ask(P, "Total")); certify(P, "Total"); doors(P, look); certify(P, "HowIWorked")
+    expect("rules certified after the values were seen", doors(P, ("finish", {})), 0, "Lean refuses it: the log", never=("HowIWorked holds",))
+
+with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as d:
     # an answer put to use
     tool("new", "Ponds", "--submitter", ANN, "--called", "tester", cwd=d)
     P, D = Path(d) / "Ponds", Path(d)

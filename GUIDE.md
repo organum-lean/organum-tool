@@ -933,9 +933,14 @@ claude plugin install organum-closed@organum --scope project
 * **The rows of a table stay hidden** from Claude until you certify a challenge about it. Before that it sees the columns and the number of rows.
 * **Claude Code's own log is compared** with the trace each time Claude finishes, and you are told if they differ.
 
+* **How the work was done is proved too.** Each closed project has the challenge `HowIWorked` in its file `Workflow.lean`. Certify it before the others. At the end Claude uses `finish`: the software enters the log as a record, and
+  Lean checks that no step is missing, that no table's values were shown before you certified a challenge about it, and that you certified these rules first. It also lists every try, and every challenge you certified after its values were
+  seen. Claude can add stricter rules for a claim, and can't hand in a log of its own.
+
 Start with `/organum-closed:ask` and the claim. You certify with `/organum:certify`, as always. Programs that Claude may run can be fixed in advance in the project's folder `programs/`.
 
-**What it can't do:** you can switch the plugin off, though Claude Code's log then says so. And nobody can see what a model remembers from its training: it may know the data already.
+**What it can't do:** you can switch the plugin off, though Claude Code's log then says so. The log is a file on your computer, so the proof shows that this log keeps the rules, not that nobody rewrote all of it. A page or a paper that Claude opens may
+print results, and the log only says that it was opened. And nobody can see what a model remembers from its training: it may know the data already.
 
 ## Use it with any other AI app
 
