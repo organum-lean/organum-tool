@@ -113,6 +113,42 @@ from organum import keys, share
 CHECK = share.CHECKS[-1]
 
 
+# where Windows doesn't let Lean start, simulated
+with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as d:
+    D = Path(d)
+    def says(code, out=""): return subprocess.run([sys.executable, "-c", f"""import subprocess
+from organum import project
+try: project.allowed_to_start(subprocess.CompletedProcess([], {code}, "", {out!r}), "lake"); print("goes on")
+except project.Blocked as e: print(e)"""], capture_output=True, text=True, encoding="utf-8").stdout
+    for label, said in (("lake is stopped", says(3236495362)), ("the same number with a sign", says(-1058471934)), ("Lean is stopped under lake", says(1, "error: Lean exited with code 3236495362")), ("elan can't start it", says(1, "could not start (os error 4551)"))):
+        expect(label, (0, said), 0, "Windows doesn't let Lean start", "Your project isn't the cause", "Leave the protection on")
+    expect("an ordinary mistake isn't that", (0, says(1, "error: unknown identifier")), 0, "goes on")
+    expect("nor is a number in a program that worked", (0, says(0, "3236495362")), 0, "goes on")
+    # Lean that doesn't run for another reason
+    out = subprocess.run([sys.executable, "-c", f"""import subprocess
+from organum import project
+project.subprocess.run = lambda cmd, **k: subprocess.CompletedProcess(cmd, 3, "no such library", "")
+try: project.build({str(D)!r})
+except project.Problem as e: print(e)"""], capture_output=True, text=True, encoding="utf-8").stdout
+    expect("the project isn't blamed", (0, out), 0, "Lean can't start on this computer", "code 3", "no such library", never=("does not accept",))
+    if shell := shutil.which("powershell") or shutil.which("pwsh"):
+        def installs(code, runs="", there=""):
+            """The installer, with stand-ins for all that it would install or start."""
+            (D / "try.ps1").write_text(f"""$env:Path = $env:Path
+function git {{}}; function lake {{}}; function lean {{}}
+function Invoke-RestMethod {{ "leanprover/lean4:v9.9.9" }}
+function elan {{ if ($args[0] -eq 'toolchain') {{ '{there}'; return }}; Write-Host ("ELAN " + ($args -join ' ')); {runs}; $global:LASTEXITCODE = {code} }}
+function uv {{ Write-Host ("UV " + ($args -join ' ')); $global:LASTEXITCODE = 0 }}
+try {{ Get-Content -Raw '{Path("install.ps1").resolve()}' | Invoke-Expression }} catch {{ Write-Host ("STOPPED " + $_); exit 1 }}
+""", encoding="utf-8")
+            out = subprocess.run([shell, "-NoProfile", "-ExecutionPolicy", "ByPass", "-File", str(D / "try.ps1")], capture_output=True, text=True, encoding="utf-8", errors="replace")
+            return out.returncode, out.stdout + out.stderr
+        expect("the installer tries Lean first", installs(0), 0, "about 690 MB", "ELAN run --install leanprover/lean4:v9.9.9 lean --version", "UV tool install", "Ready")
+        expect("which is there already", installs(0, there="leanprover/lean4:v9.9.9"), 0, "Ready", never=("690 MB",))
+        expect("the installer says that Windows stops Lean", installs(-1058471934), 1, "STOPPED Windows doesn't let Lean start", "Smart App Control", "Leave the protection on", never=("UV", "Ready"))
+        expect("or didn't start it at all", installs(0, "throw (New-Object System.ComponentModel.Win32Exception 4551)"), 1, "STOPPED Windows doesn't let Lean start", never=("UV",))
+        expect("another reason", installs(3), 1, "can't start on this computer", "0x00000003", never=("Smart App Control", "UV"))
+
 with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as d:
     expect("new", tool("new", "Ponds", "--submitter", ANN, "--called", "tester", cwd=d), 0, "Started")
     P = Path(d) / "Ponds"
@@ -751,6 +787,9 @@ with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as d:
            "row 2 has 1 cells", "south, low", "evening is a record")
     expect("their record", lean("Evening"), 0, '⟨"south, low", 6⟩', "Came from a person: my notebook. -/")
     expect("nobody will look", tool("record", str(outside), "--name", "quick", "--about", "One visit", "--from", "program", "--unseen", cwd=P), 0, "quick is a record", "Not known: the command, the program's version and what it read")
+    (D / "long.csv").write_text("a,b\n" + "".join(f"{i % 977}.5,{i % 13}\n" for i in range(3000)), encoding="utf-8")
+    expect("a table too long for Lean", tool("record", str(D / "long.csv"), "--about", "One number", "--from", "person", "--detail", "me", "--unseen", cwd=P), 1, "can't take 3000 rows like these in one piece", "at most 1500 rows")
+    expect("of which nothing stays", (int((P / "data/long.csv").exists()), ""), 0)
     expect("a paper that isn't here", tool("record", str(outside), "--name", "paperless", "--about", "One visit", "--from", "paper", "--unseen", cwd=P), 0, "not said which", "whether a person or an AI read it")
     expect("taken out again", tool("withdraw", "paperless", cwd=P), 0, "took paperless out")
     expect("so the record says it", lean("Quick"), 0, "Nobody looked at it before it was entered.")
@@ -911,6 +950,17 @@ theorem answer : Heard (mine.value.headD 0) := by unfold Heard; decide
     expect("without limits it counts, and is named", tries("Any", "open", renamed_.replace("Heard (mine.value.headD 0) := by unfold Heard; decide", "Any := ⟨mine, by decide⟩") + "/-- nothing is said about x. -/\ntheorem aside (x : Empty) : Never := x.elim\n"), 0, "accepted", "mine (which came with the answer, and nobody entered it as a record)")
     expect("and in the check, where a proof under a condition answers nothing", tool("check", cwd=P), 0, "! rests on mine", never=("answered by Ponds.Answers.Open.aside",))
     (P / "Ponds/Answers/Open.lean").unlink(); [(P / f"challenges/{n}.json").unlink() for n in ("Any", "Never")]
+    # a word of Organum's own library that a challenge uses
+    word = shared / "Deep.lean"
+    word.write_text("import Organum.Core\n\nnamespace Organum\n\n/-- how deep a pond is that counts as deep. -/\ndef deepPond : Nat := 5\n\nend Organum\n", encoding="utf-8", newline="\n")
+    before = claims.read_text(encoding="utf-8")
+    edit(claims, "import Organum.SharedA", "import Organum.Deep\nimport Organum.SharedA")
+    edit(claims, "end Organum.Ponds", "/-- eight is deep. -/\ndef Deep : Prop := deepPond ≤ 8\n\nend Organum.Ponds")
+    expect("the library's words are shown", tool("certify", "Deep", "--ai", "Robot", cwd=P), 0, "words of Organum's own library", "def deepPond : Nat := 5")
+    expect("nothing changed", tool("check", cwd=P), 0, "Ponds.Deep: eight is deep", never=("changed since",))
+    edit(word, ":= 5", ":= 4")
+    expect("a changed one ends the certification", tool("check", cwd=P), 1, "Deep changed since it was certified")
+    (P / "challenges/Deep.json").unlink(); claims.write_text(before, encoding="utf-8", newline="\n")
     expect("from an allowed source, by anybody", tries("Published", "registry", heard("Published", "B", 9)), 0, "accepted")
     expect("not from it", tries("Published", "typed", heard("Published", "A", 8)), 1, "frogsSharedA, which was not fetched from a public source")
     expect("the check says it too", tool("check", cwd=P), 0, "answered by", f"It may rest only on records entered by: {ANN} (tester), {BEN}")

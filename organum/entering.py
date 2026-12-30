@@ -184,7 +184,7 @@ def bring(p, a, ask):
             raise Problem(f"{r['read_by']} did not answer with a table ({e}). It said:\n" + "\n".join("  " + plain(l, 200) for l in table.splitlines()[:8]))
     if r.get("fetched_from") or r.get("read_by"): r["original_sha256"] = rec.original_hash(p, r)
     if lacks := unknown(p, r): r["unknown"] = lacks
-    rec.lean_text(p, r, "2000-01-01", draft=True)      # refuse a table we cannot read
+    rec.buildable(p, r, rec.lean_text(p, r, "2000-01-01", draft=True))      # refuse a table we cannot read, or Lean can't
     save(p, r)
     return r
 
