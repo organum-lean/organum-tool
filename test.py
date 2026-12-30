@@ -698,6 +698,10 @@ with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as d:
     expect("a door enters a table and shows no values", doors(("record", {"file": good.name, "name": "visits", **asked})), 0, "entered as `visits`", "2 rows, columns: pond, frogs", never=("Marshwood",))
     expect("nor when it is asked for them", doors(("read", {"file": "data/visits.csv"}), ("read", {"file": "Ponds/Data/Visits.lean"})), 0, "hidden until", never=("Marshwood",))
     expect("a table with uneven rows stays out", doors(("record", {"file": uneven.name, "name": "odd", **asked})), 0, "not entered", never=("Marshwood",))
+    twice = kept / f"{'c' * 16}.csv"; twice.write_text("id,frogs\nMarshwood,1\nMarshwood,2\n", encoding="utf-8", newline="\n")
+    same = {"file": twice.name, "about": "one visit", "columns": ["id", "frogs"], "as_names": ["id", "frogs"]}
+    expect("what the check finds is told without values", doors(("record", {"name": "again", **same})), 0, "the same id more than once: rows 2, 3", "only the person can say why", never=("Marshwood",))
+    expect("other columns that tell the rows apart", doors(("record", {"name": "again", "id": "id,frogs", **same})), 0, "entered as `again`", never=("Marshwood",))
     expect("nothing outside the project", doors(("read", {"file": "../../../etc/passwd.txt"})), 0, "only the project's own files")
     expect("a door that isn't there", doors(("run", {"program": "x"})), 0, "there is no tool run")
     expect("an argument it doesn't take", doors(("open", {"url": "x"})), 0, "open takes address, start, and not url")

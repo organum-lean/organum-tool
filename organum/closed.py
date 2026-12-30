@@ -153,9 +153,21 @@ def open_(address, start=0):
     return f"step {e['n']}, saved as {f.name}, characters {start} to {min(len(t), start + 20000)} of {len(t)}\n{t[start:start + 20000]}"
 
 
+def stuck(name):
+    """What the check found in a table that waits for the person, in rows and columns and never a value. Another try may use the name again."""
+    from . import checkup, entering
+    from .project import Project
+    p = Project(P)
+    if name not in entering.waiting(p): return None
+    return checkup.do(p, entering.draft(p, name)).get("found")
+
+
 def entered(name, said, source):
     """What the AI is told about a new record: its columns, types, number of rows and plan. No values."""
-    if f"✓ {name} is a record" not in said: return "not entered. " + (re.sub(r"(?s)first rows.*", "", said)[-300:] if not hidden(source) else "Check the names of the file and the columns, and that no record or table of this name exists.")
+    if f"✓ {name} is a record" not in said:
+        if found := stuck(name): return "not entered. The check found:\n" + "\n".join(f"- {f}" for f in found) + \
+            f"\nLook for another copy, other columns or, for repeated rows, the columns that tell them apart (`id`). If the data is right as it is, only the person can say why, in a terminal of their own: organum record {name} --despite \"WHY\". Never suggest a reason you don't know to be true."
+        return "not entered. " + (re.sub(r"(?s)first rows.*", "", said)[-300:] if not hidden(source) else "Check the names of the file and the columns, and that no record or table of this name exists.")
     lean = (P / NAME / "Data" / f"{name[0].upper() + name[1:]}.lean").read_text(encoding="utf-8")
     if (built := subprocess.run(["lake", "build", f"{NAME}.Data.{name[0].upper() + name[1:]}"], cwd=P, capture_output=True, stdin=subprocess.DEVNULL, timeout=600)).returncode:
         organum("withdraw", name); (P / "data" / f"{name}.csv").unlink(missing_ok=True)
@@ -196,15 +208,15 @@ def run(program="", name="", inputs=(), about=""):
     return entered(name, said, sha((KEEP / inputs[0]).read_bytes()))
 
 
-def record(file, name, about, columns, as_names, from_row=None, to_row=None):
-    """Enter chosen columns of a saved table, all its rows, as a record. A long table goes in as several records, by from_row and to_row. The rows stay hidden until the challenge is certified."""
+def record(file, name, about, columns, as_names, from_row=None, to_row=None, id=None):
+    """Enter chosen columns of a saved table, all its rows, as a record. `id` names the columns that together tell the rows apart, with commas between them. A long table goes in as several records, by from_row and to_row. The rows stay hidden until the challenge is certified."""
     if not re.fullmatch(r"[0-9a-f]{16}\.\w+", file) or not re.fullmatch(r"[a-z]\w{0,30}", name): raise ValueError("give the saved file's name, and a short name in small letters")
     prog = P / "prog" / "columns.py"
     prog.parent.mkdir(exist_ok=True)
     prog.write_bytes((Path(__file__).parent / "columns.py").read_bytes())
     pick = P / "prog" / f"{name}.json"
     pick.write_text(json.dumps({"file": f"data/originals/{file}", "columns": columns, "names": as_names, **({"rows": [int(from_row or 1), int(to_row)]} if to_row else {})}, indent=1) + "\n", encoding="utf-8", newline="\n")
-    said = organum("record", "--run", f"{PYTHON} prog/columns.py prog/{name}.json data/originals/{file}", "--name", name, "--about", about, "--unseen")
+    said = organum("record", "--run", f"{PYTHON} prog/columns.py prog/{name}.json data/originals/{file}", "--name", name, "--about", about, "--unseen", *(["--id", id] if id else []))
     b = (P / "data" / f"{name}.csv").read_bytes() if (P / "data" / f"{name}.csv").exists() else b""
     note("record", f"{name}: {', '.join(columns)} of {file}" + (f", rows {from_row or 1} to {to_row}" if to_row else ""), b)
     print_ = sha((KEEP / file).read_bytes())
@@ -294,7 +306,7 @@ def notes(text):
 
 
 DOORS = {"search": (search, {"words": "string"}), "open": (open_, {"address": "string", "start": "integer"}), "read": (read, {"file": "string", "start": "integer"}),
-         "record": (record, {"file": "string", "name": "string", "about": "string", "columns": "array", "as_names": "array", "from_row": "integer", "to_row": "integer"}),
+         "record": (record, {"file": "string", "name": "string", "about": "string", "columns": "array", "as_names": "array", "from_row": "integer", "to_row": "integer", "id": "string"}),
          "run": (run, {"program": "string", "name": "string", "inputs": "array", "about": "string"}),
          "quote": (quote, {"file": "string", "name": "string", "about": "string", "figures": "list"}),
          "draft": (draft, {"module": "string", "text": "string"}), "answer": (answer, {"challenge": "string", "text": "string"}), "notes": (notes, {"text": "string"})}
@@ -313,7 +325,7 @@ def serve():
         if q == "initialize": r = {"protocolVersion": m["params"]["protocolVersion"], "capabilities": {"tools": {}}, "serverInfo": {"name": "door", "version": "0.1"}}
         elif q == "tools/list":
             r = {"tools": [{"name": n, "description": f.__doc__.strip(), "inputSchema": {"type": "object", "properties": {k: {"type": "array" if t == "list" else t, **({"items": {"type": "object" if t == "list" else "string"}} if t in ("array", "list") else {})} for k, t in a.items()},
-                 "required": [k for k in a if k not in ("start", "from_row", "to_row") and n != "run"]}} for n, (f, a) in doors().items()]}
+                 "required": [k for k in a if k not in ("start", "from_row", "to_row", "id") and n != "run"]}} for n, (f, a) in doors().items()]}
         elif q == "tools/call":
             n, a = m["params"]["name"], m["params"].get("arguments") or {}
             CALL = call_of(n, a)
