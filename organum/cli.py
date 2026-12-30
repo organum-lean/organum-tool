@@ -29,7 +29,7 @@ Everything stays on your machine until you type `organum publish`.
 import argparse, contextlib, datetime, difflib, io, json, re, shlex, subprocess, sys, tempfile
 from pathlib import Path
 
-from . import again, ai, base, keys, prints, before as bef, challenges as chal, claims as cl, drafting, entering as ent, explain as exp, me, page as pg, plugins, records as rec, sentences, share, software, trust, why
+from . import again, ai, base, keys, prints, before as bef, challenges as chal, checkup, claims as cl, drafting, entering as ent, explain as exp, me, page as pg, plugins, records as rec, sentences, share, software, trust, why
 from .platform import Log, describe, files_hash, fingerprint, organum, shared
 from .project import OLD, Problem, Project, build, find_lean, short as whose, write
 from . import show as showing
@@ -158,17 +158,26 @@ def seen_again(p, unseen):
 
 def again_named(p, a):
     """Something that has a name here already: a draft that waits for somebody to look, or a record whose file changed."""
-    if a.about or a.run_ or a.origin or a.detail or a.ask or a.ai or a.originals or a.made_by or a.type or a.shape or a.name:
+    if a.about or a.run_ or a.origin or a.detail or a.ask or a.ai or a.originals or a.made_by or a.type or a.shape or a.name or a.id and a.file not in ent.waiting(p):
         raise Problem(f"{a.file} is in this project already, so these options have no use. To enter it as it is now: organum record {a.file}. To start over: organum withdraw {a.file}")
-    if a.file in ent.waiting(p): return settle(p, ent.draft(p, a.file), a.unseen)      # as it is now
+    if a.file in ent.waiting(p): return settle(p, ent.draft(p, a.file) | ({"id": a.id} if a.id else {}), a.unseen, a.despite)      # as it is now
+    if a.despite:
+        r = checkup.do(p, next(r for r in p.records if r["name"] == a.file))
+        if r.get("found"): r["despite"] = a.despite; rec.note_look(p, r); p = Project(p.root)
     done = rec.refresh(p, seen_again(p, a.unseen), only=a.file)
     enter(p, Log(p))
     print("\n".join(f"wrote {f}" for f in done) or f"{a.file} is a record already, and its file didn't change")
 
 
-def settle(p, r, unseen):
+def settle(p, r, unseen, despite=None):
     """Show a draft to the person, and make it a record if they say so."""
-    if unseen: print(ent.preview(p, r)); print(); entered(p, ent.seen(p, r)); return 0
+    checkup.do(p, r)
+    if despite and r.get("found"): r["despite"] = despite
+    ent.save(p, r)
+    if unseen:
+        print(ent.preview(p, r) + "\n")
+        if checkup.trouble(r): return 1
+        entered(p, ent.seen(p, r)); return 0
     if not sys.stdin.isatty(): raise Problem(ent.preview(p, r) + "\n\n" + HOW_TO_LOOK.format(r["name"]))
     if ent.look(p, r): entered(p, ent.seen(p, r, p.who)); return 0
     ent.save(p, r)
@@ -383,6 +392,8 @@ def check(a):
     if seen:
         print("\nRecords compared with their source:\n" + "\n".join(f"  {n.rsplit('.', 1)[-1]}: {c}" for n, c in seen.items()))
         if rest := [n.rsplit(".", 1)[-1] for n in by_name if n not in seen]: print(f"  not yet: {again.names(rest)}")
+    if free := [n.rsplit(".", 1)[-1] for n in by_name if not any(r.get("checkup") and n == f"Organum.{p.name}.{r['name']}" for r in p.records)]:
+        print(f"\n! The tool didn't check the data of {again.names(free)} when it was entered, since that was written in Lean or with an older version of the tool.")
     if told_of: print("\nRetracted:\n" + "\n".join(f"  {rec.retracted_as(t)}" for t in told_of.values()))
     for s in asked:
         s["fallen"] = {c["name"]: f"it rests on {again.names([whose(r) for r in bad])}, which " + ("was marked as wrong" if any(by_name.get(r) in told_of for r in bad) else "no longer stands") for c in claims if c["name"] in s["answers"]
@@ -799,6 +810,8 @@ def main():
     c("--ask", metavar="WHAT", help="have your AI read the file, and say what to look for: \"each group's size and mean, from table 2\"")
     c("--ai", metavar="NAME", help="the AI that read this table from the --originals, or that compared it; the record will say so. With --ask: which of your AIs, if not the one in use")
     c("--type", action="append", metavar="COLUMN=TYPE", help="a column's type, if not the one chosen for it: Nat, Int, Rat, Bool or String; may be repeated")
+    c("--id", metavar="COLUMNS", help="the column that tells the rows apart, or several: \"patient,visit\"; none if there is none")
+    c("--despite", metavar="WHY", help="the check found something and the data is right as it is: say why, and the record shows it")
     c("--unseen", action="store_true", help="enter it although nobody looks at it; the record will say so")
     c("--shape", help="the Lean structure its rows have, if a claim was written before the data")
     c("--compared", action="store_true", help="say that you compared the record with its source"); c("--source", help="with --compared: what you compared it with")

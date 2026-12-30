@@ -209,6 +209,18 @@ for scripts), that nobody did. What it can't say is listed under "Not known": wh
 a row stands, or how a program was run. The tool can't tell that an AI read something if nobody says so. The table can change later: `organum record` alone shows you what it is now and enters it again. What was fetched, and
 the original of what an AI read, can't change without the check failing.
 
+**The tool checks every record before it is entered,** and nothing skips that, `--unseen` included. It looks for:
+
+* rows with more or fewer cells than the header, also in a CSV or TSV file that a program of yours read (`--inputs`, `--originals`);
+* columns that mix numbers and text, columns without a name, and letters that were lost;
+* identifiers that are missing or stand there twice. It takes a first column called `id` as one. Name others with `--id patient,visit`, or say `--id none`;
+* another number of rows than the original has, if that is a table;
+* numbers that an AI wrote and that aren't in the original, if that is text.
+
+If it finds something, correct the file and run `organum record NAME` again. If the data is right as it is, say why: `organum record NAME --despite "the site stopped
+weighing"`. The record then tells its readers what was found and your reason. It also says what the tool checked and what it couldn't. This runs on your own computer, so
+it finds mistakes, and is no proof against somebody who changes the tool. A record that was entered before the tool did this stays as it is, and `organum check` names it.
+
 **If the source gives something that isn't a flat table,** such as JSON with lists inside, keep it as the original and name a program that makes the
 table (`--made-by`, below), or have your AI read it with `--ask`.
 
