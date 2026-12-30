@@ -11,7 +11,7 @@ This keeps an AI from certifying by mistake or by habit. It is no lock: a progra
 import contextlib, io, json, os, re, sys, time
 from pathlib import Path
 
-SPEAKS = (1,)       # the versions of what the connector sends that this tool understands; raise it there too when it changes
+SPEAKS = (1, 2)       # the versions of what the connector sends that this tool understands; raise it there too when it changes
 LONGEST = 9000      # characters: Claude Code may cut a longer message, and a person must see all they certify
 LATE = 3600         # seconds after which a challenge is shown again before it is certified
 
@@ -139,6 +139,9 @@ def checked(event):
     finally: os.chdir(here)
     note(p, files=files_hash(p))
     text = said.getvalue().strip()
+    shut = p.root / ".organum" / "closed"
+    if failed and shut.is_file() and shut.read_text(encoding="utf-8") == event.get("session_id"):      # what fails may show values that are still hidden from Claude
+        return {"systemMessage": "`organum check` fails:\n" + text[-6000:]}
     if not failed: return {"systemMessage": "organum check passed:\n" + "\n".join(l for l in text.splitlines() if l.startswith("✓"))}
     return {"decision": "block", "reason": "The project changed, and `organum check` fails:\n" + text[-6000:] +
             "\n\nFix it. If it can't be fixed now, or the person left it unfinished on purpose, say so plainly and stop. Never weaken a challenge to make it pass."}
@@ -155,6 +158,9 @@ def apart(version):
 def answer(event, version=1):
     from .project import Problem, find_lean
     kind = event.get("hook_event_name")
+    if version == 2:      # the plugin organum-closed
+        from .closed import hook
+        return hook(event)
     if kind == "PreToolUse":
         r = refused(event)
         return {"hookSpecificOutput": {"hookEventName": kind, "permissionDecision": r[0], "permissionDecisionReason": r[1]}} if r else {}

@@ -15,6 +15,7 @@ dependencies = [
 
 [project.optional-dependencies]
 mcp = ["mcp>=2.4,<3"]      # to let an app that speaks MCP use the tool
+closed = ["pypdf>=5"]      # to read papers in a closed project
 
 [project.scripts]
 organum = "organum.cli:main"

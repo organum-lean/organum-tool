@@ -1,0 +1,414 @@
+"""A closed project: the only doors an AI has, for work where a reader must know what it looked at. Each use is written down in trace/, and
+each entry carries the fingerprint of the one before. Rows of a table stay hidden until a person has certified the challenge.
+
+  organum-mcp --closed FOLDER         serves the doors (MCP over stdin and stdout); the plugin organum-closed starts it
+  organum-mcp --closed FOLDER close   makes the trace a table for `organum record`
+
+What this can't keep out: what a model remembers, and a person who switches the plugin off. Then Claude Code's own log says so."""
+import csv, datetime, hashlib, io, json, os, re, shutil, subprocess, sys, tempfile, urllib.parse, urllib.request
+from collections import Counter
+from pathlib import Path
+
+P = NAME = T = KEEP = None      # the project, set by `at`
+TOOLS = "mcp__plugin_organum-closed_door__"      # what Claude Code calls the doors, in full, so that nobody else's tool can pass for one
+VIEW = "mcp__plugin_organum_view__show_answer"      # shows a finished answer to the person
+
+
+def at(folder):
+    global P, NAME, T, KEEP
+    P = Path(folder).resolve()
+    NAME, T, KEEP = P.name, P / "trace" / "trace.jsonl", P / "data" / "originals"
+
+
+PYTHON = "python" if os.name == "nt" else "python3"
+sha = lambda b: hashlib.sha256(b).hexdigest()
+TABLES = (".csv", ".tsv", ".json", ".jsonl", ".xlsx", ".xls", ".zip", ".gz", ".rds", ".sav", ".parquet")
+
+
+def steps(): return [json.loads(l) for l in T.read_text(encoding="utf-8").splitlines()] if T.exists() else []
+
+
+CALL = None      # the request that is being answered, until an entry carries it
+
+
+def call_of(door, a):
+    """A request in one line, the same whether it is read from here or from Claude Code's own log."""
+    return f"{door}: " + str(next((a[k] for k in ("address", "words", "file", "module", "challenge") if a.get(k) and (k != "file" or door == "read")), a.get("name", "")))
+
+
+def note(door, asked, got):
+    """One more entry, written before the AI sees anything."""
+    global CALL
+    s = steps()
+    e = {"n": len(s) + 1, "door": door, "asked": asked, "got": sha(got), "at": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+         "before": s[-1]["mark"] if s else "start"}
+    if CALL and door != "certified": e["call"], CALL = CALL, None
+    e["mark"] = sha(json.dumps(e, sort_keys=True).encode())
+    T.parent.mkdir(exist_ok=True)
+    with T.open("a", encoding="utf-8", newline="\n") as f: f.write(json.dumps(e, sort_keys=True) + "\n"); f.flush(); os.fsync(f.fileno())
+    return e
+
+
+def certified():
+    """The challenges a person certified. The first time each is seen, that is written down too."""
+    out = []
+    for f in sorted((P / "challenges").glob("*.json")):
+        d = json.loads(f.read_text(encoding="utf-8"))
+        if d.get("ai"): continue      # only a person counts
+        if not any(s["door"] == "certified" and s["got"] == sha(f.read_bytes()) for s in steps()): note("certified", f.stem, f.read_bytes())
+        out.append(f.stem)
+    return out
+
+
+def print_of(name):
+    """The fingerprint of the saved source that a record was made from."""
+    f = P / NAME / "Data" / f"{name}.lean"
+    m = re.search(r"data/originals/\S+ sha256:([0-9a-f]{64})", f.read_text(encoding="utf-8")) if f.exists() else None
+    return m and m[1]
+
+
+def hidden(mark):
+    """A table is hidden until a person has certified a challenge whose Lean names its fingerprint."""
+    return not mark or not any(mark in (P / "challenges" / f"{c}.json").read_text(encoding="utf-8") for c in certified())
+
+
+def kept_back(stem):
+    """The same for a record: it is also open once a certified challenge is about it. (A fingerprint broken over two lines isn't found.)"""
+    if (mark := print_of(stem)) and not hidden(mark): return False
+    if any(e["door"] == "quote" and e["asked"].startswith(f"{stem[:1].lower() + stem[1:]}: ") for e in steps()): return False      # what a paper prints is open to read
+    about = [json.loads((P / "challenges" / f"{c}.json").read_text(encoding="utf-8")).get("records", {}) for c in certified()]
+    return not any(f"Organum.{NAME}.{stem[:1].lower() + stem[1:]}" in r for r in about)
+
+
+def behind(text):
+    """Every module of the project that a file imports, in any number of steps."""
+    todo, seen = re.findall(r"(?m)^\s*import\s+(\S+)", text), set()
+    while todo:
+        m = todo.pop()
+        f = P / (m.replace(".", "/") + ".lean")
+        if m in seen or not f.exists(): continue
+        seen.add(m); todo += re.findall(r"(?m)^\s*import\s+(\S+)", f.read_text(encoding="utf-8"))
+    return seen
+
+
+def organum(*a, cwd=P):
+    env = {**os.environ, "PATH": str(Path(sys.executable).parent) + os.pathsep + os.environ["PATH"]}
+    r = subprocess.run([sys.executable, "-c", "from organum.cli import main; main()", *a], cwd=cwd, env=env, capture_output=True, text=True, encoding="utf-8", errors="replace", stdin=subprocess.DEVNULL, timeout=1500)
+    return (r.stdout + r.stderr).strip()
+
+
+def fetch(address):
+    if not address.startswith("https://"): raise ValueError("only https addresses can be opened")
+    q = urllib.request.Request(address, headers={"User-Agent": "Mozilla/5.0 (research script)"})
+    with urllib.request.urlopen(q, timeout=60) as r: return r.read(64_000_000)
+
+
+def shape(b):
+    """Columns and number of rows of a table, and which rows have another number of cells. Nothing else."""
+    t = b.decode("utf-8-sig", "replace")
+    head = t.split("\n", 1)[0]
+    R = [r for r in csv.reader(io.StringIO(t), delimiter="\t" if head.count("\t") > head.count(",") else ",") if r]
+    odd = [i for i, r in enumerate(R) if len(r) != len(R[0])]
+    return f"{len(R) - 1} rows, columns: {', '.join(R[0])}" + (f". BROKEN: rows {odd} have more or fewer cells than there are columns, so their values may stand in the wrong column. `record` refuses it: look for another copy" if odd else "")
+
+
+def looks_like_table(address, b):
+    if b[:4] == b"%PDF": return False
+    t = b[:4000].decode("utf-8", "replace").lstrip("\ufeff \n")
+    return urllib.parse.urlparse(address).path.lower().endswith(TABLES) or b[:2] in (b"PK", b"\x1f\x8b") or t[:1] in "[{" or "\0" in t or \
+        (len(R := list(csv.reader(io.StringIO(t)))[:6]) == 6 and len(R[0]) > 2 and len({len(r) for r in R[:5]}) == 1)
+
+
+def readable(b):
+    if b[:4] == b"%PDF":
+        from pypdf import PdfReader
+        return "\n".join(f"[page {i}]\n{p.extract_text()}" for i, p in enumerate(PdfReader(io.BytesIO(b)).pages, 1))
+    t = b.decode("utf-8", "replace")
+    if "<html" in t[:3000].lower(): t = re.sub(r"(?s)<[^>]+>", " ", re.sub(r"(?s)<(script|style).*?</\1>", " ", t))
+    return re.sub(r"[ \t]*\n\s*", "\n", re.sub(r"[ \t]+", " ", t))
+
+
+# --- the doors -------------------------------------------------------------------------------------------------------
+
+def search(words):
+    """Search OpenAlex for papers. Gives titles, years and addresses, no abstracts."""
+    b = fetch("https://api.openalex.org/works?per-page=15&search=" + urllib.parse.quote(words))
+    note("search", words, b)
+    return "\n".join(f"{w.get('publication_year')} {w.get('title')} {w.get('doi') or w.get('id')}" for w in json.loads(b)["results"]) or "nothing found"
+
+
+def open_(address, start=0):
+    """Open a page or a table on the internet. A table shows only its columns and number of rows until the challenge is certified."""
+    b = fetch(address)
+    table = looks_like_table(address, b)
+    hide = table and hidden(sha(b))
+    KEEP.mkdir(parents=True, exist_ok=True)
+    f = KEEP / f"{sha(b)[:16]}{Path(urllib.parse.urlparse(address).path).suffix[:8] or '.txt'}"
+    f.write_bytes(b)
+    e = note("shape" if hide else "open", address, b)
+    if hide:
+        try: return f"step {e['n']}: a table, saved as {f.name}. {shape(b)}. Its rows stay hidden until a person certifies the challenge."
+        except Exception: return f"step {e['n']}: a data file, saved as {f.name}. Its content stays hidden, and it isn't a CSV table."
+    t = readable(b)
+    return f"step {e['n']}, saved as {f.name}, characters {start} to {min(len(t), start + 20000)} of {len(t)}\n{t[start:start + 20000]}"
+
+
+def entered(name, said, source):
+    """What the AI is told about a new record: its columns, types, number of rows and plan. No values."""
+    if f"✓ {name} is a record" not in said: return "not entered. " + (re.sub(r"(?s)first rows.*", "", said)[-300:] if not hidden(source) else "Check the names of the file and the columns, and that no record or table of this name exists.")
+    lean = (P / NAME / "Data" / f"{name[0].upper() + name[1:]}.lean").read_text(encoding="utf-8")
+    if (built := subprocess.run(["lake", "build", f"{NAME}.Data.{name[0].upper() + name[1:]}"], cwd=P, capture_output=True, stdin=subprocess.DEVNULL, timeout=600)).returncode:
+        organum("withdraw", name); (P / "data" / f"{name}.csv").unlink(missing_ok=True)
+        return "not entered. Lean can't take the table, most likely because it is too long. Tables of up to 1,500 rows work: use from_row and to_row, and put the parts together in the challenge."
+    kinds = re.findall(r"(?m)^  (\w+)\s*: (\w+(?: \w+)?)$", lean)
+    command = re.search(r'route := "run: (.*?); ', lean)[1]
+    files = re.findall(r"(?:prog|data)/\S+ sha256:[0-9a-f]{64}", re.search(r'route := "run: .*?; (.*?); gave', lean)[1])
+    return f"entered as `{name}`: {shape((P / "data" / f"{name}.csv").read_bytes())}. Types: {', '.join(' '.join(k) for k in kinds)}. Import {NAME}.Data.{name[0].upper() + name[1:]}\n" \
+        f"Its plan, for the challenge: ⟨{json.dumps(command)}, {json.dumps(files)}⟩"
+
+
+def programs(): return json.loads((P / "programs" / "programs.json").read_text(encoding="utf-8"))
+
+
+def run(program, name, inputs, about=""):
+    """Run one of the fixed programs. `name` is the name for what it gives, `inputs` are what it takes, in order. Without a program: the list of them."""
+    known = programs()
+    if program not in known: return "\n".join(f"{k} (inputs: {', '.join(v['takes'])}; gives a {v['gives']}). {v['about']}" for k, v in known.items())
+    v, code = known[program], (P / "programs" / known[program]["file"]).read_bytes()
+    if sha(code.replace(b"\r\n", b"\n")) != v["sha256"]: raise ValueError(f"{program} isn't the program in the fixed list")
+    if not re.fullmatch(r"[a-z]\w{0,30}", name) or len(inputs) != len(v["takes"]): raise ValueError(f"give a short name in small letters, and the inputs {', '.join(v['takes'])}")
+    for t, x in zip(v["takes"], inputs):
+        if not re.fullmatch(r"[0-9a-f]{16}\.csv" if t == "list" else r"\d{1,5}", str(x)): raise ValueError(f"{t} can't be {x}")
+    f = P / "prog" / v["file"]
+    f.parent.mkdir(exist_ok=True); f.write_bytes(code.replace(b"\r\n", b"\n"))
+    if v["gives"] == "list":
+        d = subprocess.run([sys.executable, str(f), *map(str, inputs), str(P / "files")], capture_output=True, timeout=1500)
+        note("run", f"{program} {' '.join(map(str, inputs))}", d.stdout)
+        if d.returncode: return "it stopped: " + d.stderr.decode("utf-8", "replace")[-500:]
+        KEEP.mkdir(parents=True, exist_ok=True)
+        g = KEEP / f"{sha(d.stdout)[:16]}.csv"
+        g.write_bytes(d.stdout)
+        return f"saved as {g.name}: {shape(d.stdout)}. {d.stderr.decode('utf-8', 'replace').strip()[-300:]}"
+    source = f"data/originals/{inputs[0]}"
+    said = organum("record", "--run", f"{PYTHON} prog/{v['file']} {source} files", "--name", name, "--about", about or v["about"], "--unseen", *[x for k, x in v.get("types", {}).items() for x in ("--type", f"{k}={x}")])
+    b = (P / "data" / f"{name}.csv").read_bytes() if (P / "data" / f"{name}.csv").exists() else b""
+    note("run", f"{program} {inputs[0]} as {name}", b)
+    return entered(name, said, sha((KEEP / inputs[0]).read_bytes()))
+
+
+def record(file, name, about, columns, as_names, from_row=None, to_row=None):
+    """Enter chosen columns of a saved table, all its rows, as a record. A long table goes in as several records, by from_row and to_row. The rows stay hidden until the challenge is certified."""
+    if not re.fullmatch(r"[0-9a-f]{16}\.\w+", file) or not re.fullmatch(r"[a-z]\w{0,30}", name): raise ValueError("give the saved file's name, and a short name in small letters")
+    prog = P / "prog" / "columns.py"
+    prog.parent.mkdir(exist_ok=True)
+    prog.write_bytes((Path(__file__).parent / "columns.py").read_bytes())
+    pick = P / "prog" / f"{name}.json"
+    pick.write_text(json.dumps({"file": f"data/originals/{file}", "columns": columns, "names": as_names, **({"rows": [int(from_row or 1), int(to_row)]} if to_row else {})}, indent=1) + "\n", encoding="utf-8", newline="\n")
+    said = organum("record", "--run", f"{PYTHON} prog/columns.py prog/{name}.json data/originals/{file}", "--name", name, "--about", about, "--unseen")
+    b = (P / "data" / f"{name}.csv").read_bytes() if (P / "data" / f"{name}.csv").exists() else b""
+    note("record", f"{name}: {', '.join(columns)} of {file}" + (f", rows {from_row or 1} to {to_row}" if to_row else ""), b)
+    print_ = sha((KEEP / file).read_bytes())
+    return entered(name, said, print_)
+
+
+def quote(file, name, about, figures):
+    """Enter figures that a paper prints, as a record of what the paper says. Each figure: {"figure": a short name, "value": the number as printed, "page": the page of the file, "words": the paper's exact words around it}. Refused if the words don't stand on that page or don't hold the number."""
+    if not re.fullmatch(r"paper/[\w.-]+\.pdf", file) or not re.fullmatch(r"[a-z]\w{0,30}", name): raise ValueError("give a file such as paper/paper.pdf, and a short name that begins with a small letter")
+    if (P / "data" / f"{name}.csv").exists(): raise ValueError(f"{name} exists already")
+    from pypdf import PdfReader
+    b, plain = (P / file).read_bytes(), lambda t: re.sub(r"[\s\u00ad\u200b-]+", "", t)
+    pages = [plain(p.extract_text()) for p in PdfReader(io.BytesIO(b)).pages]
+    rows = []
+    for x in figures:
+        v, n, w = str(x["value"]), int(x["page"]), str(x["words"])
+        if not re.fullmatch(r"\d+(\.\d+)?", v) or not re.search(rf"(?<![\d.]){re.escape(v)}(?!\.?\d)", w): raise ValueError(f"{x['figure']}: the words don't hold the number {v} as a number of its own")
+        if not 1 <= n <= len(pages) or plain(w) not in pages[n - 1]: raise ValueError(f"{x['figure']}: these words don't stand on page {n}")
+        rows.append([x["figure"], v, f"page {n}", w])
+    o = io.StringIO(); c = csv.writer(o, lineterminator="\n"); c.writerow(["figure", "value", "found_in", "words"]); c.writerows(rows)
+    note("quote", f"{name}: " + "; ".join(f"{r[0]} = {r[1]}, {r[2]}" for r in rows), o.getvalue().encode())
+    (P / "data" / f"{name}.csv").write_text(o.getvalue(), encoding="utf-8", newline="\n")
+    said = organum("record", f"data/{name}.csv", "--name", name, "--about", about, "--from", "paper", "--detail", f"{file}, words compared with the page by a program", "--originals", file, "--ai", os.environ.get("DOOR_AI", "Claude"), "--unseen", "--type", "value=Rat", "--type", "figure=String")
+    if f"✓ {name} is a record" not in said: (P / "data" / f"{name}.csv").unlink(); return "not entered. " + said[-600:]
+    M = name[0].upper() + name[1:]
+    return f"entered as `{name}` : Record (List {M}Row), rows with figure : String, value : Rat, found_in : String, words : String. Import {NAME}.Data.{M}"
+
+
+def draft(module, text):
+    """Save a Lean file with definitions and challenges, and compile it. A table that is still hidden is empty while it compiles."""
+    if not re.fullmatch(r"[A-Z]\w{0,30}", module) or module in ("Data", "Answers", "Process", "Trace", "Claims"): raise ValueError("give a module name such as Challenge")
+    note("draft", module, text.encode())
+    if bad := rules(text): return "refused: " + "; ".join(bad)
+    (P / NAME / f"{module}.lean").write_text(text, encoding="utf-8", newline="\n")
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as d:
+        d = Path(d) / NAME
+        shutil.copytree(P, d, ignore=shutil.ignore_patterns("trace", "originals", "files", "*.csv", "build", "Answers"), symlinks=True)
+        for f in (d / NAME / "Data").glob("*.lean"):
+            t = f.read_text(encoding="utf-8")
+            if not kept_back(f.stem) or f.stem in ("Counts", "Trace"): continue
+            f.write_text(re.sub(r"(?s)\{ value :=.*?,\n    intake :=", "{ value := [],\n    intake :=", t), encoding="utf-8", newline="\n")
+        shutil.rmtree(d / ".lake" / "build", ignore_errors=True)
+        r = subprocess.run(["lake", "build", f"{NAME}.{module}"], cwd=d, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=600)
+        return "Lean accepts the text." if not r.returncode else (r.stdout + r.stderr)[-3000:]
+
+
+def rules(text):
+    out = []
+    bare = re.sub(r"(?s)/-.*?-/|--[^\n]*", " ", text)
+    for w in ("#", "elab", "macro", "syntax", "run_cmd", "run_tac", "initialize", "unsafe", "IO", "include_str", "open Lean", "import Lean", "native_decide", "axiom", "sorry", "implemented_by", "extern", "notation", "eval%", "by_elab", "set_option"):
+        if re.search(rf"(?<![\w']){re.escape(w)}" + ("" if w == "#" else r"(?![\w'])"), bare): out.append(f"`{w}` isn't allowed")
+    for m in re.findall(r"(?m)^\s*import\s+(\S+)", bare):
+        if not m.startswith(NAME + ".") and m != "Organum.Core": out.append(f"import {m} isn't allowed")
+    return out
+
+
+def answer(challenge, text):
+    """Hand in a proof for a certified challenge. Every try is written down."""
+    if challenge not in certified(): return "no person has certified this challenge yet"
+    note("answer", challenge, text.encode())
+    if bad := rules(text): return "refused: " + "; ".join(bad)
+    if any(".Data." in m and kept_back(m.rsplit(".", 1)[-1]) for m in behind(text)): return "refused: it imports a table that is still hidden"
+    with tempfile.TemporaryDirectory() as d:
+        f = Path(d) / f"Try{len(steps())}.lean"
+        f.write_text(text, encoding="utf-8")
+        said = organum("answer", challenge, str(f), "--ai", os.environ.get("DOOR_AI", "Claude"))
+    note("accepted" if "✓ accepted" in said else "refused", challenge, said.encode())
+    return said[-3000:]
+
+
+def read(file, start=0):
+    """Read a file of the project: a paper in the folder paper/, its Lean, the notes, or, once the challenge is certified, a table."""
+    f = (P / file).resolve()
+    if P not in f.parents or ".organum" in f.parts or "files" in f.parts or f.suffix not in (".lean", ".md", ".csv", ".json", ".toml", ".pdf", ".txt"): raise ValueError("only the project's own files can be read")
+    b = f.read_bytes()
+    if ("Data" in f.parts and kept_back(f.stem)) or ("data" in f.parts and kept_back(f.stem[:1].upper() + f.stem[1:])): return "hidden until a person certifies a challenge about it"
+    note("read", file, b)
+    t = readable(b)
+    return f"characters {start} to {min(len(t), start + 40000)} of {len(t)}\n{t[start:start + 40000]}"
+
+
+def notes(text):
+    """Write notes.md, for the person who certifies: the statements, what each needs, and what is missing."""
+    note("notes", "notes.md", text.encode())
+    (P / "notes.md").write_text(text, encoding="utf-8", newline="\n")
+    return "saved"
+
+
+DOORS = {"search": (search, {"words": "string"}), "open": (open_, {"address": "string", "start": "integer"}), "read": (read, {"file": "string", "start": "integer"}),
+         "record": (record, {"file": "string", "name": "string", "about": "string", "columns": "array", "as_names": "array", "from_row": "integer", "to_row": "integer"}),
+         "run": (run, {"program": "string", "name": "string", "inputs": "array", "about": "string"}),
+         "quote": (quote, {"file": "string", "name": "string", "about": "string", "figures": "list"}),
+         "draft": (draft, {"module": "string", "text": "string"}), "answer": (answer, {"challenge": "string", "text": "string"}), "notes": (notes, {"text": "string"})}
+
+
+def doors(): return {k: v for k, v in DOORS.items() if k != "run" or (P / "programs" / "programs.json").exists()}      # fixed programs are put there by the person
+
+
+def serve():
+    global CALL
+    sys.stdin.reconfigure(encoding="utf-8"); sys.stdout.reconfigure(encoding="utf-8", newline="\n")
+    for l in sys.stdin:
+        m = json.loads(l)
+        if "id" not in m: continue
+        q, r = m["method"], {}
+        if q == "initialize": r = {"protocolVersion": m["params"]["protocolVersion"], "capabilities": {"tools": {}}, "serverInfo": {"name": "door", "version": "0.1"}}
+        elif q == "tools/list":
+            r = {"tools": [{"name": n, "description": f.__doc__.strip(), "inputSchema": {"type": "object", "properties": {k: {"type": "array" if t == "list" else t, **({"items": {"type": "object" if t == "list" else "string"}} if t in ("array", "list") else {})} for k, t in a.items()},
+                 "required": [k for k in a if k not in ("start", "from_row", "to_row") and (n, k) != ("run", "about")]}} for n, (f, a) in doors().items()]}
+        elif q == "tools/call":
+            n, a = m["params"]["name"], m["params"].get("arguments") or {}
+            CALL = call_of(n, a)
+            try: said, bad = doors()[n][0](**a), False
+            except Exception as e: note("failed", n, repr(e).encode()); said, bad = f"{type(e).__name__}: {e}", True
+            if CALL: note("nothing", CALL, said.encode())      # refused before anything was looked at
+            r = {"content": [{"type": "text", "text": said}], "isError": bad}
+        print(json.dumps({"jsonrpc": "2.0", "id": m["id"], "result": r}), flush=True)
+
+
+def broken():
+    before = "start"
+    for i, e in enumerate(steps(), 1):
+        mark = e.pop("mark")
+        if e["n"] != i or e["before"] != before or sha(json.dumps(e, sort_keys=True).encode()) != mark: return i
+        before = mark
+
+
+def close():
+    """Make the trace a table for `organum record`."""
+    certified()
+    if n := broken(): return f"the trace is broken at step {n}"
+    with (P / "data" / "trace.csv").open("w", encoding="utf-8", newline="") as f:
+        w = csv.writer(f, lineterminator="\n"); w.writerow(["n", "door", "asked", "got", "before", "mark"])
+        for e in steps(): w.writerow([e["n"], e["door"], e["asked"].replace("\n", " "), e["got"][:16], e["before"][:16], e["mark"][:16]])
+    return f"{len(steps())} steps, last mark {steps()[-1]['mark'] if steps() else 'none'}"
+
+
+# --- what the hook does ----------------------------------------------------------------------------------------------
+
+CLOSED = "This project is closed: only Organum's own tools can be used here, so that everything looked at is written down"
+
+
+def gate(tool): return None if tool == VIEW or tool == "ToolSearch" or (tool.startswith(TOOLS) and tool[len(TOOLS):] in DOORS) else CLOSED
+
+
+def logs(transcript):
+    """Compares the trace with the log that Claude Code itself keeps. Gives (whether they agree, or None if that isn't known, and what to say).
+    The form of that log is Claude Code's own and can change, so whatever can't be read counts as not known."""
+    first = next(iter(steps()), None)
+    place, begun = Path(transcript).parent, datetime.datetime.fromisoformat(first["at"].replace("Z", "+00:00")).timestamp() if first else 0
+    if not first: return None, "nothing was used yet"
+    files = sorted(f for f in place.rglob("*.jsonl") if f.stat().st_mtime >= begun - 1)      # other sessions in this folder and sub-agents too
+    used, refused, typed, talked = {}, set(), 0, 0
+    try:
+        for f in files:
+            for l in f.read_text(encoding="utf-8").splitlines():
+                c = (json.loads(l).get("message") or {}).get("content") or []
+                if isinstance(c, str): typed += "<bash-input>" in c; continue
+                for b in c:
+                    if b["type"] == "tool_result":
+                        talked += 1
+                        why = b["content"] if isinstance(b.get("content"), str) else json.dumps(b.get("content"), ensure_ascii=False)
+                        if b.get("is_error") and (CLOSED in why or why.startswith("<tool_use_error>Error: No such tool available")): refused.add(b["tool_use_id"])
+                    if b["type"].endswith("tool_use"): used[b["id"]] = b["name"], b["input"]
+    except (ValueError, KeyError, TypeError, AttributeError, OSError) as e: return None, f"Claude Code's own log has a form that can't be read here ({type(e).__name__})"
+    if not used or not talked: return None, "no use of any tool was found in Claude Code's own log, so its form has probably changed"
+    done = [v for k, v in used.items() if k not in refused]
+    other = sorted({n for n, _ in done if gate(n)})
+    seen = Counter(call_of(n[len(TOOLS):], a) for n, a in done if n.startswith(TOOLS))
+    wrote = Counter(s["call"] for s in steps() if s.get("call"))
+    said = []
+    if other: said.append("Other tools were used: " + ", ".join(other) + ".")
+    if typed: said.append(f"{typed} command(s) were typed into the session with an exclamation mark, and Claude saw what they gave.")
+    if seen - wrote: said.append("In Claude Code's log but not in the trace: " + "; ".join(seen - wrote) + ".")
+    if wrote - seen: said.append("In the trace but not in Claude Code's log: " + "; ".join(wrote - seen) + ".")
+    if n := broken(): said.append(f"The trace is broken at step {n}.")
+    prints = {f.relative_to(place).as_posix(): sha(f.read_bytes()) for f in files}
+    (P / "trace" / "claude-code-log.json").write_text(json.dumps({"logs": prints, "doors": sum(seen.values()), "refused": len(refused), "other": other, "said": said}, indent=1) + "\n", encoding="utf-8", newline="\n")
+    return not said, " ".join(said) or f"Claude Code's own log lists the same {sum(seen.values())} uses of the doors and no other tool"
+
+
+def hook(event):
+    """The answer to one event of the plugin organum-closed."""
+    kind = event.get("hook_event_name")
+    if kind == "PreToolUse":
+        why = gate(event.get("tool_name", ""))
+        return {"hookSpecificOutput": {"hookEventName": kind, "permissionDecision": "deny" if why else "allow", "permissionDecisionReason": why or "one of Organum's own tools"}}
+    from .claude_code import project
+    if not (p := project(event["cwd"])): return {"systemMessage": "organum-closed: this isn't an Organum project, and every tool is switched off here"} if kind == "SessionStart" else {}
+    at(p.root)
+    if kind == "SessionStart":
+        mark = P / ".organum" / "closed"
+        mark.parent.mkdir(exist_ok=True); mark.write_text(event["session_id"], encoding="utf-8")
+        return {"systemMessage": f"{NAME} is closed: Claude can only use Organum's own tools, and each use is written down in trace/",
+                "hookSpecificOutput": {"hookEventName": kind, "additionalContext": f"{NAME} is a closed Organum project. Your only tools are those of the server door."}}
+    if kind == "Stop":
+        same, said = logs(event["transcript_path"])
+        if same is not True and steps(): return {"systemMessage": f"organum-closed: {said}"}
+    return {}
+
+
+def main(folder, what="serve"):
+    from .project import Project, find_lean
+    find_lean(); at(Project(Path(folder)).root)
+    if what == "serve": serve()
+    elif what == "close": print(close())
+    else: sys.exit("organum-mcp --closed FOLDER [close]")
