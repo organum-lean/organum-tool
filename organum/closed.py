@@ -170,7 +170,7 @@ def entered(name, said, source):
 def programs(): return json.loads((P / "programs" / "programs.json").read_text(encoding="utf-8"))
 
 
-def run(program, name, inputs, about=""):
+def run(program="", name="", inputs=(), about=""):
     """Run one of the fixed programs. `name` is the name for what it gives, `inputs` are what it takes, in order. Without a program: the list of them."""
     known = programs()
     if program not in known: return "\n".join(f"{k} (inputs: {', '.join(v['takes'])}; gives a {v['gives']}). {v['about']}" for k, v in known.items())
@@ -313,7 +313,7 @@ def serve():
         if q == "initialize": r = {"protocolVersion": m["params"]["protocolVersion"], "capabilities": {"tools": {}}, "serverInfo": {"name": "door", "version": "0.1"}}
         elif q == "tools/list":
             r = {"tools": [{"name": n, "description": f.__doc__.strip(), "inputSchema": {"type": "object", "properties": {k: {"type": "array" if t == "list" else t, **({"items": {"type": "object" if t == "list" else "string"}} if t in ("array", "list") else {})} for k, t in a.items()},
-                 "required": [k for k in a if k not in ("start", "from_row", "to_row") and (n, k) != ("run", "about")]}} for n, (f, a) in doors().items()]}
+                 "required": [k for k in a if k not in ("start", "from_row", "to_row") and n != "run"]}} for n, (f, a) in doors().items()]}
         elif q == "tools/call":
             n, a = m["params"]["name"], m["params"].get("arguments") or {}
             CALL = call_of(n, a)
