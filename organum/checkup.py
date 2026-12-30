@@ -7,6 +7,8 @@ import collections, csv, hashlib, html, io, json, re
 from . import records as rec
 from .project import Problem
 
+# A finding names rows and columns, never a value: somebody who may not see the data can read it
+
 FORM = 1            # of these checks. A record keeps what the form of its day found, so that a later one doesn't change it
 TABLES = (".csv", ".tsv", ".json", ".jsonl")
 HOW = ("Correct the file and run `organum record {0}` again. Or, if it is right as it is, say why, and the record will show it to its readers: "
@@ -85,8 +87,8 @@ def look(p, r):
         seen = [(i, x[j]) for i, x in enumerate(rows, first) if x[j] is not None]
         odd = [(i, v) for i, v in seen if rec.number(v) is None]
         if c not in r.get("types", {}) and odd and len(odd) * 2 < len(seen):
-            wrong.append(f"column {c} mixes numbers and text: {len(odd)} of {len(seen)} cells {'is' if len(odd) == 1 else 'are'} no number, such as {odd[0][1][:30]!r} in row {odd[0][0]}. " +
-                         ("If that stands for an unknown value, leave the cell empty. " if odd[0][1].lower() in UNKNOWN else "") + f"If the column is meant as text: --type \"{c}=String\"")
+            wrong.append(f"column {c} mixes numbers and text: {len(odd)} of {len(seen)} cells {'is' if len(odd) == 1 else 'are'} no number ({lines_of([i for i, _ in odd])}). " +
+                         ("If that stands for an unknown value, leave the cell empty. " if any(v.lower() in UNKNOWN for _, v in odd) else "") + f"If the column is meant as text: --type \"{c}=String\"")
     if len(wrong) == kinds: passed.append("no column mixes numbers and text")
     if garbled := [i for i, x in enumerate(rows, first) if any("\ufffd" in (v or "") for v in x)]: wrong.append(f"letters were lost in {lines_of(garbled)}")
     if n := sum(v is None for x in rows for v in x): passed.append(f"{many(n, 'empty cell')}, entered as unknown")
@@ -123,7 +125,7 @@ def look(p, r):
         else:
             at, there = columns.index("found_in") if "found_in" in columns else -1, set().union(*there)
             bad = [(i, v) for i, x in enumerate(rows, first) for j, v in enumerate(x) if j != at and v and (d := rec.number(v)) is not None and abs(d) not in there]
-            if bad: wrong.append(f"{many(len(bad), 'number')} that the AI wrote {'is' if len(bad) == 1 else 'are'} not in the original, such as {bad[0][1]} in row {bad[0][0]}")
+            if bad: wrong.append(f"{many(len(bad), 'number')} that the AI wrote {'is' if len(bad) == 1 else 'are'} not in the original ({lines_of(sorted({i for i, _ in bad}))})")
             else: passed.append("every number stands somewhere in the original")
             open_.append("whether each value stands in its right place")
     elif r.get("made_by"): open_.append("what the program that made the table does")
