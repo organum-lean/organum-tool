@@ -262,7 +262,7 @@ def rules(text):
 
 
 def answer(challenge, text):
-    """Hand in a proof for a certified challenge. Every try is written down."""
+    """Hand in a proof for a certified challenge: imports, then `theorem answer : NAME ... := by ...`. Leave out `namespace`: each answer gets one of its own. Every try is written down."""
     if challenge not in certified(): return "no person has certified this challenge yet"
     note("answer", challenge, text.encode())
     if bad := rules(text): return "refused: " + "; ".join(bad)
@@ -317,7 +317,10 @@ def serve():
         elif q == "tools/call":
             n, a = m["params"]["name"], m["params"].get("arguments") or {}
             CALL = call_of(n, a)
-            try: said, bad = doors()[n][0](**a), False
+            try:
+                takes = doors()[n][1] if n in doors() else {}
+                if wrong := [k for k in a if k not in takes]: raise ValueError(f"{n} takes {', '.join(takes) or 'nothing'}, and not {', '.join(wrong)}" if n in doors() else f"there is no tool {n} here")
+                said, bad = doors()[n][0](**a), False
             except Exception as e: note("failed", n, repr(e).encode()); said, bad = f"{type(e).__name__}: {e}", True
             if CALL: note("nothing", CALL, said.encode())      # refused before anything was looked at
             r = {"content": [{"type": "text", "text": said}], "isError": bad}
