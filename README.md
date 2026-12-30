@@ -57,7 +57,7 @@ You see every row before it is entered, the original is kept, and the record say
 ## With Claude Code
 
 ```
-/plugin install organum --marketplace organum-lean/organum-tool
+/plugin install organum --marketplace organum-lean/claude-connector
 ```
 
 Ask for something in plain words, certify the Lean with `/organum:certify`, and the check runs by itself. [More](GUIDE.md#use-it-with-claude-code).
