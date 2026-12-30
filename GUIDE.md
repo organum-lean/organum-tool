@@ -829,12 +829,14 @@ Organum is the memory and the check. Whoever does the reasoning, an AI or a pers
  readers, commands, answers put to use
 ```
 
-In [Claude Code](https://code.claude.com/docs), in the terminal or in VS Code, a connector puts all this in the conversation.
+In [Claude Code](https://code.claude.com/docs), in the terminal or in VS Code, a connector puts all this in the conversation. It has [a repository of its own](https://github.com/organum-lean/claude-connector).
 Install the tool first, as above, then type:
 
 ```
-/plugin install organum --marketplace organum-lean/organum-tool
+/plugin install organum --marketplace organum-lean/claude-connector
 ```
+
+If the tool and the connector no longer fit together, Claude Code says which of the two to update.
 
 **What the reasoner can do:**
 

@@ -1,4 +1,4 @@
-"""The connector to Claude Code, called by the files in connectors/claude-code/. Claude Code sends one event as JSON; the answer is JSON too.
+"""The connector to Claude Code, called by the files in https://github.com/organum-lean/claude-connector. Claude Code sends one event as JSON; the answer is JSON too.
 
   UserPromptExpansion  the person typed /organum:certify. The challenge is shown to them, and once they type `yes` it is
                        kept. The command is always stopped here, so Claude takes no part in it.
@@ -11,6 +11,7 @@ This keeps an AI from certifying by mistake or by habit. It is no lock: a progra
 import contextlib, io, json, os, re, sys, time
 from pathlib import Path
 
+SPEAKS = (1,)       # the versions of what the connector sends that this tool understands; raise it there too when it changes
 LONGEST = 9000      # characters: Claude Code may cut a longer message, and a person must see all they certify
 LATE = 3600         # seconds after which a challenge is shown again before it is certified
 
@@ -143,12 +144,22 @@ def checked(event):
             "\n\nFix it. If it can't be fixed now, or the person left it unfinished on purpose, say so plainly and stop. Never weaken a challenge to make it pass."}
 
 
-def answer(event):
+def apart(version):
+    """What to update if the connector and this tool don't understand each other, or None."""
+    if version in SPEAKS: return None
+    what = "the organum tool is older than its connector. Run the line that installed it again" if version > max(SPEAKS) else \
+           "the connector is older than the organum tool. Update it in a terminal: claude plugin update organum@organum"
+    return f"These two don't fit together: {what}. Until then nothing is certified, entered or checked here."
+
+
+def answer(event, version=1):
     from .project import Problem, find_lean
     kind = event.get("hook_event_name")
     if kind == "PreToolUse":
         r = refused(event)
         return {"hookSpecificOutput": {"hookEventName": kind, "permissionDecision": r[0], "permissionDecisionReason": r[1]}} if r else {}
+    if old := apart(version):
+        return {"decision": "block", "reason": f"✗ {old}"} if kind == "UserPromptExpansion" else {"systemMessage": f"organum: {old}"} if kind == "SessionStart" else {}
     find_lean()
     if kind == "UserPromptExpansion":
         do = {"organum:certify": certify, "organum:record": enter}.get(event.get("command_name"))
@@ -172,4 +183,5 @@ def answer(event):
 def main():
     sys.stdin.reconfigure(encoding="utf-8")
     sys.stdout.reconfigure(encoding="utf-8")
-    print(json.dumps(answer(json.load(sys.stdin))))
+    version = sys.argv[sys.argv.index("--connector") + 1] if "--connector" in sys.argv[:-1] else "1"
+    print(json.dumps(answer(json.load(sys.stdin), int(version))))
