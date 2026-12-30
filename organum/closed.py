@@ -91,9 +91,9 @@ def behind(text):
     return seen
 
 
-def organum(*a, cwd=P):
+def organum(*a):
     env = {**os.environ, "PATH": str(Path(sys.executable).parent) + os.pathsep + os.environ["PATH"]}
-    r = subprocess.run([sys.executable, "-c", "from organum.cli import main; main()", *a], cwd=cwd, env=env, capture_output=True, text=True, encoding="utf-8", errors="replace", stdin=subprocess.DEVNULL, timeout=1500)
+    r = subprocess.run([sys.executable, "-c", "from organum.cli import main; main()", *a], cwd=P, env=env, capture_output=True, text=True, encoding="utf-8", errors="replace", stdin=subprocess.DEVNULL, timeout=1500)
     return (r.stdout + r.stderr).strip()
 
 

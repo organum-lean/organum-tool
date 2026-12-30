@@ -867,6 +867,28 @@ certify for you or to write in `challenges/`. If it certifies as an AI, you are 
 This stops an AI that follows its instructions or makes a mistake. It isn't a lock: a program that runs under your account can do what you can.
 Look at the commit when it matters, and don't give an AI you don't trust an unrestricted terminal.
 
+### A closed project
+
+Sometimes readers must know everything the AI looked at, for example when it checks somebody's claim and must not pick the question after seeing the values. For that there is a second
+plugin, switched on in one project only. In a terminal, in the project's folder:
+
+```
+uv tool install --force --python 3.13 "organum[closed] @ git+https://github.com/organum-lean/organum-tool"
+claude plugin marketplace add organum-lean/claude-connector
+claude plugin install organum@organum --scope project
+claude plugin install organum-closed@organum --scope project
+```
+
+* **Claude has only Organum's own tools there:** search for papers, open a page, read, enter a table, quote a paper's figures, draft a challenge, answer it, and write notes. The terminal, files, other agents and other
+  apps' tools are refused. If `organum` is missing, everything is refused.
+* **Each use is written down** in `trace/`, and each entry carries the fingerprint of the one before. `organum-mcp --closed . close` makes a table of it that you can record.
+* **The rows of a table stay hidden** from Claude until you certify a challenge about it. Before that it sees the columns and the number of rows.
+* **Claude Code's own log is compared** with the trace each time Claude finishes, and you are told if they differ.
+
+Start with `/organum-closed:ask` and the claim. You certify with `/organum:certify`, as always. Programs that Claude may run can be fixed in advance in the project's folder `programs/`.
+
+**What it can't do:** you can switch the plugin off, though Claude Code's log then says so. And nobody can see what a model remembers from its training: it may know the data already.
+
 ## Use it with any other AI app
 
 Many AI apps can use outside tools through MCP, an open way of connecting them. Organum speaks it too. Install the tool with that part added:

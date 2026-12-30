@@ -637,6 +637,37 @@ theorem three : two = 3 := by decide +kernel
         expect("without Claude", (sum(r["num_turns"] for r in results), ""), 0)
 
 with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as d:
+    # a closed project: Claude has only Organum's own tools, and each use is written down. claude-connector tries it in the real Claude Code
+    tool("new", "Ponds", "--submitter", ANN, "--called", "tester", cwd=d)
+    P = Path(d) / "Ponds"
+    tool("withdraw", "--example", cwd=P)
+    kept = P / "data/originals"; kept.mkdir(parents=True, exist_ok=True)
+    good, uneven = (kept / f"{c * 16}.csv" for c in "ab")
+    good.write_text("pond,frogs\nMarshwood,41\nsouth,42\n", encoding="utf-8", newline="\n"); uneven.write_text("pond,frogs\nMarshwood,41,9\n", encoding="utf-8", newline="\n")
+    def doors(*asks):
+        lines = "".join(json.dumps({"id": i, "method": "tools/call", "params": {"name": n, "arguments": a}}) + "\n" for i, (n, a) in enumerate(asks))
+        out = subprocess.run([sys.executable, "-c", "from organum.connect_mcp import main; main()", "--closed", str(P)], input=lines, capture_output=True, text=True, encoding="utf-8")
+        return out.returncode, "\n".join(json.loads(l)["result"]["content"][0]["text"] for l in out.stdout.splitlines()) + out.stderr
+    def hook(kind, **more):
+        out = subprocess.run([sys.executable, "-c", "from organum.claude_code import main; main()", "--connector", "2"], input=json.dumps({"hook_event_name": kind, "session_id": "c", "cwd": str(P), **more}), capture_output=True, text=True, encoding="utf-8")
+        return out.returncode, out.stdout + out.stderr
+    asked = {"about": "one visit", "columns": ["pond", "frogs"], "as_names": ["pond", "frogs"]}
+    expect("a door enters a table and shows no values", doors(("record", {"file": good.name, "name": "visits", **asked})), 0, "entered as `visits`", "2 rows, columns: pond, frogs", never=("Marshwood",))
+    expect("nor when it is asked for them", doors(("read", {"file": "data/visits.csv"}), ("read", {"file": "Ponds/Data/Visits.lean"})), 0, "hidden until", never=("Marshwood",))
+    expect("a table with uneven rows stays out", doors(("record", {"file": uneven.name, "name": "odd", **asked})), 0, "not entered", never=("Marshwood",))
+    expect("nothing outside the project", doors(("read", {"file": "../../../etc/passwd.txt"})), 0, "only the project's own files")
+    expect("a door that isn't there", doors(("run", {})), 0, "KeyError")
+    expect("only Organum's own tools", hook("PreToolUse", tool_name="Bash"), 0, '"deny"', "is closed")
+    expect("not one with a similar name", hook("PreToolUse", tool_name="mcp__organum-closed_door__read"), 0, '"deny"')
+    expect("those are let through", hook("PreToolUse", tool_name="mcp__plugin_organum-closed_door__read"), 0, '"allow"')
+    trace = P / "trace/trace.jsonl"
+    expect("each use is written down", (0, trace.read_text(encoding="utf-8")), 0, "record: visits", "read: data/visits.csv", "run: ")
+    log = Path(d) / "log" / "c.jsonl"; log.parent.mkdir(); log.write_text(json.dumps({"message": {"content": [{"type": "tool_use", "id": "a", "name": "Bash", "input": {}}, {"type": "tool_result", "tool_use_id": "a"}]}}) + "\n", encoding="utf-8")
+    expect("another log than the trace is told", hook("Stop", transcript_path=str(log)), 0, "Other tools were used: Bash", "In the trace but not in")
+    edit(trace, "visits", "other")
+    expect("and a changed trace", hook("Stop", transcript_path=str(log)), 0, "broken at step")
+
+with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as d:
     # an answer put to use
     tool("new", "Ponds", "--submitter", ANN, "--called", "tester", cwd=d)
     P, D = Path(d) / "Ponds", Path(d)
