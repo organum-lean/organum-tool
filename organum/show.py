@@ -1,15 +1,16 @@
-"""One statement as a reader should see it, wherever it is drawn. What each state means, and its words, are Lean's (core/Shown.lean);
+"""One statement as a reader should see it, wherever it is drawn. What each state means, and its words, are Lean's (Organum/PlatformShown.lean);
 this only finds the facts. A connector draws `lines` and decides nothing.
 
 An AI links a sentence to its statement with `[sentence](organum:NAME)`. The link counts only once `linked` has checked it."""
 import json, re
 
-from . import challenges as chal
+from . import challenges as chal, trust
 from .platform import Log, files_hash
-from .project import Problem
+from .project import Problem, short
 
 LINK = re.compile(r"\[((?:[^\[\]]|\[[^\[\]]*\])*)\]\(organum:([^\s()]*)\)")
 CODE = re.compile(r"(```.*?(?:```|\Z)|~~~.*?(?:~~~|\Z)|`[^`\n]*`)", re.S)
+OTHERS = re.compile(r"\b[A-Z]\w*_[0-9a-f]{32}\.\w+(?:\.\w+)*")      # a name in what other people published
 ADDRESS = "https://organum.invalid/"          # a name nobody can own; a connector catches the press
 
 
@@ -40,10 +41,11 @@ def unchanged(p, c):
 def views(p, names):
     last, after, current = facts(p)
     claims, records = {c["name"]: c for c in last["claims"]}, {r["name"]: r for r in last["records"]}
+    words = {w["name"]: w for w in [*last["words"], *last.get("others", [])]}
     asks = {c["name"]: c for c in last["challenges"]}
     answers = {n: c for c in asks.values() for n in c["answers"]}
     ids = {**{n: r["id"] for n, r in records.items()}, **after.get("records", {})}
-    retracted, kept = set(Log(p).ask()["retracted"]), chal.saved(p)
+    retracted, kept = {*Log(p).ask()["retracted"], *last.get("fallen", {})}, chal.saved(p)
     found, certified = [], []
 
     def fact(n):
@@ -51,27 +53,28 @@ def views(p, names):
         rests = (now or c or {"records": []})["records"]
         q = answers.get(n)
         found.append({"verdict": "absent" if not c or after and not now else now["verdict"] if now else "proved", "current": current,
-                      "records": [ids[r] for r in rests if r in ids], "score": bool(q and not q["records"] and rests), "typed": bool(c and not rests and (c["typed"] or q))})
+                      "records": [ids[r] for r in rests if r in ids], "score": bool(q and not q["records"] and rests), "typed": bool(c and not rests and (c["typed"] or q)), "ran": any(records.get(r, {}).get("ran") for r in rests)})
         return len(found) - 1
 
     out = []
     for name in names:
-        full = pick({*claims, *records, *asks}, name)
+        full = pick({*claims, *records, *asks}, name) or pick(words, name)
         q = asks.get(full) or answers.get(full)
-        v = {"name": chal.brief(full) if full else name, "kind": "record" if full in records else "challenge" if full in asks else "claim", "q": q, "full": full}
+        v = {"name": chal.brief(full) if full else name, "kind": "record" if full in records else "challenge" if full in asks else "word" if full in words else "claim", "q": q, "full": full, "current": current}
         if v["kind"] == "claim": v["own"] = fact(full)
         if v["kind"] == "challenge": v["answers"] = [(n, fact(n)) for n in q["answers"]]
         if q:
             c = kept.get(q["name"])
             certified.append([c["ai"] if c else None, bool(c) and q["same"] and (p.last_check.is_file() and current or unchanged(p, c))]); v["asked"] = len(certified) - 1
         v["rests"] = [full] if full in records else (after.get("claims", {}).get(full) or claims.get(full) or q or {"records": []})["records"]
-        v["also"] = [(n, fact(n)) for n, c in claims.items() if set(c["records"]) & set(v["rests"]) and n != full and n not in (q or {}).get("answers", [])]
+        v["by"], v["word"] = last.get("authors", {}), words.get(full)
+        v["also"] = [] if v["kind"] == "word" else [(n, fact(n)) for n, c in claims.items() if set(c["records"]) & set(v["rests"]) and n != full and n not in (q or {}).get("answers", [])]
         out.append(v)
-    told, asked = Log(p).told(found, certified)
-    return [drawn(p, v, told, asked, claims, records, ids, after, retracted, kept) for v in out]
+    told, asked = Log(p).told(found, certified, last.get("fallen", {}))
+    return [drawn(p, v, told, asked, claims, records, ids, after, retracted, kept, last) for v in out]
 
 
-def drawn(p, v, told, asked, claims, records, ids, after, retracted, kept):
+def drawn(p, v, told, asked, claims, records, ids, after, retracted, kept, last):
     """The view as lines to draw: [mark, text, whether it is a doubt]. The title is always `Organum`."""
     state = told[v["own"]] if "own" in v else None
     lines, more = [], after.get("claims", {})
@@ -84,12 +87,21 @@ def drawn(p, v, told, asked, claims, records, ids, after, retracted, kept):
     out = {"title": "Organum", "name": v["name"], "kind": v["kind"], "found": bool(v["full"]), "holds": bool(state and state[2]), "state": state[0] if state else "missing" if not v["full"] else v["kind"],
            "words": state[1] if state else "", "says": "", "lean": says(v["full"]), "lines": lines}
     if not v["full"]:
-        out["words"] = told[v["own"]][1]; lines.append(["!", out["words"], True]); return out
+        out["words"] = told[v["own"]][1]; lines.append(["!", out["words"], True])
+        if not v["current"]: lines.append(["", "The last check is older than your newest changes. Run `organum check`, then look again", False])
+        return out
+    if v["kind"] == "word":
+        out["says"], out["lean"] = v["word"]["doc"], v["word"]["lean"]
+        lines += [["▪", f"A definition by {v['by'][v['full']]}", False]] if v["full"] in v["by"] else []
+        lines += [["", l, False] for l in ["In Lean:", *("  " + l for l in out["lean"].splitlines())] if out["lean"]]
+        lines += [["#", "Used by", False]] + [["▪", chal.brief(n).removeprefix(p.name + "."), False] for n, c in [*claims.items(), *((c["name"], c) for c in last["challenges"])] if v["full"] in c.get("words", []) and n != v["full"]]
+        return {**out, "state": "word"} if lines[-1][0] != "#" else {**out, "lines": lines[:-1], "state": "word"}
     q = v["q"]
     out["says"] = q["says"] if q else records[v["full"]]["doc"] if v["kind"] == "record" else claims[v["full"]]["doc"]
     if q:
         a, c = asked[v["asked"]], kept.get(q["name"])
         lines.append(["✓" if a[2] else "!", a[1] + (f": {chal.certifier(c).removeprefix('certified by an AI, not a person: ').removeprefix('certified by ')}" if c else ""), not a[2]])
+        if c and (x := c.get("explained")): lines.append(["", f"Before that, {x['by']} put its Lean in plain words, which can be wrong: {' '.join(x['says'].split())}", False])
     if state: claim(v["full"], state, "") if not state[2] else lines.append(["✓", f"{state[1]}: {says(v['full'])}", False])
     for n, i in v.get("answers", []):
         lines.append([mark(told[i]), f"{told[i][1]}: {says(n)}", not told[i][2]])
@@ -99,10 +111,15 @@ def drawn(p, v, told, asked, claims, records, ids, after, retracted, kept):
         doc = records.get(r, {}).get("doc", "")
         bad = ids.get(r) in retracted
         fixed = r in after.get("corrected", [])
-        lines.append(["!" if bad or fixed else "▪", r.rsplit(".", 1)[-1] + (", retracted" if bad else ", corrected" if fixed else ""), bad or fixed])
+        lines.append(["!" if bad or fixed else "▪", short(r) + ((", no longer stands" if r in last.get("fallen", {}) else ", retracted") if bad else ", corrected" if fixed else ""), bad or fixed])
+        if r in last.get("looked", {}): lines.append(["", last["looked"][r][0].upper() + last["looked"][r][1:], False])
+        if r in last.get("gone", {}): lines.append(["", f"Its source is gone: {last['gone'][r]}. The copy here is signed", False])
         if doc and v["kind"] != "record": lines.append(["", doc, False])
         seen = records.get(r, {}).get("compared") if not fixed else ""
         lines.append(["", f"Compared with its source: {seen}" if seen else "Not yet compared with its source", not seen])
+    uses = [n for n in dict.fromkeys([*(q or {}).get("words", []), *claims.get(v["full"], {}).get("words", []), *("Organum." + n for n in OTHERS.findall(claims.get(v["full"], {}).get("says", "")))]) if n != v["full"]]
+    if v["full"] in v["by"]: lines.append(["#", f"By {v['by'][v['full']]}", False])
+    if by := trust.grouped(v["by"], uses): lines += [["#", "Definitions it uses", False], *(["▪", l, False] for l in by)]
     if v["also"]:
         lines.append(["#", f"Also resting on {', '.join(r.rsplit('.', 1)[-1] for r in v['rests'])}", False])
         for n, i in v["also"][:12]: claim(n, told[i], chal.brief(n).removeprefix(p.name + ".") + ": ")

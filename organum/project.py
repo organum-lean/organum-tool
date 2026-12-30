@@ -1,11 +1,16 @@
 """The local project: its settings (organum.toml), its Lean files, and what Lean says they declare."""
-import json, os, re, shutil, subprocess, tomllib
+import atexit, functools, json, os, re, shutil, subprocess, sys, tempfile, time, tomllib
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 
 
-OWN = {"new", "record", "retract", "remove", "check", "log", "push", "claims", "freeze", "page", "certify", "answer", "compare", "find", "show", "enter", "ai", "who"}      # commands no plugin can replace
+# The words that had another name before Dec 27, 2026, and what to type now
+OLD = {"enter": "`organum record NAME` looks at what waits", "compare": "`organum record NAME --compared`", "retract": "`organum withdraw NAME --wrong \"why\"`",
+       "remove": "`organum withdraw NAME` for a record of yours, `organum use --stop OWNER/PROJECT` for somebody else's work", "claims": "`organum show claims`", "page": "`organum show page`",
+       "log": "`organum show log`", "who": "`organum show me`, and `organum set name` or `organum set key FILE` to use yours on another computer", "ai": "`organum set ai NAME`, and `organum show me` lists yours",
+       "push": "`organum publish` publishes in a repository of your own. Organum's shared library isn't open yet"}
+OWN = {"new", "open", "record", "ask", "certify", "answer", "find", "show", "check", "publish", "use", "withdraw", "set", "freeze", *OLD}      # commands no plugin can replace
 
 
 class Problem(Exception):
@@ -26,9 +31,13 @@ class Project:
         self.name = t.get("name", "")
         if not re.fullmatch(r"[A-Z]\w*", self.name):
             raise Problem("organum.toml: `name` must be a capitalised word, such as \"Ponds\"")
-        self.submitter = t.get("submitter", "")         # the tag every record carries, such as 4827105936
+        if self.name == "Used": raise Problem("organum.toml: `Used` is the folder for other people's work. Give the project another name")
+        self.submitter = t.get("submitter", "")         # the tag every record carries, the fingerprint of their first key, see keys.py
         self.who = t.get("called") or self.submitter    # the name people read; it proves nothing
         self.known = {**t.get("people", {}), self.submitter: self.who} if self.who != self.submitter else dict(t.get("people", {}))      # names for tags, for reading
+        try: self.known = {n: x["called"] for n, x in json.loads((self.root / "used" / "packages.json").read_text(encoding="utf-8"))["people"].items()} | self.known
+        except (OSError, ValueError, KeyError): pass
+        self.opened = t.get("opened", "")               # the tag of whoever wrote it first, in a copy that `organum open` made
         self.lean = t.get("lean", [self.name])          # the project's Lean libraries
         self.software = t.get("software", [])           # Python files that use `follows`
         self.records = t.get("records", [])
@@ -41,6 +50,13 @@ class Project:
         self.paper = t.get("paper", {})                 # its text and sentences, see sentences.py
         self.before = t.get("before", {})               # answers put to use, see before.py
         if not isinstance(self.before, dict) or set(self.before) - {"certify"}: raise Problem("organum.toml: the only moment under [before] is `certify`")
+        self.explain = t.get("explain", {})             # who explains a challenge before it is certified, see explain.py
+        if not isinstance(self.explain, dict) or set(self.explain) - {"run"}: raise Problem("organum.toml: [explain] takes `run`, a program that reads the question and prints the explanation")
+        self.needs = t.get("needs", {})                 # programs that get data an AI asks for, see drafting.py
+        if not isinstance(self.needs, dict) or any(not re.fullmatch(r"[a-z]\w*", n, re.ASCII) or not isinstance(x, dict) or set(x) - {"run", "about", "asks", "with"} or not {"run", "about", "asks"} <= set(x) or not all(isinstance(v, str) and v.strip() for v in x.values()) for n, x in self.needs.items()):
+            raise Problem('organum.toml: each program under [needs] has a name and says what it runs, what one row is and what it must be told: papers = { run = "python tools/papers.py", about = "one paper", asks = "a topic, in a few words" }')
+        self.mathlib = t.get("mathlib", False)          # see base.py
+        if not isinstance(self.mathlib, bool): raise Problem("organum.toml: `mathlib` is true or false")
         self.last_check = self.root / ".organum" / "check.json"
 
     def modules(self):
@@ -52,6 +68,10 @@ class Project:
             for f in sorted((self.root / lib).rglob("*.lean")):
                 out[".".join(f.relative_to(self.root).with_suffix("").parts)] = f
         return out
+
+    def all_modules(self):
+        """The project's modules, and those that `organum use` took in."""
+        return [*self.modules(), *(f"Used.{f.stem}" for f in sorted((self.root / "used").glob("*.zip")))]
 
     def paper_files(self):
         """The paper's text and the list of its sentences."""
@@ -83,6 +103,12 @@ class Project:
         return f"{self.who.lower()}/{self.name.lower()}/{declaration.removeprefix('Organum.').removeprefix(self.name + '.')}"
 
 
+def short(name):
+    """The last part of a declaration's name, and whose it is if it was published by somebody else."""
+    m = re.match(r"Organum\.(\w+)_([0-9a-f]{32})\.", name)
+    return name.rsplit(".", 1)[-1] + (f" ({m[1]}, by {m[2]})" if m else "")
+
+
 def find_lean():
     """Lean's installer puts it here; a terminal opened before that does not know."""
     if not shutil.which("lake"):
@@ -95,6 +121,43 @@ def run(cmd, cwd, **kw):
         return subprocess.run(cmd, cwd=cwd, capture_output=True, text=True, encoding="utf-8", **kw)
     except FileNotFoundError:
         raise Problem(f"`{cmd[0]}` not found. " + ("Install Lean: https://lean-lang.org/install/" if cmd[0] == "lake" else ""))
+
+
+class Stopped(Problem): """It took more than it may."""
+
+
+def watched(cmd, cwd, env, seconds, memory):
+    """Run it, and stop it when it takes longer than so many seconds or more than so many MB of memory."""
+    it = subprocess.Popen(cmd, cwd=cwd, env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, encoding="utf-8", errors="replace")
+    end, wait = time.monotonic() + seconds, 0.2
+    try:
+        while True:
+            try: out, err = it.communicate(timeout=wait); return subprocess.CompletedProcess(cmd, it.returncode, out, err)
+            except subprocess.TimeoutExpired: wait = min(2, wait * 1.5)
+            if time.monotonic() > end: raise Stopped(f"it was stopped after {seconds // 60} minutes")
+            if takes(it.pid) > memory: raise Stopped(f"it was stopped when it took more than {memory >> 10} GB of memory")
+    finally:
+        if it.poll() is None: it.kill(); it.communicate()
+
+
+def takes(pid):
+    """The memory, in MB, that this program and those it started hold now. Lean limits its own only while it reads a file."""
+    if sys.platform == "win32":
+        said = subprocess.run(["tasklist", "/FI", f"PID eq {pid}", "/FO", "CSV", "/NH"], capture_output=True, text=True, errors="replace").stdout
+        return int("0" + re.sub(r"\D", "", said.strip().rsplit('","', 1)[-1])) >> 10
+    rows = [tuple(map(int, l.split())) for l in subprocess.run(["ps", "-A", "-o", "pid=,ppid=,rss="], capture_output=True, text=True).stdout.splitlines()]
+    ours = {pid}
+    while more := {a for a, b, _ in rows if b in ours} - ours: ours |= more
+    return sum(kb for a, _, kb in rows if a in ours) >> 10
+
+
+@functools.lru_cache(maxsize=None)
+def script(name):
+    """One of the Lean scripts beside this file that follow Behind.lean, with that in front, as one file for as long as this command runs."""
+    d = Path(tempfile.mkdtemp())
+    atexit.register(shutil.rmtree, d, ignore_errors=True)
+    write(d / f"{name}.lean", "\n".join((HERE / f"{n}.lean").read_text(encoding="utf-8") for n in ("Behind", name)))
+    return d / f"{name}.lean"
 
 
 def build(cwd, explain=None, instead=None):

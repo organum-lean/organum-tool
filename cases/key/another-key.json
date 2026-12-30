@@ -1,0 +1,24 @@
+{
+ "about": "another key under the same tag",
+ "kind": "key",
+ "given": {
+  "known": [
+   {
+    "key": "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIHEys457PbKEeqLR2mXmBfTmhdYtYEBxL6JCEMOMGOA8",
+    "spare": "",
+    "since": "2026-12-01T00:00:00Z"
+   }
+  ],
+  "offered": [
+   {
+    "key": "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIIQnxl6mBALTq3+aU8jpmREinieN10/sz43vInWfZwaw",
+    "spare": "",
+    "since": "2026-12-01T00:00:00Z"
+   }
+  ],
+  "time": "2026-12-09T00:00:00Z"
+ },
+ "expect": {
+  "verdict": "refuse"
+ }
+}

@@ -1,6 +1,21 @@
 # Using organum
 
-Install it, add things, check them, push once at the end. Everything happens on your own machine.
+Install it, add things, check them, publish when you want to. Everything happens on your own machine until then.
+
+Every command is a verb, and then a thing: a file, a name in your project, or somebody else's work as `owner/project`.
+
+| You want to | You type |
+| --- | --- |
+| start, or try somebody's published project | `organum new NAME`, `organum open OWNER/PROJECT` |
+| enter data after you saw it | `organum record WHAT` |
+| say what you want, say that the Lean asks for it, and check an answer | `organum ask "WISH"`, `organum certify NAME`, `organum answer NAME FILE` |
+| see what is known, and what one statement rests on | `organum find WORDS`, `organum show NAME` |
+| check everything again | `organum check` |
+| share your work, and build on somebody else's | `organum publish`, `organum use OWNER/PROJECT` |
+| take a record of yours back | `organum withdraw NAME` |
+| rarely: change your name, key or AI; save a paper's claim before its test | `organum set`, `organum freeze CLAIM` |
+
+An option means the same everywhere: `--ai NAME` says that this AI did it, `--no-ai` leaves out work that carries the AI tag, and `--unseen` says that nobody looked.
 
 ## Install
 
@@ -48,8 +63,8 @@ cd Ponds
 organum check
 ```
 
-The project's name is one capitalised word. Your own name is what people read beside your work; the first time, the tool also draws you a
-random number, which every record you enter carries ([why](#choose-whose-records-count)). The first run downloads Organum and compiles the platform's program, so it
+The project's name is one capitalised word. Your own name is what people read beside your work; the first time, the tool also makes you a
+key, whose fingerprint is your **tag**: every record you enter carries it ([why](#choose-whose-records-count)). The first run downloads Organum and compiles the platform's program, so it
 is slower than later ones.
 
 | File | What it is |
@@ -60,9 +75,9 @@ is slower than later ones.
 | `Ponds/Claims.lean` | your definitions and claims. Add more files beside it as you like |
 | `analysis.py` | software that follows a Lean definition |
 
-When you no longer need the example, run `organum remove --example`. It takes out the frogs and leaves everything you wrote yourself.
-`organum push` asks for this, so that the example never travels with your work. To take out a record of your own that you haven't published,
-delete what uses it, then run `organum remove NAME`. Your data file stays where it is.
+When you no longer need the example, run `organum withdraw --example`. It takes out the frogs and leaves everything you wrote yourself.
+`organum publish` asks for this, so that the example never travels with your work. To take out a record of your own that you haven't published,
+delete what uses it, then run `organum withdraw NAME`. Your data file stays where it is.
 
 Commands work from any folder inside the project.
 
@@ -79,7 +94,7 @@ They mean the same in the paper, in Organum and in the tool.
 | certified | the person who asks has read the Lean and says that it asks for what they want |
 | answer | something given for a challenge, with a proof that it meets it |
 | accepted | Lean's kernel checked that proof against the certified challenge |
-| retracted | somebody said that the record is wrong, and why. Nothing is deleted |
+| marked as wrong, or retracted | somebody said that the record is wrong, and why. Nothing is deleted |
 | entry | anything that goes into Organum: a definition, a record, a claim |
 
 ## Start from your claims
@@ -133,7 +148,7 @@ theorem can_fail : ¬ WetHelps [⟨"n", true, 1⟩, ⟨"n", false, 1⟩] := by d
 
 A claim that takes no results holds in general: a proof settles it, and it needs no test.
 
-`organum claims` shows them as a tree. The tool reads from Lean what each entry can't settle by itself: whether a claim
+`organum show claims` shows them as a tree. The tool reads from Lean what each entry can't settle by itself: whether a claim
 can fail, what answers it, and which steps up are proved. A step counts as proved when a theorem concludes the
 upper claim from the lower one, and anything else that theorem needs is shown as an assumption.
 
@@ -168,7 +183,7 @@ An observation may come from a program, an instrument, a person or a paper. Howe
 
 1. The tool brings it into the project's `data/` folder as a table, one row per observation, and **keeps the original** byte for byte.
 2. **You see it**: every row, where it came from, and the type of each column. Nothing is entered yet.
-3. You type `yes`, and it is a record. Or `no`, correct the table, and `organum enter NAME`.
+3. You type `yes`, and it is a record. Or `no`, correct the table, and `organum record NAME`.
 
 | What you have | What you type |
 | --- | --- |
@@ -187,7 +202,8 @@ organum record spring.csv --about "Frogs heard in spring, one row per visit" --f
 yourself, answer `frogs=Rat` instead of `yes`, or give `--type frogs=Rat`. The types are `Nat`, `Int`, `Rat`, `Bool` and `String`.
 
 **The record says how it came in.** If it was fetched, from where and on which day. If an AI read it, which AI. If nobody looked (`--unseen`,
-for scripts), that nobody did. The table can change later: `organum record` alone shows you what it is now and enters it again. What was fetched, and
+for scripts), that nobody did. What it can't say is listed under "Not known": which paper, whether an AI read it, where in the original
+a row stands, or how a program was run. The tool can't tell that an AI read something if nobody says so. The table can change later: `organum record` alone shows you what it is now and enters it again. What was fetched, and
 the original of what an AI read, can't change without the check failing.
 
 **If the source gives something that isn't a flat table,** such as JSON with lists inside, keep it as the original and name a program that makes the
@@ -195,12 +211,12 @@ table (`--made-by`, below), or have your AI read it with `--ask`.
 
 ### Connect your AI
 
-No AI is needed, and none is built in. If you want one to read papers and pictures for you, connect any AI in one of two ways:
+No AI is needed, and none is built in. If you want one to write challenges, try answers, read papers and pictures, or explain Lean to you, connect any AI in one of two ways:
 
 ```
-organum ai add mine --command "PROGRAM" --model "which AI it is"
-organum ai add mine --address https://.../chat/completions --model MODEL --key MY_AI_KEY
-organum ai try
+organum set ai mine --command "PROGRAM" --model "which AI it is"
+organum set ai mine --address https://.../chat/completions --model MODEL --key MY_AI_KEY
+organum set ai mine --try
 ```
 
 * **A command** on your computer. It gets the question on standard input and prints the answer. It runs in an empty folder that holds only the file
@@ -217,7 +233,27 @@ are entered, and the record names the AI that answered.
 
 **A subscription is not a key.** Providers have rules for using a plan you pay for from another program, and they change. Check your provider's before
 you connect a command that signs in with one. If your plan includes an assistant of its own, let that assistant use Organum
-instead, as with [Claude Code](#use-it-with-claude-code): it reads the paper, and hands over the table with `--originals smith2020.pdf --read-by "its name"`.
+instead, as with [Claude Code](#use-it-with-claude-code): it reads the paper, and hands over the table with `--originals smith2020.pdf --ai "its name"`.
+
+### What a program gives
+
+Some work is too slow for Lean or needs another language. Run it with the tool, and what it prints becomes a record, with everything somebody else needs to run it again:
+
+```
+organum record --run "python dice.py seed.txt" --name dice --about "a thousand rounds with two dice"
+organum record --run "./dice 1000" --with "C, gcc 14.2.0" --code dice.c --name dice --about "a thousand rounds with two dice"
+organum record dice --again
+```
+
+The program prints a table as CSV. The record keeps the command, the language and its version, a fingerprint of the program, of each file it read and of what it gave, who ran it, and when. Files that
+the command names are found by themselves; name others with `--inputs`. For Python the version is found too.
+
+**The tool can't see what a program reads.** So each such record says that it isn't known whether the program read files that nobody named. If
+the program's text speaks of files in your project that aren't named, the tool shows which. If the files came from another program,
+record that run too.
+
+**Lean doesn't check what the program did.** What you prove from the record is true of what the program gave, and the check, the page and `organum find` say so wherever something rests on such a run. `--again` runs it once more
+and says whether it still gives the same. The ordinary check doesn't run it, but it refuses a table that isn't the one the run gave.
 
 ### Tables made by a program, and comparing with the source
 
@@ -236,15 +272,15 @@ their bytes alone.
 looked, or checked a sample, keep that:
 
 ```
-organum compare spring --source "my notebook, May 3" --rows all
+organum record spring --compared --source "my notebook, May 3" --rows all
 ```
 
 The tool asks you to confirm, and keeps it in `compared/`. The check and the page then show who compared what. An AI
 gives its name with `--ai NAME`. When the record changes, the new version counts as not compared yet. This is
 optional: a record nobody compared works just the same, and the page says so.
 
-**Every row you enter becomes public if you push, and others may have copied it before it can be removed.** Leave out names and
-anything else that should stay private. The originals aren't part of a push, but they are part of your project's folder. If you put that folder in
+**Every row you enter becomes public if you publish, and others may have copied it before it can be removed.** Leave out names and
+anything else that should stay private. The originals aren't in the published file, but they are part of your project's folder. If you put that folder in
 a public repository, leave out papers you may not share (`.gitignore`); others then can't check those records against their originals.
 
 ## Add a claim
@@ -276,11 +312,22 @@ says so, with the value Lean gets.
 
 **Take figures from records, not from memory.** If a claim has figures or text typed in and names no record, the check
 lists it. That's fine for mathematics and made-up examples. A figure you measured or read somewhere belongs in a
-record, or nobody can see where it came from. The tool doesn't notice a typed figure in a claim that also names a record.
+record, or nobody can see where it came from. It doesn't list a figure written straight into a claim that also names a record.
+The check also names every definition of yours that a claim uses and that has figures or text written into it. A limit you chose is fine there. Data isn't: it belongs in a record, or nobody sees where it came from.
+The tool finds what is typed, but it can't know which figures are yours to choose and which describe the world. That is for you to say, and for whoever certifies.
 
 Claims about more than fixed data need an ordinary Lean proof.
 
 ## Ask for something, and check the answers
+
+Say what you want in your own words, and let [your AI](#connect-your-ai) put it into Lean:
+
+```
+organum ask "a pond where at least 4 frogs were heard at every visit"
+```
+
+You see the words, the Lean, and what the AI decided that you didn't say. It is a draft in `Ponds/Asked/`: change it, delete it, or certify it. The AI gets your
+wish and your project's Lean, without the rows of your data. You can also write it yourself, or have Claude Code do it.
 
 A **challenge** says exactly what you want, in Lean, with plain words above it. It names the records it is about:
 
@@ -297,10 +344,32 @@ def LivelyPond (pond : String) : Prop :=
 organum certify LivelyPond
 ```
 
-The tool shows the words, the Lean, every word of yours it is made of and the records, then asks you. It keeps your
+The tool shows the words, the Lean, every word of yours it is made of, the records, and the figures typed into it, then asks you. A limit you chose, such as the 4 above, is fine
+there. A figure that was measured or read somewhere belongs in a record: typed into a challenge, it would never show on the certificate.
+
+**To rule out figures without a record,** enter the data first, look at it, and write a challenge that names those records and leaves nothing to
+choose. Then every accepted answer is about those records, whatever else is typed into its proof. A challenge that asks for something to exist,
+or has a blank to fill, lets the answer bring figures of its own. `organum answer` and `organum check` show them, and can't refuse them.
+
+It keeps your
 answer in `challenges/LivelyPond.json`. Commit that file with the challenge. If the words or the Lean change later,
 `organum check` fails until you certify it again. Correcting a record doesn't undo it, since what you ask for stays the same;
 the check says that the data was corrected.
+
+**If you don't read Lean,** let an AI put it in plain words first. [Connect yours](#connect-your-ai) once, then:
+
+```
+organum certify LivelyPond --explain
+```
+
+It says what an answer must deliver and what the Lean leaves open. It gets the Lean without your words above it, so it can't just repeat what you hoped for. It can be wrong, so the text is marked as an
+AI's, the Lean stays beside it, and `challenges/LivelyPond.json` keeps which AI explained it and what it said. Readers see that too, also in what you publish, because your yes rests on it. In Claude Code you can simply ask Claude. To use a program of your own instead, name it in `organum.toml`.
+It reads the question and prints the explanation:
+
+```toml
+[explain]
+run = "python tools/explain.py"
+```
 
 **Anyone can answer it,** a person or an AI, with a small Lean file:
 
@@ -322,6 +391,19 @@ The file is compiled apart from your project. Then Lean's kernel says whether it
 it. An answer that is accepted becomes part of the project, and later work can use it. A refused one leaves
 nothing behind.
 
+**Let your AI try:** `organum answer LivelyPond`, without a file. It gets the challenge and your project with its data, has three tries, and sees why each was refused. What
+is accepted carries the AI's name. Every try, with the reason it was refused, stays in the folder `ai/`, so that others can see the work. Delete it if you don't want to share it.
+
+**It can say that data is missing.** Then it says in plain words what it needs, and nothing is made up. You enter that data and run the same command again. If your project has a program that can get such data, name it in `organum.toml`:
+
+```toml
+[needs]
+papers = { run = "python tools/papers.py", about = "one paper", asks = "a topic, in a few words" }
+```
+
+The AI is told what each program must be given (`asks`), and may ask for one. You see the exact command and say whether it runs. What it prints becomes a record of a program's run, once you have looked at it, and the
+AI tries again with it. In a terminal this goes on by itself; elsewhere the tool prints the command to type. Every request stays in `ai/`, with the tries.
+
 **A score is not a proof about new cases.** Some challenges can only be measured, such as "make at most 80 mistakes on 50
 new requests". Then the results are a record, and the challenge takes them as an input. An answer proves the score *on that record*:
 
@@ -332,6 +414,9 @@ theorem answer : Understands 80 tries.value := by unfold Understands; decide +ke
 The tool calls it **measured**, here, in the check and on the page. It is true of what was recorded, and it says
 nothing certain about other cases. Say in the record's description which method was tried, with its version, and how the
 cases were chosen. Lean can't check those. An answer whose data is typed in is marked as resting on no record.
+
+**Lean doesn't know what words mean.** An answer can bring text of its own, such as a policy whose sentences carry labels: "without severance, except where the law
+requires it" can be labelled as no severance, and Lean accepts it. The tool then says that you have to read the text. To rule it out, put the exact sentences you want in the challenge, and ask that anything else is named as an addition.
 
 **Only a person certifies.** The command wants somebody typing in a terminal. An AI that certifies gives its name with
 `--ai NAME`, and the check, the page and every answer then say that no person did. The tool can't tell when
@@ -352,12 +437,12 @@ same, so for your own files it makes no difference.
 
 ## Choose whose records count
 
-Nobody decides for everybody which records can be trusted. Every record carries the **tag** of who entered it, a number such as `4827105936`, and
+Nobody decides for everybody which records can be trusted. Every record carries the **tag** of who entered it, such as `4b27f05936c84d1ea2f09b8c5d317e60`, and
 you say in your challenge whose records an answer may rest on. Put a list beside the challenge, with its name and `_people`:
 
 ```lean
 /-- the people of our lab. -/
-def lab : List String := ["4827105936", "7310462958"]
+def lab : List String := ["4b27f05936c84d1ea2f09b8c5d317e60", "7d31a462958f4c0b9e6a1f83c2d5b074"]
 
 /-- whose records may show it. -/
 def LivelyPond_people : List String := lab
@@ -366,27 +451,79 @@ def LivelyPond_people : List String := lab
 A **group** is a list like `lab`, which several challenges can use. You can join lists with `++`. To allow only certain public sources, whoever fetched from them,
 add `LivelyPond_sources : List String := ["clinicaltrials.gov"]`. With both, a record must pass both. With neither, anybody's records count.
 
-* The lists are part of what you certify: you are shown them, and if one changes, you certify again. So nobody can pick the people after seeing which ones give the answer they like.
+Before you certify, you see whose records count, and each record in your project, and in the work of others that it uses, that an answer could rest on today, with who entered it and where it came from. Without a limit you
+are warned, because somebody could enter a made-up record that gives the answer they want:
+
+```
+Whose records count:
+  It may rest on anybody's records, from any source.
+  ! There is no limit. Somebody could enter a made-up record that gives the answer they want, and only the certificate would show it.
+    To count only your own records, write beside it:  def LivelyPond_people : List String := ["4b27f05936c84d1ea2f09b8c5d317e60"]
+  Records in this project, or in work that it uses, that an answer can rest on today:
+    counts: entered by you (4b27f05936c84d1ea2f09b8c5d317e60). Source: person: counted by ear
+```
+
+A source is what the person who entered the record says. Only the tag is checked, for work that somebody published.
+
+**Work made with an AI carries a tag, and that is all.** `organum answer NAME file.lean --ai "the AI's name"` keeps it with the answer, a record that
+an AI read names it, and `organum publish` asks whether one helped. Nothing is refused for it. Whoever would rather do without:
+
+* `organum find --no-ai` leaves such work out.
+* `def LivelyPond_no_ai : Bool := true` beside a challenge refuses answers with the tag, and answers that rest on work with it.
+
+A missing tag is only the author's word: nobody can see from a proof who wrote it.
+
+**Definitions, claims and challenges carry both tags too:** who wrote them, and which AI helped. You see them before you certify, so you know whose
+definitions a challenge uses, and `organum show NAME` and `organum find` show them as well.
+
+```
+Who wrote these definitions:
+  Lively, frogs: Thomas (4b27f05936c84d1ea2f09b8c5d317e60), written with Claude Opus 5.6
+  mean: Ann Lee (7d31a462958f4c0b9e6a1f83c2d5b074), in Ponds
+```
+
+* **Who wrote it** is the tag of the project, and for work that somebody published, the tag whose key signed it. In a copy made with `organum open`, it says whose project it was.
+* **Which AI helped** is what the author says. `organum ask` and `organum answer --ai` write it down. In a file you or your AI wrote, end the words above a definition with
+  `Written with NAME.`, or put `/-! Written with NAME. -/` under the imports if it wrote the whole file.
+
+What holds for these lists and this switch:
+
+* They are part of what you certify: you are shown them, and if one changes, you certify again. So nobody can pick the people after seeing which ones give the answer they like.
 * An answer that rests on any other record is refused, also when the record is used deep inside somebody else's proof. The refusal names the record and its tag.
 * An AI that needs somebody else's records asks you. If you agree, it adds the tag, and you certify the challenge again.
 
 ```
-✗ refused: it rests on trials, entered by 7310462958 (Ben), whose records the challenge doesn't allow
+✗ refused: it rests on trials, entered by 7d31a462958f4c0b9e6a1f83c2d5b074 (Ben), whose records the challenge doesn't allow
 ```
 
-**A tag is a number, not a name.** The tool draws it at random the first time you start a project, and keeps it on your computer. It says nothing about you: your name
-and your accounts are not in your records, so they can change, and nobody else can take over your number by taking your old name. `organum who` shows yours. Give it to people who want to use your
-records, and on another computer run `organum who 4827105936 --called Ann` once to keep the same number. A lab or a company can have a number of its own: `organum new Ponds --submitter NUMBER --called "Our lab"`.
-To see names beside other people's numbers, list them in `organum.toml`. They are only for reading:
+**A tag is not a name.** It is a fingerprint of a key that the tool makes on your computer the first time you start a project, so no two people have the same one and nobody gives it out. It says nothing about you: your name
+and your accounts are not in your records, so they can change, and nobody else can take over your tag by taking your old name. `organum show me` shows yours. Give it to people who want to use your
+records. A lab or a company can have a tag of its own: `organum new Ponds --submitter TAG --called "Our lab"`.
+To see names beside other people's tags, list them in `organum.toml`. They are only for reading:
 
 ```toml
 [people]
-"7310462958" = "Ben"
+"7d31a462958f4c0b9e6a1f83c2d5b074" = "Ben"
 ```
 
-**What a tag proves.** For a record in your own project, the tag is you. For one in Organum, Organum's check confirms who sent it. A record from anywhere else has
+**What a tag proves.** For a record in your own project, the tag is you. For one in Organum, Organum's check confirms who sent it. For one that somebody published, its maker's signature shows it, and your computer checks that. `organum use` also shows you the GitHub account it came from, and refuses the same tag with another key later, unless its maker announced the change. A record from anywhere else has
 no confirmed tag, whatever it says, so a challenge with a list refuses it. A tag says who entered a record, not whether it is true.
-A public source counts only if this tool or Organum fetched the record from there. Today `organum push` keeps the source of what you fetched only as a comment, so for records that people pushed to Organum, limit the people instead.
+A public source counts only if this tool or Organum fetched the record from there. For records in Organum's own library, limit the people instead: the source is only a comment there.
+
+### Keep your key safe
+
+Your key is a file on your computer, and `organum show me` says where. With it you sign what you publish, so whoever has the file can sign as you. Never put it in a project or send it to anybody.
+
+Beside it is a **spare key**. Move that file somewhere else now, such as a USB stick: if you lose your computer, it is the only way to keep your tag.
+
+| What happened | What you type |
+| --- | --- |
+| you have a second computer | copy the key file there, then `organum set key FILE` |
+| your computer is gone | `organum set key SPARE-FILE --replace` |
+| somebody may have copied your key | `organum set key SPARE-FILE --replace --since 2026-12-25`, the day from which it no longer counts |
+
+You get a new key and a new spare key, announced by the one you gave. Your tag stays the same, and what you signed before still counts. Others hear of the new key when they next
+get something of yours, so publish again soon. If a thief announces a key of their own first, somebody who saw only that one will refuse yours. Then only people can sort it out, so say publicly which one is yours.
 
 ## Put an answer to use
 
@@ -436,6 +573,15 @@ Before you answer:
 
 To use another method, get another answer accepted and name it here instead. For now, `certify` is the only moment, and
 the answer must give a list of texts.
+
+**Somebody else's method** arrives like any other work: `organum use OWNER/PROJECT`, then name it here in full, such as
+`"Ponds_7d31a462958f4c0b9e6a1f83c2d5b074.ask reports.value"`. If its author published the proof with it, that is enough, and the check names whose
+challenge it meets. Or certify a challenge of your own and prove that the method meets it. A method can only calculate:
+
+- What you took in is a definition that Lean's kernel checked. Your computer makes the program from it, so no program of the author arrives.
+- It isn't run if anything it uses can reach outside Lean (files, the network, other programs), or runs other code than its definition says.
+- It is stopped after 30 seconds, or when it takes more than 2 GB of memory. On Linux with `bubblewrap` it also has no network and can't write anything.
+- Its answer is text, shown to you on single lines. It can still be wrong or misleading where the challenge leaves room.
 
 **It can't weaken a check.** It runs only while a theorem says that it meets a challenge that is still certified as it
 stands. What it says is text for you to read, and it never counts as a yes or as a proof. One that can't run is named, and
@@ -519,9 +665,9 @@ that made the project. That version is in `.github/workflows/check.yml`; change 
 
 ## Read the page
 
-`organum page` turns the last check into one page, `.organum/page.html`. It shows each claim in plain words, how it was
+`organum show page` turns the last check into one page, `.organum/page.html`. It shows each claim in plain words, how it was
 tested, what it rests on, and the words it defines for itself. Read those closely: a proof can be right about
-a word that doesn't mean what you think. `organum push` writes the page too.
+a word that doesn't mean what you think.
 
 Names on it look like `yourlogin/ponds/mean_frogs`: the person, the project, the claim. This form may still change.
 
@@ -549,29 +695,121 @@ Lean checks the new proof as always. When Lean can't run a statement, the claim 
 **You want it on record that the old data was wrong.** Before you enter the fix:
 
 ```
-organum retract spring --reason "south was 8, not 9"
+organum withdraw spring --wrong "south was 8, not 9"
 ```
 
 This names every claim that rests on the record, and keeps the retraction in `retractions/`. Commit that file, and
 whoever reads the project sees what was wrong and why, also after you enter the fix. No answer to a challenge is
-accepted while it rests on a retracted record. If you push a retracted record, the retraction goes with it in Organum's
-own form, so every certificate that lists the record shows it.
+accepted while it rests on it. If you published the record, publish again, and whoever uses it is told.
 
 If nobody else has seen the record, you don't need this: just enter the fix.
 
-## Push
-
-Run `organum check` first, then:
+## Publish, so that others can use your work
 
 ```
-organum push
+organum publish
 ```
 
-It copies your files into the form Organum takes, runs Organum's own checks on the copy, and lists what
-would be published. **For now it stops there and sends nothing.** You can use it to find out early what Organum would refuse.
+You publish in a repository of your own on GitHub. Nobody has to invite you, and there is no list of ours to get on. The first time, the tool says how to put the project on
+GitHub. Then it shows what would become public, asks what no check can see, signs the file with your key on your computer, and sends the version. Organum's check runs there, on GitHub's computers, and GitHub signs the file that
+passed: its **attestation**. Give the repository the label `organum` once, so that others find it: the wheel beside *About* on its page, then *Topics*.
 
-It publishes nothing from your log, the private list of what you did here. `organum log` shows that list. To
-publish some steps, pick them with `organum push --show 3,5`, or `--show all`.
+What you declare is published with your work:
+
+* **a licence** that others may use it under, such as `CC-BY-4.0`;
+* **you may share it**: nobody else's work or data without their permission;
+* **no records about individual people**, also not without their names. Totals and averages over groups are fine;
+* **nothing from the closed topics**: weapons, and biology or chemistry that could do serious harm.
+
+Know this before you say yes:
+
+* The attestation stays in a public log for good, also after you delete the repository. It holds the repository's name, your account and a fingerprint. Your data is not in it.
+* Copies that others made stay with them, and still count for their work. Only a block by Organum reaches those.
+* No check knows whether a record is true, or whether what you declared is. You answer for what you publish. Organum blocks repositories that break these rules.
+
+To say that a record was wrong, use `organum withdraw NAME --wrong "..."`, with `--replaced-by OTHER` if you entered the right one, then publish again: whoever uses it is told. To take everything back, delete the repository.
+
+## Use what others published
+
+```
+organum find frogs                    what your project knows, and then what others published, with who published it
+organum use ann/ponds                 use it here
+organum use                           ask again: is it still there, and does its author say something is wrong?
+organum use --stop ann/ponds          take it out again
+```
+
+`organum use` shows you what is in it and who published it, and asks whether you want to use work with that tag. Then it is part of your project, under a name of its own, so two projects
+called Ponds don't get in each other's way:
+
+```lean
+import Used.Ponds_4b27f05936c84d1ea2f09b8c5d317e60
+
+theorem below : Ponds_4b27f05936c84d1ea2f09b8c5d317e60.mean Ponds_4b27f05936c84d1ea2f09b8c5d317e60.frogs < 6 := by ...
+```
+
+**Answer what somebody asks.** `organum find` lists challenges first, with who certified each and whether an answer was published. Take the project in, then:
+
+```
+organum answer Ponds_4b27f05936c84d1ea2f09b8c5d317e60.LivelyPond north.lean
+```
+
+The answer is checked against the challenge as its author certified it, and becomes part of your project. Publish yours, and it is found beside the challenge.
+
+`organum check` shows whose records your claims rest on, and says so when one no longer stands, because its author marked it as wrong or Organum blocked it. If an author only deleted their repository, your copy still counts, since it is signed, and you see a note that its source is gone. The check looks for such news where the work was
+published, and says when it last looked. Without a connection it goes on, and says that a correction may be missing. Commit the folders `used` and `Used` with your
+work: they hold the very version you use, so nothing changes until you ask for a newer one.
+
+* **Nothing of theirs runs on your computer.** What comes in is data, and Lean's kernel checks every proof in it again. Their programs, build files and plug-ins never come along.
+* **Use, don't copy.** If you copy somebody's project folder and enter its records again, they carry your tag, as if you had seen the frogs. With `organum use` they stay theirs.
+* **An AI can't choose for you.** It sees only work of people you have allowed, since anybody can write anything in a description.
+* Both projects must be on the same version of Lean, and what is published can rest on Lean, Organum and Mathlib only, not on other Lean libraries.
+
+## Use Mathlib
+
+Mathlib is Lean's large library of mathematics: real numbers, calculus, probability and much more. A project starts without it, since it takes 0.5 GB to download and 8 GB of disk.
+To add it, put one line near the top of `organum.toml`, above the first `[...]`:
+
+```
+mathlib = true
+```
+
+The next `organum check` fetches it. Then import the parts you need, such as `import Mathlib.Probability.Moments.Variance`, and check, certify, answer and publish as before.
+
+* Everybody has the same version of Mathlib, the one this version of the tool names, so that work built on it fits together. Whoever uses yours needs the line too, and is told so.
+* It arrives compiled by its own project. `organum check` says whether Organum rechecked those files with Lean's kernel. Your own work is always rechecked.
+* Organum's shared library takes only work on plain Lean for now.
+
+### Try somebody's project
+
+```
+organum open ann/ponds
+```
+
+This makes a folder of your own with their whole project, at the version that passed Organum's check: their data, their challenges and who certified them. Change it, answer its challenges, see what breaks.
+
+It is not the same as `organum use`. An opened project is built on your computer, and that can run what its author wrote, so the tool says so and asks first, except for Organum's own projects.
+The records in it keep their author's tag, so you can't publish the copy as yours. To publish work that builds on theirs, start a project of your own and `use` it.
+
+### Whose check counts for you
+
+Your computer accepts what passed Organum's own check, and leaves out what Organum blocks. You can choose somebody else's check instead, or beside it, in a file `checks.toml` in the folder where `organum show me` says your key is, one level up:
+
+```toml
+checks = ["https://github.com/OWNER/REPOSITORY/.github/workflows/FILE.yml@FULL_COMMIT"]
+blocklist = "https://..."
+```
+
+### What decides, and what is trusted
+
+The rules are in Lean, each with a proof of what it means: [Standard.lean](https://github.com/organum-lean/Organum/blob/main/Organum/Standard.lean) holds those for every program, and [PlatformShared.lean](https://github.com/organum-lean/Organum/blob/main/Organum/PlatformShared.lean) those for sharing. Around them:
+
+| Part | What it does | What you trust it for |
+| --- | --- | --- |
+| Lean's kernel | checks every proof, on GitHub and again on your computer | that a proof it accepts is one |
+| The rules in Lean | say which answer is accepted, what may be published, used and taken back, and what still stands | nothing: they are proved. Read whether they say what you want |
+| The tool | moves files and brings the rules their facts: whose tag, which records, what is signed | that these facts are right. It is tested, not proved |
+| GitHub | runs the check, signs what passed, and knows the accounts | that its computers did what they signed |
+| The author | says that a record is true and that they may share it | all of that. No program can see it |
 
 ## Use it with Claude Code
 
@@ -608,11 +846,11 @@ Install the tool first, as above, then type:
 
 | You type | What happens |
 | --- | --- |
-| `/organum:challenge find me a pond where frogs are always heard` | Claude writes the challenge in Lean, and says what it added |
+| `/organum:ask find me a pond where frogs are always heard` | Claude writes the challenge in Lean, and says what it added |
 | `/organum:certify LivelyPond` | you read the words, the Lean and the records |
 | `/organum:certify LivelyPond yes` | you certify exactly what you were shown |
-| `/organum:enter spring` | you see data Claude brought in: its rows, its source, and whether an AI read it |
-| `/organum:enter spring yes` | exactly what you were shown becomes a record |
+| `/organum:record spring` | you see data Claude brought in: its rows, its source, and whether an AI read it |
+| `/organum:record spring yes` | exactly what you were shown becomes a record |
 | `/organum:check` | Claude runs the check and says in plain words what holds |
 
 `/certify` works too, unless something else has a command of that name. You can also just talk: Claude knows how the project works. When it finishes
@@ -627,9 +865,30 @@ certify for you or to write in `challenges/`. If it certifies as an AI, you are 
 This stops an AI that follows its instructions or makes a mistake. It isn't a lock: a program that runs under your account can do what you can.
 Look at the commit when it matters, and don't give an AI you don't trust an unrestricted terminal.
 
+## Use it with any other AI app
+
+Many AI apps can use outside tools through MCP, an open way of connecting them. Organum speaks it too. Install the tool with that part added:
+
+```
+uv tool install --force --python 3.13 "organum[mcp] @ git+https://github.com/organum-lean/organum-tool"
+```
+
+Then name it in your app's settings, with the full path of your project's folder. Most apps take this form:
+
+```json
+{"mcpServers": {"organum": {"command": "organum-mcp", "args": ["/home/ann/Ponds"]}}}
+```
+
+If the app doesn't find `organum-mcp`, give its full path, which `which organum-mcp` shows (`where organum-mcp` on Windows). Start one for each project.
+
+**The AI can** search what is known, read a challenge or a record with all it rests on, check the project, bring in data, and hand in an answer, which Lean accepts or refuses.
+
+**Only you can** say that a challenge asks for what you mean, say that you looked at the data, take in somebody else's work, sign, and publish. The connection has no tool for these. The AI tells you
+which command to type in a terminal of your own. As with Claude Code, this is no lock against an app that can also use your terminal.
+
 ## Plug-ins
 
-A plug-in is a small program, in any language, that you name in `organum.toml`. There are three kinds.
+A plug-in is a small program, in any language, that you name in `organum.toml`. There are four kinds. The fourth, which gets data that an AI asks for, is under [Ask for something](#ask-for-something-and-check-the-answers).
 
 ```toml
 [read]                                      # read another kind of file
@@ -681,7 +940,7 @@ in `.github/workflows/check.yml` too. A plug-in runs on your machine with your r
 ### What a plug-in can't do
 
 It hands text to the tool and decides nothing. Lean still checks every proof, the tool still compares every answer, and
-Organum's rules still say what may be pushed. A plug-in can't replace one of the tool's own commands or file formats,
+Organum's rules still say what may be published. A plug-in can't replace one of the tool's own commands or file formats,
 and it never sees Lean's answers. A record read by a plug-in says so in its description, and the check runs the
 reader again and fails if the rows differ.
 
@@ -691,10 +950,11 @@ machine, but it can't get a false proof into Organum, which checks every proof a
 
 ## Not switched on yet
 
-* Sending to Organum. Contributions are not open yet.
+* A window for all this. `organum show page` writes a page to read.
+* Sending to Organum's own repository, the shared library. Publish in a repository of your own instead.
 * A shared store for original files. They stay in your project, so keep them there.
-* Keeping where data came from in Organum's own field. Organum takes only `manual` there from a person, so a push
-  keeps your `--from` and `--detail` as a comment beside it.
+* Keeping where data came from in Organum's own field. Organum takes only `manual` there from a person, so there
+  your `--from` and `--detail` would be a comment beside it.
 * A web form, for people who don't use a terminal.
 * Records over about 90 KB. Split the table into several files.
 
@@ -713,7 +973,7 @@ Then add an `organum.toml` beside it, naming your Lean libraries and any Python 
 
 ```toml
 name = "Ponds"
-submitter = "<your number>"      # `organum who` shows it
+submitter = "<your tag>"      # `organum show me` shows it
 called = "<your name>"
 lean = ["Ponds", "Results"]
 software = ["analysis.py"]

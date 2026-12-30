@@ -8,10 +8,18 @@ version = "0.0.1"
 description = "Work on Organum entries on your own machine: record data, check claims and software, pack for Organum"
 requires-python = ">=3.11"
 license = "Apache-2.0"
+dependencies = [
+  "sigstore>=4.2,<5",      # to check GitHub's signature on what others published
+  "cryptography>=42",      # to sign what one publishes, and to check who signed
+]
+
+[project.optional-dependencies]
+mcp = ["mcp>=2.4,<3"]      # to let an app that speaks MCP use the tool
 
 [project.scripts]
 organum = "organum.cli:main"
 organum-claude = "organum.claude_code:main"      # what the Claude Code plugin calls
+organum-mcp = "organum.connect_mcp:main"      # what any other app that speaks MCP calls
 
 [tool.setuptools]
 packages = ["organum", "organum.core"]

@@ -2,7 +2,7 @@
 
   UserPromptExpansion  the person typed /organum:certify. The challenge is shown to them, and once they type `yes` it is
                        kept. The command is always stopped here, so Claude takes no part in it.
-                       /organum:enter does the same for data that waits to become a record.
+                       /organum:record does the same for data that waits to become a record.
   PreToolUse           Claude wants to certify, to change a certification, or to enter data nobody saw: refused.
   SessionStart         remember the project as it is, so that only later changes are checked, and name its plug-ins.
   Stop                 Claude is done: check the project if it changed, and send Claude back to what fails.
@@ -15,9 +15,9 @@ LONGEST = 9000      # characters: Claude Code may cut a longer message, and a pe
 LATE = 3600         # seconds after which a challenge is shown again before it is certified
 
 BEFORE = r"(?:^|[\s;&|(/\\\"'`])"
-PERSON = re.compile(BEFORE + r"organum(?:\.exe|\.cli)?[\"']?\s+(?:certify|compare)\b(?P<rest>[^;&|\n]*)")
-UNSEEN = re.compile(BEFORE + r"organum(?:\.exe|\.cli)?[\"']?\s+(?:record|enter)\b[^;&|\n]*\s--u")
-HOOKS = re.compile(BEFORE + r"organum-claude\b|/organum:(?:certify|enter)\b|\borganum[./\\]claude_code\b")
+PERSON = re.compile(BEFORE + r"organum(?:\.exe|\.cli)?[\"']?\s+(?:certify\b|record\b(?=[^;&|\n]*\s--c))(?P<rest>[^;&|\n]*)")
+UNSEEN = re.compile(BEFORE + r"organum(?:\.exe|\.cli)?[\"']?\s+record\b[^;&|\n]*\s--u")
+HOOKS = re.compile(BEFORE + r"organum-claude\b|/organum:(?:certify|record)\b|\borganum[./\\]claude_code\b")
 
 
 def project(cwd):
@@ -90,18 +90,18 @@ def enter(event):
     from . import entering as ent, records as rec
     from .cli import entered, reentered
     from .project import Problem
-    name, yes, p = typed(event, "enter")
+    name, yes, p = typed(event, "record")
     r = next((r for r in p.records if r.get("name") == name), None)           # a record that changed since somebody looked
     if r and (not r.get("looked_by") or r["looked_at"] == rec.looked_hash(p, r)): raise Problem(f"{name} is a record already, and nothing about it waits for you")
     new = r is None
     if new: r = ent.draft(p, name)
     text = ent.preview(p, r)
-    if len(text) > LONGEST: raise Problem(f"{name} is too long to show here in full. Enter it in a terminal of your own: organum {'enter ' + name if new else 'record'}")
-    if confirmed(p, event, "enter", name, text + rec.looked_hash(p, r), yes):
+    if len(text) > LONGEST: raise Problem(f"{name} is too long to show here in full. Enter it in a terminal of your own: organum record {name}")
+    if confirmed(p, event, "record", name, text + rec.looked_hash(p, r), yes):
         with contextlib.redirect_stdout(io.StringIO()): (entered if new else reentered)(p, ent.seen(p, r, p.who))
         return f"✓ {name} is a record"
     return (f"{CHANGED.format('entered') if yes else ''}{text}\n\n" + (f"An AI read this, and it can be wrong. Compare it with {r['originals'][0]}.\n" if r.get("read_by") else "") +
-            f"Is this right? If so, type:\n  /organum:enter {name} yes\nIf not, tell Claude what to change. Nothing is entered yet.")
+            f"Is this right? If so, type:\n  /organum:record {name} yes\nIf not, tell Claude what to change. Nothing is entered yet.")
 
 
 def refused(event):
@@ -114,9 +114,9 @@ def refused(event):
     if HOOKS.search(command): return "deny", "Only the person types this, in Claude Code itself. Ask them to type it themselves"
     asked = [m["rest"] for m in PERSON.finditer(command)]
     if any("--ai" not in rest for rest in asked):
-        return "deny", ("This says that a person read it. Ask them to type /organum:certify NAME, or for `organum compare` to run it in a terminal of their own. "
+        return "deny", ("This says that a person read it. Ask them to type /organum:certify NAME, or to run `organum record NAME --compared` in a terminal of their own. "
                         "Do it as an AI, with --ai and your name, only if they ask for that")
-    if UNSEEN.search(command): return "ask", "Claude would enter this data although nobody looked at it. The record would say so. To look first, decline and type /organum:enter NAME"
+    if UNSEEN.search(command): return "ask", "Claude would enter this data although nobody looked at it. The record would say so. To look first, decline and type /organum:record NAME"
     if asked: return "ask", "Claude would certify or compare this as an AI. Readers will see that no person did."
 
 
@@ -151,7 +151,7 @@ def answer(event):
         return {"hookSpecificOutput": {"hookEventName": kind, "permissionDecision": r[0], "permissionDecisionReason": r[1]}} if r else {}
     find_lean()
     if kind == "UserPromptExpansion":
-        do = {"organum:certify": certify, "organum:enter": enter}.get(event.get("command_name"))
+        do = {"organum:certify": certify, "organum:record": enter}.get(event.get("command_name"))
         if not do: return {}
         try: text = do(event)
         except Problem as e: text = f"✗ {e}"

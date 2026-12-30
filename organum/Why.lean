@@ -13,6 +13,14 @@ def organumWhy (goal : Expr) : MetaM Json := do
     if truth.isSome then break
     let some e ← unfoldDefinition? open_ | break
     open_ := e.headBeta
+  -- what can't be run, such as another person's recursive function, the kernel can still compute
+  if truth.isNone then
+    truth ← try
+      match Kernel.whnf (← getEnv) {} (← mkAppOptM ``Decidable.decide #[some goal, none]) with
+      | .ok (.const ``Bool.true _) => pure (some "true")
+      | .ok (.const ``Bool.false _) => pure (some "false")
+      | _ => pure none
+    catch _ => pure none
   -- of several conditions, the first that is false says why
   let mut part := open_
   if truth == some "false" then

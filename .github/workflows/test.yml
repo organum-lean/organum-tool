@@ -22,8 +22,9 @@ jobs:
           build: false
           lake-package-directory: organum/core      # only to install the Lean version named there
       - run: npm install -g @anthropic-ai/claude-code      # to try the plugin in it
-      - run: pip install .
+      - run: pip install '.[mcp]'
       - run: python test.py
+      - run: python cases/run.py python -m organum.case      # the cases that any program following the same rules must answer
 
   newcomer:      # a computer without Lean or uv, set up with one line and then used once
     strategy:
@@ -48,7 +49,7 @@ jobs:
           organum new Ponds --called "Ann Lee"; if ($LASTEXITCODE) { exit 1 }
           cd Ponds
           organum check; if ($LASTEXITCODE) { exit 1 }
-          organum remove --example; if ($LASTEXITCODE) { exit 1 }
+          organum withdraw --example; if ($LASTEXITCODE) { exit 1 }
           Set-Content -Encoding utf8 ..\book.csv "pond,frogs`nnorth,4"
           organum record ..\book.csv --about "one visit" --from person --unseen; if ($LASTEXITCODE) { exit 1 }
           organum check; if ($LASTEXITCODE) { exit 1 }
@@ -59,7 +60,7 @@ jobs:
           organum new Ponds --called "Ann Lee"
           cd Ponds
           organum check
-          organum remove --example
+          organum withdraw --example
           printf 'pond,frogs\nnorth,4\n' > ../book.csv
           organum record ../book.csv --about "one visit" --from person --unseen
           organum check

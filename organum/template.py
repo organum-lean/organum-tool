@@ -17,7 +17,7 @@ def template(name, submitter, called):
     return {
         "organum.toml": f"""# Settings of this Organum project.
 name = "{name}"
-submitter = "{submitter}"      # your number in Organum, not your name, since names can change. Every record carries it
+submitter = "{submitter}"      # your tag in Organum: the fingerprint of your key, not your name, since names can change. Every record carries it
 called = {json.dumps(called, ensure_ascii=False)}      # only for people to read
 software = ["analysis.py"]      # Python files whose functions follow Lean definitions
 
@@ -68,7 +68,7 @@ globs = ["{name}.+"]
 """,
         "lean-toolchain": "leanprover/lean4:v4.37.0-rc2\n",
         ".gitignore": ".lake/\n.organum/\n__pycache__/\n",
-        ".gitattributes": "# a record names its file by the hash of its bytes, so Git must not touch them\ndata/** -text\n",
+        ".gitattributes": "# a record names its file by the hash of its bytes, so Git must not touch them\ndata/** -text\nused/** -text\npublished/** -text\n",
         ".github/workflows/check.yml": f"""name: Organum
 on: [push, pull_request]
 permissions:

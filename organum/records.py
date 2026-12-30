@@ -12,6 +12,7 @@ KEYWORDS = set("""abbrev at axiom by class def deriving do else end example exte
 inductive instance let macro match mut mutual namespace notation of open prefix private protected return section show
 structure syntax then theorem universe variable where while with Type Prop Sort true false""".split())
 FORMATS = (".csv", ".tsv", ".json", ".jsonl")
+RUN = ("command", "language", "version", "code", "inputs", "output", "who", "day")      # the details of a program's run, as Organum/Standard.lean wants them
 MAX_BYTES = 90_000      # Organum takes files under 100 KB
 
 
@@ -27,7 +28,7 @@ TO_FLAT = f"A small program of yours can make the table: it gets the file's path
 
 
 def no_table(kind):
-    return (f"{kind or 'this kind of file'} is not a table. Use .csv, .tsv, .json or .jsonl. For a paper or a picture, your AI can read it: --ask \"what to look for\" (`organum ai` connects one). "
+    return (f"{kind or 'this kind of file'} is not a table. Use .csv, .tsv, .json or .jsonl. For a paper or a picture, your AI can read it: --ask \"what to look for\" (`organum set ai` connects one). "
             f"A program of yours can too: {TO_TABLE}. For every such file, name it under [read] in organum.toml")
 
 
@@ -169,6 +170,35 @@ def same_table(p, r):
     return text is None or (f.is_file() and f.read_text(encoding="utf-8") == text)
 
 
+def run_details(r):
+    """The details of the run that made a record, as other programs read them."""
+    files = lambda l: [{"file": f, "fingerprint": f"sha256:{h}"} for f, h in l]
+    return {**{k: r["run"][k] for k in RUN}, "code": files(r["run"]["code"]), "inputs": files(r["run"]["inputs"]), "output": f"sha256:{r['run']['output']}"}
+
+
+def run_route(d):
+    """The same details in the record itself, so that its fingerprint covers them."""
+    files = lambda l: ", ".join(f"{f['file']} {f['fingerprint']}" for f in l)
+    return comment(f"run: {d['command']}; {d['language']} {d['version']}; code {files(d['code'])}; " + (f"read {files(d['inputs'])}; " if d["inputs"] else "") + f"gave {d['output']}; run by {d['who']} on {d['day']}")
+
+
+def run_trouble(p, r):
+    """Why a record isn't what its run gave, if it isn't."""
+    from .platform import shared
+    try: d = run_details(r)
+    except (KeyError, TypeError, ValueError): return "the details of its run in organum.toml are not as the tool wrote them"
+    if hashlib.sha256((p.root / r["file"]).read_bytes()).hexdigest() != r["run"]["output"]: return f"{r['file']} is not what the run gave. Put it back, or take the record out and run the program again"
+    return shared(run=d)["unrun"]
+
+
+def run_again(p, r):
+    """Whether the program gives the same now, in words."""
+    text, changed = output(p, r["run"]["command"]), [f for f, h in [*r["run"]["code"], *r["run"]["inputs"]] if not (p.root / f).is_file() or hashlib.sha256((p.root / f).read_bytes()).hexdigest() != h]
+    same = hashlib.sha256(text.encode()).hexdigest() == r["run"]["output"]
+    note = f" But {', '.join(changed)} changed since the recorded run" if changed else ""
+    return same, (f"✓ {r['name']}: the program gave the same again." if same else f"! {r['name']}: the program gives something else now. The record still says what it gave on {r['run']['day']}.") + note
+
+
 def original_hash(p, r):
     """One fingerprint of the files a record was made from, or of its own file if that is the original."""
     fs = originals(p, r) or [p.root / r["file"]]
@@ -193,8 +223,20 @@ def came_in(p, r):
 def origin(p, r):
     """Where a record came from, in words."""
     told = came_in(p, r)[0] if (p.root / r["file"]).is_file() else ""
+    if r.get("run"): return run_route(run_details(r)) + (f". {comment(r['detail'])}" if r.get("detail") else "")
     said = r["from"] + (f": {comment(r['detail'])}" if r.get("detail") else "")
-    return said.rstrip(".") + "." + told.rstrip(".") if told else said
+    lacks = "; ".join(comment(x) for x in r.get("unknown", []) if told or not x.startswith("which "))
+    lacks = f". Not known: {lacks}" if lacks else ""
+    if not told: return (said if r.get("detail") else f"{said}: not said which").rstrip("." if lacks else "") + lacks
+    return said.rstrip(".") + ("." if r.get("detail") else ":") + told.rstrip(".") + lacks
+
+
+def came(p, r):
+    """The sentence above a record on where it came from."""
+    if not r.get("run"): return "Came from a " + comment(origin(p, r))
+    d, more = r["run"], came_in(p, r)[0].rstrip(".")
+    if lacks := r.get("unknown"): more = more + "." * bool(more) + " Not known: " + comment("; ".join(lacks))
+    return comment(f"What `{d['command']}` gave ({d['language']} {d['version']}), run by {d['who']} on {d['day']}. Lean didn't check what the program did" + (f". {r['detail'].rstrip('.')}" if r.get("detail") else "") + "." * bool(more)) + more
 
 
 def kept_from(p, r):
@@ -217,11 +259,24 @@ def rowOf{capital(r['name'])} {args} : {shape} :=
   {{ {', '.join(f'{f} := {f}' for f, *_ in fields)} }}"""
 
 
-def fields(columns, rows, given):
-    """For each column its Lean name, its type, whether a cell is empty, and its own name."""
+def before(p, r):
+    """The type each field of a record had when it was last written, and whether a cell could be empty. Other Lean may depend on them."""
+    f = lean_file(p, r)
+    text = f.read_text(encoding="utf-8") if f.is_file() else ""
+    head = text[:text.find(f"\ndef {r['name']} : ")]      # what stands above the data
+    return {m[1]: (m[3], bool(m[2])) for m in re.finditer(r"(?m)(?:^  |\()([^\s:(]+)\s*: (Option )?(Nat|Int|Rat|Bool|String)(?=\)|$)", head)}
+
+
+def fields(columns, rows, given, old={}):
+    """For each column its Lean name, its type, whether a cell is empty, and its own name. A correction that would only make a type
+    narrower (`old` has the ones before it) leaves it as it was, so that what was said about the record keeps its meaning."""
     if set(given) - set(columns): raise Problem(f"no such column: {', '.join(sorted(set(given) - set(columns)))}")
     taken = []
-    return [(field(c, taken), given.get(c) or column_type([x[j] for x in rows]), any(x[j] is None for x in rows), c) for j, c in enumerate(columns)]
+    def typed(j, c):
+        f, now, empty = field(c, taken), column_type([x[j] for x in rows]), any(x[j] is None for x in rows)
+        t, option = old.get(f, (now, False))
+        return f, given.get(c) or (t if (now, t) in (("Nat", "Int"), ("Nat", "Rat"), ("Int", "Rat")) else now), empty or option, c
+    return [typed(j, c) for j, c in enumerate(columns)]
 
 
 def lean_text(p, r, day, draft=False):
@@ -236,8 +291,9 @@ def lean_text(p, r, day, draft=False):
         raise Problem(f"{r['name']}: `types` names no such column: {', '.join(sorted(set(given) - set(columns)))}")
     if r.get("original_sha256") and r["original_sha256"] != original_hash(p, r):
         raise Problem(f"{r['name']}: {(r.get('originals') or [r['file']])[0]} is no longer the file it was entered from. Put it back as it was, or enter the new one under another name")
+    if r.get("run") and (why := run_trouble(p, r)): raise Problem(f"{r['name']}: {why}")
     if not draft and (why := came_in(p, r)[1]): raise Problem(f"{r['name']}: {why}")
-    fields_ = fields(columns, rows, given)
+    fields_ = fields(columns, rows, given, before(p, r))
     row = capital(r["name"]) + "Row"
     shape = r.get("shape")
     start, between, end = (f"rowOf{capital(r['name'])} ", " ", "") if shape else ("⟨", ", ", "⟩")
@@ -250,7 +306,7 @@ def lean_text(p, r, day, draft=False):
     width = max(len(f[0]) for f in fields_)
     lines = "\n".join(f"  {f:<{width}} : {f'Option {t}' if opt else t}" for f, t, opt, _ in fields_)
     digest = hashlib.sha256(path.read_bytes()).hexdigest()
-    route = origin(p, r)
+    route = run_route(run_details(r)) if r.get("run") else origin(p, r)
     fetched = "fetch:" + urllib.parse.urlsplit(r["fetched_from"]).hostname.lower() if r.get("fetched_from") else None
     plugin = reader(p, path)
     by = f" Read by the plugin `{comment(plugin)}`." if plugin else ""
@@ -270,12 +326,12 @@ namespace Organum.{p.name}
 
 {rows_as}
 
-/-- {comment(r['about'])} ({len(rows)} rows). Came from a {comment(route)}.{by}{kept_from(p, r)} -/
+/-- {comment(r['about'])} ({len(rows)} rows). {came(p, r)}.{by}{kept_from(p, r)} -/
 def {r['name']} : Record (List {shape or row}) :=
   {{ value :=
    {value},
     intake := {{ source := "sha256:{digest}", entered := "{day}",
-                route := {literal(fetched or route, 'String', '')}, submitter := "{p.submitter}" }} }}
+                route := {literal(fetched or route, 'String', '')}, submitter := "{r.get('submitter') or p.submitter}" }} }}
 
 end Organum.{p.name}
 """

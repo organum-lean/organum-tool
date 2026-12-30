@@ -7,7 +7,7 @@ from . import plugins, records
 from .project import HERE, Problem, build, run
 
 CORE = HERE / "core"
-FILES = ("Main.lean", "Shown.lean", "Entry.lean", "Trust.lean", "lakefile.toml", "lean-toolchain")
+FILES = ("Main.lean", "lakefile.toml", "lean-toolchain")
 
 
 def program():
@@ -31,14 +31,19 @@ def organum():
 
 @functools.lru_cache(maxsize=None)
 def draft(facts):
-    """What a record says about how it came in, and why it may not be entered yet, if it may not (core/Entry.lean). `facts` is JSON."""
+    """What a record says about how it came in, and why it may not be entered yet, if it may not (Organum/PlatformEntry.lean). `facts` is JSON."""
     return says('"drafts": [' + facts + "]")["drafts"][0]
 
 
 @functools.lru_cache(maxsize=None)
-def allowed(limits, origins):
-    """Why an answer that rests on these records is refused by a challenge with these limits (core/Trust.lean). Both are JSON."""
-    return says(f'"limits": {limits}, "origins": {origins}')["refusals"]
+def allowed(limits, ais, origins):
+    """Why an answer that these AIs helped to make and that rests on these records is refused by a challenge with these limits (Organum/PlatformTrust.lean). All are JSON."""
+    return says(f'"limits": {limits}, "ais": {ais}, "origins": {origins}')["refusals"]
+
+
+def shared(**question):
+    """What the platform says about shared work: a publication, offers under a policy, or a library (Organum/PlatformShared.lean)."""
+    return says(json.dumps(question)[1:-1])
 
 
 def says(question):
@@ -68,9 +73,9 @@ class Log:
             raise Problem(f"not allowed: {answer['error']}")
         return answer
 
-    def told(self, found, certified=()):
+    def told(self, found, certified=(), fallen=()):
         """What a reader is told about these statements, and about who certified these challenges: [name, words, whether it holds] each."""
-        out = run([program()], self.p.root, input=json.dumps({"log": self.steps, "shown": found, "asked": certified}))
+        out = run([program()], self.p.root, input=json.dumps({"log": self.steps, "shown": found, "asked": certified, "fallen": list(fallen)}))
         answer = json.loads(out.stdout or '{"error": "no answer"}')
         if "error" in answer: raise Problem(f"the platform program failed: {answer['error']} {out.stderr.strip()}")
         if len(answer["shown"]) != len(found) or len(answer["asked"]) != len(certified): raise Problem("the platform program did not understand the question")
@@ -95,13 +100,13 @@ class Log:
 
 def fingerprint(text):
     """A record's text without the day it was entered, hashed."""
-    return hashlib.sha256(re.sub(r'entered := "[\d-]*"', "", text).encode()).hexdigest()[:12]
+    return hashlib.sha256(re.sub(r'entered := "[\d-]*"', "", text).encode()).hexdigest()[:32]
 
 
 def files_hash(p):
     """One hash of everything a check depends on in the project."""
     fs = {*p.modules().values(), *(p.root / r["file"] for r in p.records), *(p.root / f for f in p.software), *plugins.files(p),
-          *(f for r in p.records for f in records.originals(p, r)), *p.root.glob("claims/*.json"), *(f for d in ("challenges", "compared", "retractions") for f in p.root.glob(f"{d}/*.json")), *p.paper_files(),
+          *(f for r in p.records for f in records.originals(p, r)), *p.root.glob("claims/*.json"), *(f for d in ("challenges", "compared", "retractions") for f in p.root.glob(f"{d}/*.json")), *p.paper_files(), *p.root.glob("used/*"), *p.root.glob("Used/*.lean"),
           *(p.root / f for f in ("organum.toml", "lakefile.toml", "lakefile.lean", "lean-toolchain"))}
     lines = [f"{f.relative_to(p.root).as_posix()} {hashlib.sha256(f.read_bytes()).hexdigest()}\n" for f in fs if f.is_file()]
     return hashlib.sha256("".join(sorted(lines)).encode()).hexdigest()[:16]
@@ -113,4 +118,4 @@ def describe(s):
     if kind == "record": return f"recorded {a['id']}, from {a['origin']}"
     if kind == "retract": return f"retracted {a['id']}: {a['reason']}"
     if kind == "check": return f"checked {a['files'][:8]}: " + (f"passed, {len(a['claims'])} claims" if a["passed"] else "failed")
-    if kind == "push": return f"pushed {a['files'][:8]}"
+    if kind == "publish": return f"published {a['files'][:8]}"

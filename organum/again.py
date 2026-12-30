@@ -3,10 +3,12 @@
 Lean stops at the first file it doesn't accept, and says nothing about the files that import it. Here they are all read again
 with the failed proofs left out, so that every claim gets an answer."""
 import hashlib, json, os, re, shutil, tempfile
+from contextlib import contextmanager
 from pathlib import Path
 
-from .project import HERE, Problem, run, write
-from .why import short
+from . import base
+from .project import HERE, Problem, build, run, write
+from .why import ask, explain, short, undecided
 
 
 def kept(p): return p.root / ".organum" / "records.json"
@@ -67,6 +69,30 @@ def failed_modules(p, output):
     return [m for m in order if m in bad]
 
 
+@contextmanager
+def aside(p, challenge):
+    """Build the project. Kept answers to this challenge that Lean refuses, after a correction say, make room for a new one:
+    they move to the folder `fallen`, and come back if no new answer was accepted (`replaced`)."""
+    def ours(f): return re.search(rf"(?m)^/-! An answer to {re.escape(challenge.rsplit('.', 1)[-1])}\.(?: Made with .+\.)? -/$", f.read_text(encoding="utf-8"))
+    if p.mathlib: base.ready(p.root)
+    out, mods, told = run(["lake", "build"], p.root), p.modules(), {"moved": [], "replaced": False}
+    todo = failed_modules(p, out.stdout + out.stderr) if out.returncode else []
+    moves = []
+    if todo and all("Answers" in mods[m].parts and ours(mods[m]) for m in todo):
+        for f in (mods[m] for m in todo):
+            to = p.root / "fallen" / f.name
+            while to.exists(): to = to.with_stem(to.stem + "_")
+            to.parent.mkdir(exist_ok=True); shutil.move(f, to); moves.append((f, to))
+            told["moved"].append((f.stem, to.relative_to(p.root).as_posix()))
+    try:
+        if out.returncode: build(p.root, explain)
+        yield told
+    finally:
+        if not told["replaced"]:
+            for f, to in moves: shutil.move(to, f)
+            if moves and not any((p.root / "fallen").iterdir()): (p.root / "fallen").rmdir()
+
+
 def report(p, output, entries, ids, found_out=None):
     """What a correction did to every claim, in words, or None if no record was corrected since the last check that passed.
     The same goes in `found_out`, if one is given, claim by claim."""
@@ -96,6 +122,11 @@ def report(p, output, entries, ids, found_out=None):
             return [json.loads(l) for l in got.stdout.splitlines() if l.startswith("{")] if not got.returncode else None
         found = lines(script, d, *(f"{m}={mods[m]}" for m in todo), "--", *mods)
         index = found is not None and lines(entries, *mods)
+        for m in {f["module"] for f in found or [] if "line" in f}:      # a false step inside a longer proof is said in words too
+            ls = mods[m].read_text(encoding="utf-8").splitlines()
+            at = [f for f in found if f.get("module") == m and undecided(ls, f["line"])]
+            told = at and ask(p.root, ls, lambda f, *a: run([lean, *a, str(f)], p.root, env=env))
+            for f in at: f["why"] = told.get(f["line"])
     if not index: return None
     index = [e for e in index if "name" in e]
     now = ids(index)
@@ -115,6 +146,8 @@ def report(p, output, entries, ids, found_out=None):
     def unproved(n):
         e, w = claims[n], why[n]
         seems = " It is true when run." if w["truth"] == "true" else ""
+        if (x := here(e)) and (y := x.get("why")) and y["truth"] == "false":
+            return f"    {name(n)} ({place(e)}). Its proof says:\n        {short(y['says'])}" + ("\n      but" + "".join(f"\n        {short(a)} is {short(b)}" for a, b in y["sides"]) if y["sides"] else "")
         if x := here(e): return f"    {name(n)} ({place(e)}).{seems} Lean says: {short(x['text'], 160)}"
         return f"    {name(n)} ({place(e)}).{seems} It was proved from something that no longer holds"
     def group(ns):

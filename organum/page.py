@@ -3,7 +3,7 @@ which words a claim defines for itself, since a true proof can still mislead the
 import html, json
 
 from . import claims as cl
-from .project import Problem, write
+from .project import Problem, short, write
 
 STYLE = """body{font:16px/1.55 system-ui,sans-serif;max-width:46rem;margin:2rem auto;padding:0 1rem;color:#1b1b1b;background:#fff}
 h1{font-size:1.6rem}h2{font-size:1.2rem;margin-top:2.2rem;border-bottom:1px solid #ccc}article{margin:1rem 0}p{margin:.25rem 0}
@@ -41,10 +41,12 @@ def make(p, files):
     if c["files"] != files: raise Problem("files changed since the last check: run `organum check`")
     for s in c["stated"]: s["versions"] = cl.versions(p, s["name"])         # committed or pushed since, perhaps
     words, records = {w["name"]: w for w in c["words"]}, {r["name"]: r for r in c["records"]}
-    names = lambda ns: ", ".join(n.rsplit(".", 1)[-1] for n in ns)
+    names = lambda ns: ", ".join(map(short, ns))
     out = [f"<h1>{e(p.name)}: read before publishing</h1>", p_(f"By {p.who}. Lean checked every proof here. It can't check that the words mean what you want, "
                                                             "or that a record is true. Those are yours to read.")]
     if not c["passed"]: out.append(p_("The last check found software that does not follow its definition.", "warn"))
+    for r, why in c.get("fallen", {}).items(): out.append(p_(f"A claim rests on {short(r)}, which no longer stands: {why}", "warn"))
+    for r, at in c.get("gone", {}).items(): out.append(p_(f"The source of {short(r)} is gone: {at} doesn't publish it any more. The copy here is signed, so it still counts.", "small"))
     for r in c["retracted"]: out.append(p_(f"A claim rests on {r}, which was retracted.", "warn"))
     for head, items in cl.sections(c["stated"]):
         out += [f"<h2>{e(head)}</h2>", *(stated(s, d, words) for d, s in items)]
@@ -52,7 +54,7 @@ def make(p, files):
         out.append("<h2>Challenges, and what answers them</h2>")
         for q in c["challenges"]:
             out.append(f"<article><p><b>{e(q['says'])}</b></p>{p_(p.label(q['name']), 'small')}{p_(q['certified'][0].upper() + q['certified'][1:] + '.', 'warn' if q['doubt'] else 'small')}"
-                       + ("".join(p_(f"Answered by {n.rsplit('.', 1)[-1]}: {q['said'][n]}", "small") for n in q["answers"]) or p_("No answer yet.", "small"))
+                       + ("".join(p_(f"{n.rsplit('.', 1)[-1]} no longer counts as an answer: {no}", "warn") if (no := q.get("fallen", {}).get(n)) else p_(f"Answered by {n.rsplit('.', 1)[-1]}: {q['said'][n]}", "small") for n in q["answers"]) or p_("No answer yet.", "small"))
                        + p_(q["corrected"] and f"Corrected since it was certified: {names(q['corrected'])}.", "small") + lean(words.get(q["name"], {}).get("lean")) + "</article>")
     if c["sentences"]:
         out.append("<h2>Sentences of the paper, and the claims behind them</h2>")
@@ -60,7 +62,8 @@ def make(p, files):
             out.append(f"<article>{p_(s['text'])}{p_('Rests on ' + names(s['claims']), 'small')}" + (p_("Known difference: the paper says something else.", "warn") if s["known_difference"] else "") + "</article>")
     out.append("<h2>Everything proved</h2>")
     for t in c["claims"]:
-        rests = f"Rests on the records {names(t['records'])}." if t["records"] else (
+        ran = [r for r in t["records"] if records.get(r, {}).get("ran")]
+        rests = f"Rests on the records {names(t['records'])}." + (f" {names(ran)}: a program's run, and Lean didn't check what the program did." if ran else "") if t["records"] else (
             "Rests on no record, though it has figures or text typed in. No source is kept for them." if t["typed"] else "Rests on no record: mathematics, not a finding about the world.")
         out.append(f"<article>{p_(t['doc'] or t['name'])}{p_(p.label(t['name']), 'small')}{p_(rests, 'warn' if t['typed'] else 'small')}"
                    f"{p_(t['words'] and 'Uses the words ' + names(t['words']) + '.', 'small')}{lean(t['says'])}</article>")

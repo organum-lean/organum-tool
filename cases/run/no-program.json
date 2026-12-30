@@ -1,0 +1,22 @@
+{
+ "about": "a run that doesn't name the file of its program",
+ "kind": "run",
+ "given": {
+  "command": "python dice.py seed.txt",
+  "language": "Python",
+  "version": "3.13.1",
+  "code": [],
+  "inputs": [
+   {
+    "file": "seed.txt",
+    "fingerprint": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+   }
+  ],
+  "output": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+  "who": "11111111111111111111111111111111",
+  "day": "2026-12-29"
+ },
+ "expect": {
+  "verdict": "refuse"
+ }
+}

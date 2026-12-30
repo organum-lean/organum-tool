@@ -1,0 +1,13 @@
+{
+ "about": "an entry that doesn't say who made it",
+ "kind": "intake",
+ "given": {
+  "source": "none",
+  "entered": "2026-12-29",
+  "route": "manual",
+  "submitter": ""
+ },
+ "expect": {
+  "verdict": "refuse"
+ }
+}
