@@ -127,25 +127,25 @@ def name_records(box, names, log):
     try:
         spec.loader.exec_module(check)
         check.subprocess = SimpleNamespace(run=lambda *a, **k: subprocess.run(*a, **{**k, "encoding": "utf-8"}))   # Windows
-        said = io.StringIO()
-        try:
-            with contextlib.redirect_stdout(said): es = check.entries()
-        except SystemExit: raise Problem(said.getvalue().strip())
         texts = {f: open(f, encoding="utf-8").read() for f in names}
-        given = []
-        for e in es:                                      # a file's entries come after those of the files it imports
-            f = check.path_of(e) if "name" in e else None
-            if f not in texts or e["kind"] != "record": continue
-            if check.short(e) == check.record_name(e): continue
-            first = e["name"]
-            for _ in range(2):      # the text may hold the old name inside other words, so hash it again once that name is gone
-                new, old = check.record_name(e), check.short(e)
-                for g, t in texts.items():
-                    texts[g] = re.sub(rf"(?<![\w.'])((?:\w+\.)*){old}(?![\w'@])",
-                                      lambda m: m[1] + new if not m[1] or e["name"].endswith("." + m[1] + old) else m[0], t)
-                for g, t in texts.items(): write(g, t)
-                e["name"] = e["name"].removesuffix(old) + new
-            given.append(f"* `{first.rsplit('.', 1)[-1]}@...` in the log is `{e['name']}`")
+        given, made = [], set()
+        while True:      # one at a time, since a record's name follows from what is built, which holds the names of those before it
+            if hasattr(check, "exported"): check.exported.cache_clear()
+            said = io.StringIO()
+            try:
+                with contextlib.redirect_stdout(said): es = check.entries()      # a file's entries come after those of the files it imports
+            except SystemExit: raise Problem(said.getvalue().strip())
+            e = next((e for e in es if e.get("kind") == "record" and check.path_of(e) in texts and check.short(e) != check.record_name(e)), None)
+            if not e: break
+            new, old = check.record_name(e), check.short(e)
+            if old in made: raise Problem(f"the words above a record hold the record's own name ({old}), which Organum makes from those words. Take it out of them")
+            made.add(new)
+            for g, t in texts.items():
+                texts[g] = re.sub(rf"(?<![\w.'])((?:\w+\.)*){old}(?![\w'@])",
+                                  lambda m: m[1] + new if not m[1] or e["name"].endswith("." + m[1] + old) else m[0], t)
+                write(g, texts[g])
+            given.append(f"* `{old}@...` in the log is `{e['name'].removesuffix(old) + new}`")
+            build(box)
         if given and log in texts: write(log, texts[log] + "\n/-! The names of the records here:\n\n" + "\n".join(given) + "\n-/\n")
     finally:
         os.chdir(here)
