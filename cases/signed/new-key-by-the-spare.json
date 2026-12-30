@@ -1,0 +1,11 @@
+{
+ "about": "a new key that the spare key announced",
+ "kind": "signed",
+ "given": {
+  "entry": "{\"maker\": {\"tag\": \"35b723ac784895d334f0022848297e36\", \"called\": \"Ann\", \"keys\": [{\"key\": \"ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIHEys457PbKEeqLR2mXmBfTmhdYtYEBxL6JCEMOMGOA8\", \"spare\": \"ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIGSuy9Mp2ILRGdXNinpMRExesZJ36zC0ByCjALhQ5P35\", \"since\": \"2026-12-01T00:00:00Z\"}, {\"key\": \"ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIGbQi7CPrHE7KpiQTQ2YpU2PN+4ORiixdb2+3GabP287\", \"spare\": \"\", \"since\": \"2026-12-05T00:00:00Z\", \"signature\": \"-----BEGIN SSH SIGNATURE-----\\nU1NIU0lHAAAAAQAAADMAAAALc3NoLWVkMjU1MTkAAAAgZK7L0ynYgtEZ1c2KekxETF6xkn\\nfrMLQHIKMAuFDk/fkAAAAKa2V5LWNoYW5nZQAAAAAAAAAGc2hhNTEyAAAAUwAAAAtzc2gt\\nZWQyNTUxOQAAAEDziVpP8gHIp72ZxNgjziCut5sc4coPYyOo5SpcRgXGsvUgM8T3WecHqV\\nc+5z7fyqIO6c02QISJv4P6iQOcwTwH\\n-----END SSH SIGNATURE-----\\n\"}]}, \"says\": \"three frogs\"}",
+  "signature": "-----BEGIN SSH SIGNATURE-----\nU1NIU0lHAAAAAQAAADMAAAALc3NoLWVkMjU1MTkAAAAgZtCLsI+scTsqmJBNDZilTY837g\n5GKLF1vb7cZps/bzsAAAAMc2lnbmVkLWVudHJ5AAAAAAAAAAZzaGE1MTIAAABTAAAAC3Nz\naC1lZDI1NTE5AAAAQLyUlBJIfPcBhTTFW8vN/IYjkDtX3O7M7V+xPfqh/Sv8TN2ZH1hW4l\n44/X7NolIFP+2yGbSEMOFA3hjgpJuapg4=\n-----END SSH SIGNATURE-----\n"
+ },
+ "expect": {
+  "verdict": "accept"
+ }
+}

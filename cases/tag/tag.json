@@ -1,0 +1,10 @@
+{
+ "about": "a maker's tag is a fingerprint of their first public key",
+ "kind": "tag",
+ "given": {
+  "key": "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIHEys457PbKEeqLR2mXmBfTmhdYtYEBxL6JCEMOMGOA8"
+ },
+ "expect": {
+  "tag": "35b723ac784895d334f0022848297e36"
+ }
+}

@@ -100,7 +100,7 @@ class Log:
 
 def fingerprint(text):
     """A record's text without the day it was entered, hashed."""
-    return hashlib.sha256(re.sub(r'entered := "[\d-]*"', "", text).encode()).hexdigest()[:12]
+    return hashlib.sha256(re.sub(r'entered := "[\d-]*"', "", text).encode()).hexdigest()[:32]
 
 
 def files_hash(p):

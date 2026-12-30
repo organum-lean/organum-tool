@@ -1,6 +1,6 @@
 """Whose records an answer rests on, and which AI helped. A challenge says what it allows in definitions beside it:
 
-  def LivelyPond_people : List String := ["4827105936"]      only records these people entered
+  def LivelyPond_people : List String := ["8c1f0b…"]      only records these people entered
   def LivelyPond_sources : List String := ["clinicaltrials.gov"]   only records fetched from these sources
   def LivelyPond_no_ai : Bool := true      only work for which nobody names an AI
 
@@ -8,14 +8,16 @@ They are part of what a person certifies. This finds the facts; what is refused 
 import json, re
 
 from .platform import allowed
-from .project import HERE, Problem
+from .project import Problem, script
 
-TAG = re.compile(r"[1-9]\d{9}|[a-z][a-z0-9-]*:[A-Za-z0-9][\w.@-]*", re.ASCII)      # an Organum number, or a place and an account there
+TAG = re.compile(r"[0-9a-f]{32}|[a-z][a-z0-9-]*:[A-Za-z0-9][\w.@-]*", re.ASCII)      # a maker's tag, or a place and an account there
 ENDS = {"people": "_people", "sources": "_sources", "noAI": "_no_ai"}
 MADE = {"Answers": re.compile(r"(?m)^/-! An answer to .*?\. Made with (.+)\. -/$"), "Asked": re.compile(r"(?m)^Written with (.+)\. -/$")}
+WRITTEN = r"(?:(?!-/).)*?\bWritten with ([^\n]+?)\.\s*-/"      # at the end of the words above a definition, or of a note `/-! ... -/` for its whole file
+ABOVE, NOTE = re.compile(r"\A/--" + WRITTEN, re.S), re.compile(r"/-!" + WRITTEN, re.S)
 
 
-def whose(p, names): return {d["name"]: d for d in p.lean_json(HERE / "Whose.lean", *p.all_modules(), "--", *names)} if names else {}
+def whose(p, names): return {d["name"]: d for d in p.lean_json(script("Whose"), *p.all_modules(), "--", *names)} if names else {}
 
 
 def limits(p, index, challenges):
@@ -29,9 +31,9 @@ def limits(p, index, challenges):
             if given: out.setdefault(c, {"people": None, "sources": None})[k] = True
             continue
         given = read.get(n, {}).get("lists")
-        if given is None: raise Problem(f"{n} must be a list of texts, such as [\"4827105936\"]")
+        if given is None: raise Problem(f"{n} must be a list of texts, such as [\"8c1f0b…\"]")
         bad = [x for x in given if not (TAG.fullmatch(x) if k == "people" else re.fullmatch(r"[a-z0-9][a-z0-9.-]*\.[a-z]+", x))]
-        if bad: raise Problem(f"{n}: {bad[0]!r} is not " + ("somebody's number, such as 4827105936. It stands in each of their records, and `organum show me` shows yours" if k == "people" else "a source's address without https://, such as clinicaltrials.gov"))
+        if bad: raise Problem(f"{n}: {bad[0]!r} is not " + ("somebody's tag of 32 letters and digits. It stands in each of their records, and `organum show me` shows yours" if k == "people" else "a source's address without https://, such as clinicaltrials.gov"))
         out.setdefault(c, {"people": None, "sources": None})[k] = given
     return out
 
@@ -41,6 +43,39 @@ def helped(p, module):
     f = p.modules().get(module)
     m = f and f.parent.name in MADE and MADE[f.parent.name].search(f.read_text(encoding="utf-8"))
     return [m[1]] if m else []
+
+
+def writers(p, index):
+    """The AIs that are said to have written each declaration of this project: in its own words, or in a note for the whole file."""
+    out, texts = {}, {m: f.read_text(encoding="utf-8") for m, f in p.modules().items()}
+    for e in index:
+        if not e["lines"] or e["module"] not in texts: continue
+        own = "\n".join(texts[e["module"]].splitlines()[e["lines"][0] - 1:e["lines"][1]])
+        ais = [*helped(p, e["module"]), *NOTE.findall(texts[e["module"]]), *ABOVE.findall(own)]
+        if ais: out[e["name"]] = list(dict.fromkeys(ais))
+    return out
+
+
+def authors(p, index):
+    """Who wrote each definition, claim and challenge that can be used here, for a person to read. For what others published, Organum's check
+    confirmed the tag, and which AI helped is what its author said."""
+    from . import share      # which is above this file
+    ais, recorded = writers(p, index), {f"Organum.{p.name}.{r['name']}" for r in p.records}
+    with_ = lambda xs: f", written with {', '.join(xs)}" if xs else ""
+    me = f"{p.known.get(p.opened, p.opened)} ({p.opened}), in the project this is a copy of, unless it was changed here" if p.opened else p.who + (f" ({p.submitter})" if p.submitter not in ("", p.who) else "")
+    out = {e["name"]: me + with_(ais.get(e["name"])) for e in index if e["lines"] and e["name"] not in recorded}
+    for k in share.used(p).values():
+        for d in k.listing:
+            if d["kind"] != "record": out[d["name"]] = f"{k.called(80)} ({k.tag}), in {k.project}{with_(k.wrote(d['name']))}"
+    return out
+
+
+def grouped(by, names):
+    """The same for these names together, one line for each author."""
+    out = {}
+    for n in names:
+        if n in by: out.setdefault(by[n], []).append(n.rsplit(".", 1)[-1])
+    return [f"{', '.join(sorted(ns))}: {who}" for who, ns in out.items()]
 
 
 def by_ai(p):
@@ -53,22 +88,55 @@ def tagged(p):
     return {m: f" (made with an AI: {', '.join(ais)})" for m in p.modules() if (ais := helped(p, m))}
 
 
+def runs(p, index):
+    """The records that are what a program gave, here and in what others published. Which ways in are a program's is Lean's to say."""
+    from . import share      # which is above this file
+    from .platform import shared
+    routes = {e["name"]: e["intake"]["route"] for e in index if e["kind"] == "record"}
+    routes |= {d["name"]: d["intake"]["route"] for k in share.used(p).values() for d in k.listing if d.get("intake")}
+    return {n for n, ran in zip(routes, shared(routes=list(routes.values()))["ran"]) if ran} if routes else set()
+
+
 def origins(p, found):
     """Who entered each record, and where it was fetched, as far as somebody checked it: the tool, for this project's own
     records, and Organum's check, for those in Organum and those that people published. What another file says about itself is no proof."""
     from . import share      # which is above this file
     own, out, theirs = p.modules(), [], share.used(p)
     entered = {f"Organum.{p.name}.{r['name']}": r["submitter"] for r in p.records if r.get("submitter")}      # in a project that was opened; it can't be published as one's own
+    here = {f"Organum.{p.name}.{r['name']}" for r in p.records}      # what `organum record` entered. Another file of the project can say anything
     readers = {f"Organum.{p.name}.{r['name']}": r["read_by"] for r in p.records if r.get("read_by")}
     for r in found["records"]:
         shared = r["module"] not in own and (p.root / ".lake" / "packages" / "organum" / (r["module"].replace(".", "/") + ".lean")).is_file()
-        by = theirs.get((r["module"] or "").removeprefix("Used."))      # only its own number: the account behind it was shown to the person
-        known = shared or r["module"] in own and r["submitter"] in (p.submitter, entered.get(r["name"])) or by and r["submitter"] == by.number
+        by = theirs.get((r["module"] or "").removeprefix("Used."))      # only its own tag: the person allowed it
+        known = shared or r["name"] in here and r["module"] in own and r["submitter"] in (p.submitter, entered.get(r["name"])) or by and r["submitter"] == by.tag
         route = r["route"] or ""
         reader = re.search(r" Read from the original by an AI: (.*?)\.(?: |$)", by.bundle["words"].get(r["name"], "")) if by else None
         ais = [*by.ais(), *([reader[1]] if reader else [])] if by else [readers[r["name"]]] if r["name"] in readers else []
-        out.append({"ais": list(dict.fromkeys(ais)), "record": r["name"].removeprefix("Organum."), "who": r["submitter"] if known else None, "source": route.removeprefix("fetch:") if known and not by and route.startswith("fetch:") else None})
-    return out + [{"ais": [], "record": n.removeprefix("Organum.") + " (made without being entered)", "who": None, "source": None} for n in found["made"]]
+        out.append({"ais": list(dict.fromkeys(ais)), "record": r["name"], "who": r["submitter"] if known else None, "source": route.removeprefix("fetch:") if known and not by and route.startswith("fetch:") else None})
+    return out + [{"ais": [], "record": n, "who": None, "source": None} for n in found["made"]]
+
+
+def open_to_all(l):
+    """Whether a challenge takes records from anybody and from any source."""
+    return not l or l["people"] is None and l["sources"] is None
+
+
+def entered(p, index, challenge, limits):
+    """The records of this project, of the work it uses, and those that the challenge names: {name: (who entered it and where it came from, for a person to read; whether the limits allow it)}."""
+    from . import share      # which is above this file
+    found = [{"name": e["name"], "module": e["module"], "submitter": e["intake"]["submitter"], "route": e["intake"]["route"]} for e in index if e["kind"] == "record" and not e["module"].startswith("Used.")]
+    theirs = share.used(p)
+    found += [{"name": d["name"], "module": f"Used.{k.key}", "submitter": d["intake"]["submitter"], "route": d["intake"]["route"]} for k in theirs.values() for d in k.listing if d.get("intake")]
+    there = {r["name"] for r in found}
+    found += [r for r in whose(p, [challenge]).get(challenge, {"records": []})["records"] if r["name"] not in there]
+    out = {}
+    for r, o in zip(found, origins(p, {"records": found, "made": []})):
+        k = theirs.get(r["module"].removeprefix("Used."))
+        who = f"{k.called(80)} ({k.tag}), in {k.project}" if k else f"you ({o['who']})" if o["who"] and o["who"] == p.submitter else named(p, o["who"]) if o["who"] else "somebody, and nothing shows who"
+        route = share.one_line(r["route"] or "", 200)
+        came = "it doesn't say from where" if route in ("", "<not a literal>") else "typed in by hand" if route == "manual" else route
+        out[r["name"]] = (f"{r['name'].rsplit('.', 1)[-1]}: entered by {who}. Source: {came}", not limits or not allowed(json.dumps({"noAI": False, **limits}), "[]", json.dumps([o])))
+    return out
 
 
 def refusals(p, asked):
@@ -77,7 +145,7 @@ def refusals(p, asked):
     found = whose(p, sorted({n for n, _ in asked}))
     out = {}
     for n, l in asked:
-        if why := [named(p, w) for w in allowed(json.dumps({"noAI": False, **l}), json.dumps(helped(p, found[n].get("module"))), json.dumps(origins(p, found[n])))]: out[n] = "; ".join(why)
+        if why := [named(p, w.replace("it rests on Organum.", "it rests on ")) for w in allowed(json.dumps({"noAI": False, **l}), json.dumps(helped(p, found[n].get("module"))), json.dumps(origins(p, found[n])))]: out[n] = "; ".join(why)
     return out
 
 

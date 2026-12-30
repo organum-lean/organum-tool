@@ -6,7 +6,7 @@ import json, os, re, subprocess, sys, tempfile, time
 from pathlib import Path
 
 from . import challenges as chal
-from .project import HERE, Problem
+from .project import HERE, Problem, takes
 
 MOMENTS = ("certify",)
 SECONDS, MEMORY = 30, 2048      # what one may take once Lean has read the project, the memory in MB
@@ -59,17 +59,6 @@ def alone(p, *args):
             if it.poll() is None: it.kill(); it.communicate()
     said = next((l for l in out.splitlines() if l.startswith("{")), None)
     return json.loads(said) if said and not it.returncode else {"why": "it stopped before the end: " + (err + out).strip()[-200:]}
-
-
-def takes(pid):
-    """The memory, in MB, that this program and those it started hold now. Lean limits its own only while it reads a file."""
-    if sys.platform == "win32":
-        said = subprocess.run(["tasklist", "/FI", f"PID eq {pid}", "/FO", "CSV", "/NH"], capture_output=True, text=True, errors="replace").stdout
-        return int("0" + re.sub(r"\D", "", said.strip().rsplit('","', 1)[-1])) >> 10
-    rows = [tuple(map(int, l.split())) for l in subprocess.run(["ps", "-A", "-o", "pid=,ppid=,rss="], capture_output=True, text=True).stdout.splitlines()]
-    ours = {pid}
-    while more := {a for a, b, _ in rows if b in ours} - ours: ours |= more
-    return sum(kb for a, _, kb in rows if a in ours) >> 10
 
 
 def plain(s):

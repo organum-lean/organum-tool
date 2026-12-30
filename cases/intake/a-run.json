@@ -1,0 +1,14 @@
+{
+ "about": "an entry that is what a program gave",
+ "kind": "intake",
+ "given": {
+  "source": "none",
+  "entered": "2026-12-29",
+  "route": "run: python dice.py seed.txt",
+  "submitter": "11111111111111111111111111111111"
+ },
+ "expect": {
+  "verdict": "accept",
+  "ran": true
+ }
+}

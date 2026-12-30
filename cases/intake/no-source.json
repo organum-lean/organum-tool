@@ -1,0 +1,13 @@
+{
+ "about": "an entry that leaves its source blank, instead of `none` or `unknown`",
+ "kind": "intake",
+ "given": {
+  "source": "",
+  "entered": "2026-12-29",
+  "route": "manual",
+  "submitter": "11111111111111111111111111111111"
+ },
+ "expect": {
+  "verdict": "refuse"
+ }
+}

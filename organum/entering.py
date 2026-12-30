@@ -1,7 +1,7 @@
 """How data comes in: a file from anywhere, an address, rows typed by hand, or a paper or picture that an AI reads. All of them
 become a table under data/ and a draft in .organum/drafts/. A person sees the draft, and only then is it a record.
 What must be known before it is entered, and what the record then says, is Lean's (Organum/PlatformEntry.lean)."""
-import csv, datetime, io, json, re, shutil, sys, unicodedata, urllib.error, urllib.parse, urllib.request
+import csv, datetime, hashlib, io, json, os, platform, re, shutil, sys, unicodedata, urllib.error, urllib.parse, urllib.request
 from pathlib import Path
 
 from . import ai, records as rec
@@ -131,21 +131,23 @@ def begin(p, a, ask):
 def bring(p, a, ask):
     away = is_address(a.file)
     if away: public(a.file)
+    if a.run_ and (a.file or a.typed or a.ask or a.made_by or a.originals): raise Problem("--run makes the table itself, so it takes no file and none of the other ways in: organum record --run \"python dice.py\" --name dice --about \"one throw\"")
+    if (a.with_ or a.code or a.inputs) and not a.run_: raise Problem("--with, --code and --inputs say more about a program that --run runs")
     if a.typed and (a.file or a.ask or a.made_by): raise Problem("--typed is for rows you type yourself, so it takes no file and no program")
     if a.ask and a.made_by: raise Problem("--ask has your AI read the file. Leave out --made-by")
     if a.read_by is not None and not (a.read_by.strip() and a.originals): raise Problem("--ai names the AI that read the table, and --originals the file it read. To have an AI read it now, say with --ask what to look for")
     if not away and a.file and not Path(a.file).is_file() and not (a.made_by and inside(p, a.file)): raise Problem(f"no file {a.file}")
     stem = Path(urllib.parse.unquote(urllib.parse.urlsplit(a.file).path)).stem if away else Path(a.file).stem if a.file else ""
-    name = ask(a.name, "A short name for it, one word") if a.typed else a.name or re.sub(r"\W+", "_", stem, flags=re.ASCII).strip("_")
+    name = ask(a.name, "A short name for it, one word") if a.typed or a.run_ else a.name or re.sub(r"\W+", "_", stem, flags=re.ASCII).strip("_")
     if not name: raise Problem("give it a name: --name NAME")
     name = name[0].lower() + name[1:]
     if not re.fullmatch(r"[a-z]\w*", name, re.ASCII) or name in rec.KEYWORDS: raise Problem(f"{name!r} can't be its name. Give one word that starts with a letter: --name NAME")
-    if any(r.get("name") == name for r in p.records): raise Problem(f"there is a record {name} already. If its file changed, run `organum record` alone.")
+    if any(r.get("name") == name for r in p.records): raise Problem(f"there is a record {name} already. If its file changed, run `organum record` alone. To enter it in another way, such as with another --type, take it out first: organum withdraw {name}")
     c = ai.chosen(a.ai) if a.ask else None
     about = ask(a.about, "What is one row")
-    origin, detail = a.origin or ("person" if a.typed else None), a.detail
+    origin, detail = a.origin or ("person" if a.typed else "program" if a.run_ else None), a.detail
     if not origin: origin = ask(None, "What did it come from", rec.ORIGINS)
-    if origin and not detail and sys.stdin.isatty(): detail = input("Which one, and how (Enter to skip): ").strip()
+    if origin and not detail and not a.run_ and sys.stdin.isatty(): detail = input("Which one, and how (Enter to skip): ").strip()
     if not origin or not about: raise Problem("say what it is and what it came from: --about \"...\" --from " + "|".join(rec.ORIGINS))
     r = {"name": name, "about": about, "from": origin, **{k: v for k, v in (("detail", detail), ("made_by", a.made_by), ("shape", a.shape), ("read_by", a.read_by)) if v}}
     if a.type: r["types"] = dict(typing(t) for t in a.type)
@@ -162,8 +164,12 @@ def bring(p, a, ask):
     if apart: originals.insert(0, (inside(p, a.file) if not away else None) or place(p, name, f"data/originals/{name}{kind}", data))
     if originals: r["originals"] = originals
 
-    r["file"] = f"data/{name}.csv" if a.typed or apart else (inside(p, a.file) if not away else None) or place(p, name, f"data/{name}{kind}", data)
+    r["file"] = f"data/{name}.csv" if a.typed or a.run_ or apart else (inside(p, a.file) if not away else None) or place(p, name, f"data/{name}{kind}", data)
     if a.typed: place(p, name, r["file"], typed().encode())
+    if a.run_:
+        if origin != "program": raise Problem("what --run enters came from a program, so leave out --from")
+        r["run"], given = ran(p, a)
+        place(p, name, r["file"], given)
     if a.made_by:
         if (p.root / r["file"]).is_file() and not rec.same_table(p, r) and name not in waiting(p):
             raise Problem(f"{r['file']} is there already, and is not what `{a.made_by}` makes from the original files. Move it away to have it written")
@@ -177,9 +183,62 @@ def bring(p, a, ask):
             (p.root / r["file"]).unlink()
             raise Problem(f"{r['read_by']} did not answer with a table ({e}). It said:\n" + "\n".join("  " + plain(l, 200) for l in table.splitlines()[:8]))
     if r.get("fetched_from") or r.get("read_by"): r["original_sha256"] = rec.original_hash(p, r)
+    if lacks := unknown(p, r): r["unknown"] = lacks
     rec.lean_text(p, r, "2000-01-01", draft=True)      # refuse a table we cannot read
     save(p, r)
     return r
+
+
+def unknown(p, r):
+    """What this record can't say about how it came in. It is entered with it, so that a reader sees what is missing."""
+    spoken = spoken_of(p, r["run"]) if r.get("run") else []
+    kept = bool(r.get("originals") or r.get("fetched_from"))
+    columns = [re.sub(r"\W+", "_", c.lower()) for c in rec.table(p, p.root / r["file"])[0]]
+    return [what for missing, what in (
+        (not r.get("detail") and not kept and not r.get("run"), f"which {r['from']}"),
+        (r["from"] == "paper" and not kept, "what the paper says, since no copy is kept here"),
+        (r["from"] == "paper" and not r.get("read_by") and not r.get("made_by") and not r.get("fetched_from"), "whether a person or an AI read it"),
+        (r.get("read_by") and "found_in" not in columns, "where in the original each row stands"),
+        (r.get("run"), "whether the program read files that aren't named" + (f". Its text speaks of {', '.join(spoken)}" if spoken else "")),
+        (r["from"] == "program" and not r.get("run") and not r.get("made_by"), "the command, the program's version and what it read")) if missing]
+
+
+def spoken_of(p, run, most=5):
+    """Files and folders of the project whose names stand in a program's text and that its run doesn't name. A hint: a program can put a name
+    together, or read outside the project."""
+    named = [f for f, _ in [*run["code"], *run["inputs"]]]
+    text = "\n".join((p.root / f).read_bytes().decode("utf-8", "replace") for f, _ in run["code"])
+    found = []
+    for d, folders, files in os.walk(p.root):
+        folders[:] = [x for x in folders if x[0] != "." and x != "__pycache__"]
+        at = lambda x: (Path(d) / x).relative_to(p.root).as_posix()
+        found += [at(x) + "/" for x in folders if re.search(rf"(?<![\w.-]){re.escape(x)}[/\\\"']", text) and not any(n.startswith(at(x) + "/") for n in named)]
+        found += [at(x) for x in files if at(x) not in named and re.search(rf"(?<![\w.-]){re.escape(x)}(?![\w-])", text)]
+    found.sort()
+    return found[:most] + (["others"] if len(found) > most else [])
+
+
+def ran(p, a):
+    """Run a program once, and what must be known of that run: (details, what it printed)."""
+    from .plugins import output, words
+    inside_ = lambda f: inside(p, p.root / f) if (p.root / f).is_file() else None
+    first, *rest = words(a.run_)
+    named = [f for w in ([first] if inside_(first) else []) + rest if (f := inside_(w))]
+    code, inputs = [inside_(f) or f for f in a.code or named[:1]], [inside_(f) or f for f in a.inputs or []]
+    inputs += [f for f in named if f not in code and f not in inputs]
+    if not code: raise Problem("say which file of this project holds the program, so that others can look at it: --code dice.c")
+    if gone := [f for f in [*code, *inputs] if not inside_(f)]: raise Problem(f"{gone[0]} is no file of this project. Copy it in first")
+    if a.with_:
+        language, _, version = a.with_.strip().rpartition(" ")
+        if not language or not re.search(r"\d", version): raise Problem("say what ran it and in which version, the version last: --with \"C, gcc 14.2.0\"")
+    elif first == sys.executable: language, version = "Python", platform.python_version()
+    else: raise Problem("say what ran it and in which version, the version last: --with \"C, gcc 14.2.0\"")
+    prints = lambda fs: [[f, hashlib.sha256((p.root / f).read_bytes()).hexdigest()] for f in fs]
+    before = prints([*code, *inputs])
+    given = output(p, a.run_).encode()
+    if prints([*code, *inputs]) != before: raise Problem("the program changed its own files while it ran, so nobody could repeat this run")
+    day = datetime.datetime.now(datetime.timezone.utc).date().isoformat()
+    return {"command": a.run_, "language": language, "version": version, "code": prints(code), "inputs": prints(inputs), "output": hashlib.sha256(given).hexdigest(), "who": p.submitter, "day": day}, given
 
 
 def save(p, r): write(folder(p) / f"{r['name']}.json", json.dumps(r, indent=1, ensure_ascii=False) + "\n")
@@ -222,6 +281,7 @@ def preview(p, r):
     if cut: lines.insert(21, f"... {len(rows) - 25} more rows ...")
     width = max(len(plain(c)) for c in columns)
     said = [f"{r['name']}: {len(rows)} row{'s' * (len(rows) != 1)}. One row is: {plain(r['about'], 300)}", f"  came from  {plain(rec.origin(p, r | {'unseen': False}), 1000)}"]
+    if r.get("run") and r.get("unknown"): said.append(f"  ! not known  {plain('; '.join(r['unknown']), 500)}\n    If it read other files, start over and name each: --inputs FILE")
     if r.get("asked"): said.append(f"  asked for  {plain(r['asked'], 300)}")
     if r.get("originals"): said.append(f"  original   {', '.join(f.relative_to(p.root).as_posix() for f in rec.originals(p, r)[:5])}")
     said += [f"  table      {r['file']}", "", *("  " + l for l in lines), "", "  Each column is entered as:"]

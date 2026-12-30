@@ -54,7 +54,7 @@ def make(p, files):
         out.append("<h2>Challenges, and what answers them</h2>")
         for q in c["challenges"]:
             out.append(f"<article><p><b>{e(q['says'])}</b></p>{p_(p.label(q['name']), 'small')}{p_(q['certified'][0].upper() + q['certified'][1:] + '.', 'warn' if q['doubt'] else 'small')}"
-                       + ("".join(p_(f"Answered by {n.rsplit('.', 1)[-1]}: {q['said'][n]}", "small") for n in q["answers"]) or p_("No answer yet.", "small"))
+                       + ("".join(p_(f"{n.rsplit('.', 1)[-1]} no longer counts as an answer: {no}", "warn") if (no := q.get("fallen", {}).get(n)) else p_(f"Answered by {n.rsplit('.', 1)[-1]}: {q['said'][n]}", "small") for n in q["answers"]) or p_("No answer yet.", "small"))
                        + p_(q["corrected"] and f"Corrected since it was certified: {names(q['corrected'])}.", "small") + lean(words.get(q["name"], {}).get("lean")) + "</article>")
     if c["sentences"]:
         out.append("<h2>Sentences of the paper, and the claims behind them</h2>")
@@ -62,7 +62,8 @@ def make(p, files):
             out.append(f"<article>{p_(s['text'])}{p_('Rests on ' + names(s['claims']), 'small')}" + (p_("Known difference: the paper says something else.", "warn") if s["known_difference"] else "") + "</article>")
     out.append("<h2>Everything proved</h2>")
     for t in c["claims"]:
-        rests = f"Rests on the records {names(t['records'])}." if t["records"] else (
+        ran = [r for r in t["records"] if records.get(r, {}).get("ran")]
+        rests = f"Rests on the records {names(t['records'])}." + (f" {names(ran)}: a program's run, and Lean didn't check what the program did." if ran else "") if t["records"] else (
             "Rests on no record, though it has figures or text typed in. No source is kept for them." if t["typed"] else "Rests on no record: mathematics, not a finding about the world.")
         out.append(f"<article>{p_(t['doc'] or t['name'])}{p_(p.label(t['name']), 'small')}{p_(rests, 'warn' if t['typed'] else 'small')}"
                    f"{p_(t['words'] and 'Uses the words ' + names(t['words']) + '.', 'small')}{lean(t['says'])}</article>")

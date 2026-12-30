@@ -89,9 +89,10 @@ end Organum.{p.name}
     if wrong:       # in Organum's own form, so that every certificate that lists the record shows it
         here = f"{p.name}Retractions{number}"
         home = {n: next(m for m, f in mods.items() if re.search(rf"(?m)^def {re.escape(n.rsplit('.', 1)[-1])}\s*:", f.read_text(encoding="utf-8"))) for n, _ in wrong}
+        more = f', who := "{p.submitter}", day := "{day}"' if "  who " in (box / "Organum" / "Core.lean").read_text(encoding="utf-8") else ""      # Organum before Dec 29, 2026 didn't ask
         body = "\n".join(f"""/-- a record that turned out wrong. -/
 def retraction{number}_{i} : Retraction :=
-  {{ record := "{n.removeprefix('Organum.')}", reason := "{REASON}{i}" }}
+  {{ record := "{n.removeprefix('Organum.')}", reason := "{REASON}{i}"{more} }}
 """ for i, (n, _) in enumerate(wrong, 1))
         write(box / "Organum" / f"{here}.lean", entry("\n".join(["import Organum.Core", *(f"import {m}" for m in sorted(set(home.values())))])
               + f"\n\nnamespace Organum.{p.name}\n\n{body}\nend Organum.{p.name}\n", here, renamed, p, day))
@@ -166,6 +167,7 @@ def main(show=""):
     shown = sorted((picked | told) - public)
     answer = log.ask({"publish": {"files": files_hash(p), "records": used, "shown": shown}})      # nothing is kept
     if example(p): raise Problem("the frog example of a new project is still here, and it isn't your work. Take it out with `organum withdraw --example`, then `organum check`")
+    if p.mathlib: raise Problem("this project uses Mathlib, and Organum's own repository takes only work on plain Lean. `organum publish` can")
     if share.used(p): raise Problem("this project uses what others published, and Organum's own repository can't take that yet. `organum publish` can")
     print("Preparing a push and running Organum's own checks on it ...", flush=True)
     where = {r["id"]: r["name"] for r in (json.loads(p.last_check.read_text(encoding="utf-8"))["records"] if p.last_check.is_file() else [])}
