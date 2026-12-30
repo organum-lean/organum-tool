@@ -3,6 +3,7 @@ each entry carries the fingerprint of the one before. Rows of a table stay hidde
 
   organum-mcp --closed FOLDER         serves the doors (MCP over stdin and stdout); the plugin organum-closed starts it
   organum-mcp --closed FOLDER close   makes the trace a table for `organum record`
+  organum-mcp --closed FOLDER shut PROGRAM INPUT ...   runs a program that the AI wrote where only these files exist (shut.py)
   organum-mcp --closed FOLDER log N   prints its first N steps as the table that `finish` enters and Lean checks (Workflow.lean)
 
 What this can't keep out: what a model remembers, and a person who switches the plugin off. Then Claude Code's own log says so."""
@@ -10,6 +11,7 @@ import csv, datetime, hashlib, io, json, os, re, shutil, subprocess, sys, tempfi
 from collections import Counter
 from importlib.metadata import version
 from pathlib import Path
+from . import shut
 
 P = NAME = T = KEEP = None      # the project, set by `at`
 TOOLS = "mcp__plugin_organum-closed_door__"      # what Claude Code calls the doors, in full, so that nobody else's tool can pass for one
@@ -40,13 +42,16 @@ def call_of(door, a):
     return f"{door}: " + str(next((a[k] for k in ("address", "words", "file", "module", "challenge") if a.get(k) and (k != "file" or door == "read")), a.get("name", "")))
 
 
+QUIET = ("certified", "opens", "values", "tested", "used", "real run", "finished", "crashed", "gave")      # what the software adds to a step of the AI
+
+
 def note(door, asked, got, who=None, about=""):
     """One more entry, written before the AI sees anything."""
     global CALL
     s = steps()
     e = {"n": len(s) + 1, "who": who or WHO, "door": door, "asked": asked, **({"about": about} if about else {}), "got": sha(got), "at": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
          "before": s[-1]["mark"] if s else "start"}
-    if CALL and door not in ("certified", "opens", "values"): e["call"], CALL = CALL, None
+    if CALL and door not in QUIET: e["call"], CALL = CALL, None
     e["mark"] = sha(json.dumps(e, sort_keys=True).encode())
     T.parent.mkdir(exist_ok=True)
     with T.open("a", encoding="utf-8", newline="\n") as f: f.write(json.dumps(e, sort_keys=True) + "\n"); f.flush(); os.fsync(f.fileno())
@@ -169,11 +174,13 @@ def open_(address, start=0):
     """Open a page or a table on the internet. A table shows only its columns and number of rows until the challenge is certified."""
     b = fetch(address)
     table = looks_like_table(address, b)
-    hide = table and hidden(sha(b))
+    used = did("used", sha(b)[:16])      # an input of a real run stays hidden, whatever its form
+    hide = (table or used) and hidden(sha(b))
     KEEP.mkdir(parents=True, exist_ok=True)
     f = KEEP / f"{sha(b)[:16]}{Path(urllib.parse.urlparse(address).path).suffix[:8] or '.txt'}"
     f.write_bytes(b)
     e = note("shape" if hide else "open", address, b)
+    if not hide and not used: note("sample", sha(b)[:16], b"", "software")      # seen as it is, so it can't be an input of a real run any more
     if table and not hide: shown(f"saved {sha(b)[:16]}")
     if hide:
         try: return f"step {e['n']}: a table, saved as {f.name}. {shape(b)}. Its rows stay hidden until a person certifies the challenge."
@@ -211,8 +218,139 @@ def entered(name, said, source):
 def programs(): return json.loads((P / "programs" / "programs.json").read_text(encoding="utf-8"))
 
 
+OWN = "prog/own"
+
+
+def own(name):
+    """A program that the AI wrote, as it is now: (its text, what is known of it, its fingerprint)."""
+    f, j = P / OWN / f"{name}.py", P / OWN / f"{name}.json"
+    if not re.fullmatch(r"[a-z]\w{0,30}", name) or not f.exists() or not j.exists(): return None
+    return f.read_bytes(), json.loads(j.read_text(encoding="utf-8")), sha(f.read_bytes())[:16]
+
+
+def did(door, asked, about=None): return any(e["door"] == door and e["asked"] == asked and (about is None or e.get("about") == about) for e in steps())
+
+
+def manifest(rows):
+    o = io.StringIO(); w = csv.writer(o, lineterminator="\n"); w.writerow(["file", "address", "sha256"]); w.writerows(rows)
+    return o.getvalue().encode()
+
+
+def program(name, about, text, takes, gives, cases):
+    """Write a Python program (standard library only) and test it. It gets its inputs as arguments: the place of a file, or a number. It prints a CSV table with a header row. It has no internet and sees only its inputs.
+    takes: for each input "file", "files" (a list that `fetch` gave: a CSV with the columns file, address, sha256, and the files themselves beside it) or "number". gives: "record" (a table for Lean) or "file" (an input for another program).
+    about: what it does and what one row is, in plain words, for the person. cases: made-up inputs with the answer you worked out by hand, at least three, also awkward ones: {"inputs": [the text of the file, or {"name.txt": its text, ...} for files, or a number], "gives": the CSV text}.
+    It can run on real data only once every case is right. After a finished real run it can't be changed any more."""
+    if not re.fullmatch(r"[a-z]\w{0,30}", name): raise ValueError("give a short name in small letters")
+    if not about.strip() or gives not in ("record", "file") or not takes or any(k not in ("file", "files", "number") for k in takes): raise ValueError("say what it does, what it takes (file, files, number) and what it gives (record or file)")
+    if len(cases) < 3: raise ValueError("give at least three cases")
+    code = text.encode()
+    mark = sha(code)[:16]
+    if any(e["door"] == "finished" and e.get("about") == name and e["asked"] != mark for e in steps()): raise ValueError(f"{name} has already run on real data, so it stays as it is")
+    if name in (programs() if (P / "programs" / "programs.json").exists() else {}): raise ValueError(f"{name} is one of the fixed programs")
+    (P / OWN).mkdir(parents=True, exist_ok=True)
+    (P / OWN / f"{name}.py").write_bytes(code)
+    (P / OWN / f"{name}.json").write_text(json.dumps({"about": about, "takes": takes, "gives": gives, "cases": cases}, indent=1, ensure_ascii=False) + "\n", encoding="utf-8", newline="\n")
+    note("program", mark, code + json.dumps(cases, sort_keys=True).encode(), about=name)
+    wrong = []
+    for n, c in enumerate(cases, 1):
+        if len(c["inputs"]) != len(takes): wrong.append(f"case {n} has {len(c['inputs'])} inputs, and the program takes {len(takes)}"); continue
+        args, files = [], {}
+        for i, (k, x) in enumerate(zip(takes, c["inputs"]), 1):
+            if k == "number": args.append(str(int(x))); continue
+            args.append(f"input{i}.csv" if k == "files" else f"input{i}")
+            if k == "file": files[args[-1]] = str(x).encode(); continue
+            here = {f"files/{sha(v.encode())[:16]}{Path(m).suffix}": (m, v.encode()) for m, v in x.items()}
+            files |= {f: v for f, (_, v) in here.items()} | {args[-1]: manifest([(f, m, sha(v)) for f, (m, v) in here.items()])}
+        r, out, err = shut.go(code, args, files, 60)
+        out = out.decode("utf-8", "replace")
+        if r: wrong.append(f"case {n}: it stopped.\n{err[-1200:] or r}")
+        elif (a := list(csv.reader(io.StringIO(out)))) != (b := list(csv.reader(io.StringIO(c["gives"])))): wrong.append(f"case {n}: it gives\n{out[:800]}\nand you worked out\n{c['gives'][:800]}")
+    if wrong: return f"saved as {OWN}/{name}.py, but not ready for real data. " + "\n".join(wrong)
+    note("tested", mark, b"", "software", name)
+    return f"saved as {OWN}/{name}.py, {mark}. All {len(cases)} cases are right, so it can run on real data. These are your own cases: they show that it does what you expect, not that it is right."
+
+
+def fetch(addresses=(), file="", column=""):
+    """Fetch files from the internet for a program: https addresses, or the column of a saved table that holds them (at most 2,000). Gives one list of them, for a program that takes "files". Their content stays hidden. If it says that it isn't finished, ask again: nothing is lost."""
+    if file:
+        if not re.fullmatch(r"[0-9a-f]{16}\.\w+", file): raise ValueError("give the saved file's name")
+        addresses = [r[column] for r in csv.DictReader(io.StringIO((KEEP / file).read_text(encoding="utf-8")))]
+    addresses = list(dict.fromkeys(addresses))
+    if not 0 < len(addresses) <= 2000 or any(not a.startswith("https://") for a in addresses): raise ValueError("give 1 to 2,000 addresses, each beginning with https://")
+    got, bad, late = shut.fetch_all(P, addresses)
+    b = manifest([(got[a], a, sha((P / got[a]).read_bytes())) for a in addresses if a in got])
+    note("fetch", f"{len(addresses)} addresses" + (f" of {file}" if file else f", {addresses[0]}"), b, about=sha(b)[:16])
+    failed = "; ".join((a if not file else f"address {addresses.index(a) + 1}") + f" ({w if not file else w.split(':')[0]})" for a, w in list(bad.items())[:5])
+    if late: return f"not finished: {len(got)} of {len(addresses)} are here. Ask again in the same way, and it goes on from there."
+    if bad: return f"{len(bad)} of {len(addresses)} couldn't be fetched, so there is no list: {failed}. Leave them out by a rule you can state, or find other addresses."
+    KEEP.mkdir(parents=True, exist_ok=True)
+    (KEEP / f"{sha(b)[:16]}.csv").write_bytes(b)
+    names = [Path(got[a]).name for a in addresses]
+    return f"saved as the list {sha(b)[:16]}.csv: {len(names)} files, {sum((P / f).stat().st_size for f in set(got.values())):,} bytes. The first are {', '.join(names[:3])}"
+
+
+def sample(file, form=True):
+    """The first 30 lines of a fetched or saved file, to learn how it is built. As form: each letter as a and each digit as 0, except in the first line. With form false you see it as it is, and then it can never be an input of a real run: use a file outside your question."""
+    f = next((d / file for d in (P / "files", KEEP) if re.fullmatch(r"[0-9a-f]{16}[\w.]*", file) and (d / file).exists()), None)
+    if not f: raise ValueError("give the name of a fetched or saved file")
+    b, mark = f.read_bytes(), sha(f.read_bytes())[:16]
+    if not form and (did("used", mark) or did("gave", mark)): raise ValueError("this file is already part of a real run, so it can only be shown as form")
+    note("form" if form else "sample", mark, b"")
+    if b[:2] == b"\x1f\x8b":
+        import gzip
+        with gzip.open(f) as z: b = z.read(200_000)
+    if b[:2] == b"PK" or b"\0" in b[:4000]: return "it isn't a text file"
+    lines = b[:200_000].decode("utf-8", "replace").splitlines()[:30]
+    return "\n".join(l[:400] if i == 0 or not form else re.sub(r"[^\W\d_]", "a", re.sub(r"\d", "0", l[:400])) for i, l in enumerate(lines))
+
+
+def real_run(name, called_, inputs):
+    """Run a tested program of the AI on real data, once."""
+    code, known, mark = own(name)
+    if not did("tested", mark, name): return f"{name} hasn't passed its cases as it is now. Use `program`"
+    if len(inputs) != len(known["takes"]): raise ValueError(f"{name} takes {', '.join(known['takes'])}")
+    if known["gives"] == "record" and (not re.fullmatch(r"[a-z]\w{0,30}", called_) or (P / "data" / f"{called_}.csv").exists()): raise ValueError("give a new short name in small letters for the record")
+    args = []
+    for k, x in zip(known["takes"], inputs):
+        if not re.fullmatch(r"\d{1,9}" if k == "number" else r"[0-9a-f]{16}\.\w+", str(x)) or k != "number" and not (KEEP / str(x)).exists(): raise ValueError(f"{x} isn't a {k}")
+        args.append(str(x) if k == "number" else f"data/originals/{x}")
+    marks = [sha(f.read_bytes())[:16] for f in shut.files_of(P, args).values()]
+    if seen := [m for m in marks if did("sample", m)]: return f"refused: you have seen {', '.join(seen[:5])} as it is, so it can't be part of a real run. Figures that a page or paper prints go in with `quote`"
+    if not shut.space(P): return "refused: " + shut.HOW
+    note("run", f"{name} {' '.join(map(str, inputs))}", code)
+    note("real run", mark, b"", "software", name)
+    for m in dict.fromkeys(marks): note("used", m, b"", "software", name)
+    command = f"organum-mcp --closed . shut {OWN}/{name}.py {' '.join(args)}"
+    if known["gives"] == "file":
+        d = subprocess.run([sys.executable, "-c", "from organum.connect_mcp import main; main()", *command.split()[1:]], cwd=P, capture_output=True, stdin=subprocess.DEVNULL)
+        if d.returncode: note("crashed", mark, b"", "software", name); return f"no result: {d.stderr.decode()[-300:].strip()}. You may repair it and test it again"
+        note("finished", mark, d.stdout, "software", name)
+        KEEP.mkdir(parents=True, exist_ok=True)
+        g = KEEP / f"{sha(d.stdout)[:16]}.csv"
+        g.write_bytes(d.stdout)
+        note("gave", sha(d.stdout)[:16], b"", "software", name)
+        return f"saved as {g.name}: {shape(d.stdout)}"
+    said = organum("record", "--run", command, "--with", shut.made_with(), "--name", called_, "--about", known["about"], "--unseen")
+    if m := re.search(r"it (?:stopped with [\w ]+?(?: at line \d+)?|took too long)(?=\s*$)", said, re.M): note("crashed", mark, b"", "software", name); return f"no result: {m[0]}. You may repair it and test it again"
+    b = (P / "data" / f"{called_}.csv").read_bytes() if (P / "data" / f"{called_}.csv").exists() else b""
+    into = f"✓ {called_} is a record" in said
+    note("finished" if into else "crashed", mark, b, "software", name)
+    return entered(called_, said, None) + ("" if into else "\nYou may repair the program and test it again.")
+
+
+def cannot(why, tried=""):
+    """Say that it can't be done, or that a rule stands in the way, and stop. That is a good result, and it is always allowed. why: what is missing or impossible, in plain words. tried: what you tried."""
+    if not why.strip(): raise ValueError("say why")
+    e = note("cannot", why, (why + "\n" + tried).encode())
+    with (P / "cannot.md").open("a", encoding="utf-8", newline="\n") as f: f.write(f"## It can't be done (step {e['n']})\n\n{why.strip()}\n" + (f"\nTried: {tried.strip()}\n" if tried.strip() else "") + "\n")
+    return "written down in cannot.md, for the person. Now tell them the same in a few words. Use `finish` if the rules were certified."
+
+
 def run(program="", name="", inputs=(), about=""):
-    """Run one of the fixed programs. `name` is the name for what it gives, `inputs` are what it takes, in order. Without a program: the list of them."""
+    """Run a program on real data: one that you wrote with `program` and that passed its cases, or a fixed one. `name` is the name for the record it gives, `inputs` are what it takes, in order: names of saved files, or numbers. You are told only the columns, the number of rows or how it stopped. Without a program: the list of them."""
+    if own(program): return real_run(program, name, inputs)
+    if not (P / "programs" / "programs.json").exists(): return "There is no such program here. Those you wrote: " + (", ".join(sorted(f.stem for f in (P / OWN).glob("*.py"))) or "none")
     known = programs()
     if program not in known: return "\n".join(f"{k} (inputs: {', '.join(v['takes'])}; gives a {v['gives']}). {v['about']}" for k, v in known.items())
     v, code = known[program], (P / "programs" / known[program]["file"]).read_bytes()
@@ -356,7 +494,9 @@ def work_of(log):
     once = lambda l: list(dict.fromkeys(l))
     tries = lambda c, did: sum(s["did"] == did and s["what"] == c for s in log)
     late = once(s["about"] for i, s in enumerate(log) if s["did"] == "opens" and any(e["did"] == "values" and e["what"] == s["what"] for e in log[:i]))
-    return len(log), [(s, tries(s, "answer"), tries(s, "accepted")) for s in once(s["what"] for s in log if s["did"] == "certified")], late, log[-1]["mark"]
+    count = lambda name, did: sum(s["did"] == did and s["about"] == name for s in log)
+    return len(log), [(s, tries(s, "answer"), tries(s, "accepted")) for s in once(s["what"] for s in log if s["did"] == "certified")], late, \
+        [(s, count(s, "program"), count(s, "real run"), count(s, "finished")) for s in once(s["about"] for s in log if s["did"] == "program")], [s["what"] for s in log if s["did"] == "cannot"], log[-1]["mark"]
 
 
 def finish(challenge="HowIWorked"):
@@ -372,9 +512,9 @@ def finish(challenge="HowIWorked"):
                    "--about", "one step of the work, written down by the software", "--unseen",
                    *[x for k in ("who", "did", "what", "about", "before", "mark") for x in ("--type", f"{k}=String")])
     if f"✓ {name} is a record" not in said: return "the log couldn't be entered: " + said[-1500:]
-    count, questions, late, last = work_of(list(csv.DictReader(io.StringIO(log_table(upto)))))
+    count, questions, late, made, stopped, last = work_of(list(csv.DictReader(io.StringIO(log_table(upto)))))
     q = lambda s: json.dumps(s, ensure_ascii=False)
-    work = f"⟨{count}, [{', '.join(f'({q(c)}, {a}, {b})' for c, a, b in questions)}], [{', '.join(map(q, late))}], {q(last)}⟩"
+    work = f"⟨{count}, [{', '.join(f'({q(c)}, {a}, {b})' for c, a, b in questions)}], [{', '.join(map(q, late))}], [{', '.join(f'({q(c)}, {a}, {b}, {d})' for c, a, b, d in made)}], [{', '.join(map(q, stopped))}], {q(last)}⟩"
     text = f"""import {NAME}.Data.{name[0].upper() + name[1:]}
 import {home_of(challenge)}
 
@@ -389,6 +529,7 @@ theorem answer : {challenge} ({name}.value.map fun r => ⟨r.n, r.who, r.did, r.
     note("accepted" if ok else "refused", challenge, said.encode())
     return (f"Lean accepts it: {challenge} holds for the log up to step {upto}.\n" if ok else f"Lean refuses it: the log up to step {upto} breaks a rule of {challenge}, or this check failed.\n{said[-1500:]}\n") + \
         "".join(f"- {c}: {a} tries, {b} accepted\n" for c, a, b in questions) + (f"Certified after values of its own table were shown: {', '.join(late)}\n" if late else "") + \
+        "".join(f"- program {c}: {a} versions, {b} real runs, {d} finished\n" for c, a, b, d in made) + "".join(f"- can't be done: {s}\n" for s in stopped) + \
         "It rests on this software having written down every step. Someone with access to this computer could rewrite the whole log. What you do from now on isn't in it: use `finish` again."
 
 
@@ -409,10 +550,13 @@ DOORS = {"search": (search, {"words": "string"}), "open": (open_, {"address": "s
          "record": (record, {"file": "string", "name": "string", "about": "string", "columns": "array", "as_names": "array", "from_row": "integer", "to_row": "integer", "id": "string"}),
          "run": (run, {"program": "string", "name": "string", "inputs": "array", "about": "string"}),
          "quote": (quote, {"file": "string", "name": "string", "about": "string", "figures": "list"}),
-         "draft": (draft, {"module": "string", "text": "string"}), "answer": (answer, {"challenge": "string", "text": "string"}), "finish": (finish, {"challenge": "string"}), "notes": (notes, {"text": "string"})}
+         "draft": (draft, {"module": "string", "text": "string"}), "answer": (answer, {"challenge": "string", "text": "string"}), "finish": (finish, {"challenge": "string"}),
+         "program": (program, {"name": "string", "about": "string", "text": "string", "takes": "array", "gives": "string", "cases": "list"}),
+         "fetch": (fetch, {"addresses": "array", "file": "string", "column": "string"}), "sample": (sample, {"file": "string", "form": "boolean"}),
+         "cannot": (cannot, {"why": "string", "tried": "string"}), "notes": (notes, {"text": "string"})}
 
 
-def doors(): return {k: v for k, v in DOORS.items() if k != "run" or (P / "programs" / "programs.json").exists()}      # fixed programs are put there by the person
+def doors(): return DOORS
 
 
 def serve():
@@ -425,7 +569,7 @@ def serve():
         if q == "initialize": r = {"protocolVersion": m["params"]["protocolVersion"], "capabilities": {"tools": {}}, "serverInfo": {"name": "door", "version": "0.1"}}
         elif q == "tools/list":
             r = {"tools": [{"name": n, "description": f.__doc__.strip(), "inputSchema": {"type": "object", "properties": {k: {"type": "array" if t == "list" else t, **({"items": {"type": "object" if t == "list" else "string"}} if t in ("array", "list") else {})} for k, t in a.items()},
-                 "required": [k for k in a if k not in ("start", "from_row", "to_row", "id") and n not in ("run", "finish")]}} for n, (f, a) in doors().items()]}
+                 "required": [k for k in a if k not in ("start", "from_row", "to_row", "id") and n not in ("run", "finish", "fetch") and (n, k) not in (("sample", "form"), ("cannot", "tried"))]}} for n, (f, a) in doors().items()]}
         elif q == "tools/call":
             n, a = m["params"]["name"], m["params"].get("arguments") or {}
             CALL = call_of(n, a)
@@ -526,5 +670,6 @@ def main(folder, what="serve", *more):
     find_lean(); at(Project(Path(folder)).root)
     if what == "serve": set_up(); serve()
     elif what == "close": print(close())
+    elif what == "shut": shut.main(P, *more)
     elif what == "log": print(log_table(more[0]), end="")
     else: sys.exit("organum-mcp --closed FOLDER [close | log N]")

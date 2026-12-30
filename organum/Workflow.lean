@@ -36,6 +36,18 @@ def rulesComeFirst (rules : String) : Rule := fun before s =>
   (s.did != "values" || before.any (fun c => c.who == "person" && c.did == "certified" && c.what == rules)) &&
   (!(s.did == "certified" && s.what == rules) || !before.any (·.did == "values"))
 
+/-- a program runs on real data only after it passed its cases, exactly as it is. A changed program is another one. -/
+def testedBeforeReal : Rule := fun before s =>
+  s.did != "real run" || before.any fun e => e.who == "software" && e.did == "tested" && e.what == s.what && e.about == s.about
+
+/-- after a finished run on real data, the program of that name isn't changed. -/
+def sameAfterReal : Rule := fun before s =>
+  s.did != "program" || !before.any fun e => e.did == "finished" && e.about == s.about && e.what != s.what
+
+/-- a file that the AI looked into to write its program isn't part of a real run, neither before nor after. -/
+def samplesStayOut : Rule := fun before s =>
+  (s.did != "used" || !before.any fun e => e.did == "sample" && e.what == s.what) && (s.did != "sample" || !before.any fun e => e.did == "used" && e.what == s.what)
+
 /-- each name once. -/
 def once (l : List String) : List String := l.foldl (fun seen x => bif seen.contains x then seen else seen ++ [x]) []
 
@@ -50,19 +62,28 @@ def lateIn (log : List Step) : List String := once ((log.zipIdx.filter fun (s, i
 def triesIn (log : List Step) (challenge : String) : Nat × Nat :=
   ((log.filter fun s => s.did == "answer" && s.what == challenge).length, (log.filter fun s => s.did == "accepted" && s.what == challenge).length)
 
+/-- every program that the AI wrote: its versions, its runs on real data, and how many of them finished. -/
+def programsIn (log : List Step) : List (String × Nat × Nat × Nat) :=
+  let count (name did : String) := (log.filter fun s => s.did == did && s.about == name).length
+  (once ((log.filter (·.did == "program")).map (·.about))).map fun p => (p, count p "program", count p "real run", count p "finished")
+
 /-- what a reader is told about the work. -/
 structure Work where
   steps     : Nat
   questions : List (String × Nat × Nat)
   late      : List String
+  programs  : List (String × Nat × Nat × Nat)
+  cannot    : List String
   lastMark  : String
   deriving Repr, DecidableEq
 
-/-- the log keeps the three rules above, and `work` tells the truth about it: the number of steps, each certified challenge with its tries and how many were
-accepted, the challenges certified too late, and the last mark. -/
+/-- the log keeps the six rules above, and `work` tells the truth about it: the number of steps, each certified challenge with its tries and how many were
+accepted, the challenges certified too late, the AI's programs, what it said can't be done, and the last mark. -/
 def KeptRules (rules : String) (log : List Step) (work : Work) : Prop :=
   Always nothingMissing log ∧ Always valuesAfterCertifying log ∧ Always (rulesComeFirst rules) log ∧
-  work = ⟨log.length, (certifiedIn log).map (fun c => (c, triesIn log c)), lateIn log, (log.getLast?.map (·.mark)).getD ""⟩
+  Always testedBeforeReal log ∧ Always sameAfterReal log ∧ Always samplesStayOut log ∧
+  work = ⟨log.length, (certifiedIn log).map (fun c => (c, triesIn log c)), lateIn log, programsIn log,
+    (log.filter (·.did == "cannot")).map (·.what), (log.getLast?.map (·.mark)).getD ""⟩
 
 instance (rule : Rule) (log : List Step) : Decidable (Always rule log) := by unfold Always; infer_instance
 instance (rule : Rule) (log : List Step) : Decidable (Refuses rule log) := by unfold Refuses; infer_instance
@@ -77,8 +98,13 @@ example : Refuses valuesAfterCertifying [⟨1, "AI", "certified", "Q", "", "star
   decide +kernel
 example : Refuses (rulesComeFirst "R") [⟨1, "AI", "values", "t", "", "start", "m1"⟩, ⟨2, "person", "certified", "R", "", "m1", "m2"⟩] := by decide +kernel
 
+example : Refuses testedBeforeReal [⟨1, "software", "tested", "v1", "p", "", ""⟩, ⟨2, "software", "real run", "v2", "p", "", ""⟩] := by decide +kernel
+example : Refuses sameAfterReal [⟨1, "software", "finished", "v1", "p", "", ""⟩, ⟨2, "AI", "program", "v2", "p", "", ""⟩] := by decide +kernel
+example : Refuses samplesStayOut [⟨1, "AI", "sample", "f", "", "", ""⟩, ⟨2, "software", "used", "f", "p", "", ""⟩] := by decide +kernel
+
 /-- HOW THE WORK WAS DONE. In the log of this project no step is missing, no table's values were shown before a person certified a challenge about it, and a person
-certified these rules before any value was shown. `work` lists every certified challenge with its tries, and those certified too late.
+certified these rules before any value was shown. Every program that the AI wrote passed its cases before it ran on real data, and didn't change after a finished run.
+`work` lists every certified challenge with its tries, those certified too late, the programs, and what the AI said can't be done.
 It rests on the software that wrote the log. It says nothing about what an AI remembers, or about what the pages it opened said. -/
 def HowIWorked (log : List Step) (work : Work) : Prop := KeptRules "HowIWorked" log work
 

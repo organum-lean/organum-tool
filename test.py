@@ -703,7 +703,8 @@ with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as d:
     expect("what the check finds is told without values", doors(("record", {"name": "again", **same})), 0, "the same id more than once: rows 2, 3", "only the person can say why", never=("Marshwood",))
     expect("other columns that tell the rows apart", doors(("record", {"name": "again", "id": "id,frogs", **same})), 0, "entered as `again`", never=("Marshwood",))
     expect("nothing outside the project", doors(("read", {"file": "../../../etc/passwd.txt"})), 0, "only the project's own files")
-    expect("a door that isn't there", doors(("run", {"program": "x"})), 0, "there is no tool run")
+    expect("a door that isn't there", doors(("walk", {"program": "x"})), 0, "there is no tool walk")
+    expect("a program that isn't there", doors(("run", {"program": "x"})), 0, "There is no such program here")
     expect("a draft in another namespace", doors(("draft", {"module": "Ask", "text": "namespace Ponds\nend Ponds\n"})), 0, "belongs in the namespace Organum.Ponds")
     expect("an argument it doesn't take", doors(("open", {"url": "x"})), 0, "open takes address, start, and not url")
     expect("only Organum's own tools", hook("PreToolUse", tool_name="Bash"), 0, '"deny"', "is closed")
@@ -751,7 +752,7 @@ def Stricter (log : List Step) (work : Work) : Prop := KeptRules "Stricter" log 
 """
     expect("the rules come with the project", doors(P, enter, ask(P, "Total", stricter), ("finish", {})), 0, "Lean accepts the text", "no person has certified HowIWorked yet")
     certify(P, "HowIWorked", "Total", "Stricter")
-    typed_in = ("answer", {"challenge": "HowIWorked", "text": "import Good.Workflow\n\ntheorem answer : HowIWorked [] ⟨0, [], [], \"\"⟩ := by unfold HowIWorked; decide +kernel\n"})
+    typed_in = ("answer", {"challenge": "HowIWorked", "text": "import Good.Workflow\n\ntheorem answer : HowIWorked [] ⟨0, [], [], [], [], \"\"⟩ := by unfold HowIWorked; decide +kernel\n"})
     expect("a session that kept the rules", doors(P, look, reply(P, "Total", 9), reply(P, "Total", 83), ("finish", {})), 0, "Marshwood", "✗ refused", "✓ accepted", "HowIWorked holds for the log up to step", "Total: 2 tries, 1 accepted")
     expect("the AI can't hand in a log", doors(P, typed_in), 0, "refused: the log is handed in by the software")
     expect("nor say who it is", doors(P, ("read", {"file": "notes.md", "who": "person"})), 0, "read takes file, start, and not who")
@@ -762,6 +763,53 @@ def Stricter (log : List Step) (work : Work) : Prop := KeptRules "Stricter" log 
     expect("and the check still holds", tool("check", cwd=P), 0, "answered by Good.Answers.Work")
     edit(P / "trace/trace.jsonl", '"asked": "Total"', '"asked": "Other"')
     expect("a changed log", doors(P, ("finish", {})), 0, "the log is broken at step")
+
+    # programs that the AI writes itself, shut in
+    from organum import shut
+    P = closed_project("Own")
+    (P / "data/originals" / f"{'b' * 16}.csv").write_text("pond,frogs\nMarshwood,many\n", encoding="utf-8", newline="\n"); (P / "data/originals" / f"{'c' * 16}.csv").write_text("pond,frogs\nsouth,7\n", encoding="utf-8", newline="\n")
+    sums = "import csv, sys\nt = {}\nfor r in csv.DictReader(open(sys.argv[1])): t[r['pond']] = t.get(r['pond'], 0) + int(r['frogs'])\nprint('pond,frogs')\nfor p in sorted(t): print(f'{p},{t[p]}')\n"
+    def write(text, name="sums", gives="pond,frogs\na,3\n"): return "program", {"name": name, "about": "the frogs of each pond in all; one row is a pond", "text": text, "takes": ["file"], "gives": "record", "cases": [
+        {"inputs": ["pond,frogs\na,1\na,2\n"], "gives": gives}, {"inputs": ["pond,frogs\n"], "gives": "pond,frogs\n"}, {"inputs": ["pond,frogs\nb,1\na,2\n"], "gives": "pond,frogs\na,2\nb,1\n"}]}
+    def real(x, name="sums", called="total"): return "run", {"program": name, "name": called, "inputs": [f"{x * 16}.csv"]}
+    if not shut.space(P):
+        print("skip the AI's own programs: they can't be shut in on this computer")
+        expect("without a space that shuts them in, nothing runs", doors(P, write(sums), real("a")), 0, "sealed-off space", "hasn't passed its cases", never=("entered as",))
+    else:
+        doors(P); certify(P, "HowIWorked")
+        spy = f"import os, socket, sys\ntry: socket.create_connection(('127.0.0.1', {{port}}), 3); net = True\nexcept OSError: net = False\nprint('what,there')\nfor f in ({str(P)!r}, os.path.expanduser('~'), '/home', '/etc/passwd'): print(f'{{{{f}}}},{{{{os.path.exists(f)}}}}')\nprint(f'net,{{{{net}}}}')\nprint(' '.join(sorted(os.listdir('.'))) + ',' + str(len([k for k in os.environ if k.startswith('ORGANUM')])))\n"
+        import socket
+        with socket.create_server(("127.0.0.1", 0)) as door_: expect("a program sees its inputs, and nothing else", doors(P, write(spy.format(port=door_.getsockname()[1]), "spy")), 0, "/home,False", "/etc/passwd,False", f"{P},False", "net,False", "input1 program.py,0", never=(",True",))
+        expect("a program that fails its cases doesn't run on real data", doors(P, write(sums.replace("+ int", "- int")), real("a")), 0, "and you worked out", "hasn't passed its cases")
+        expect("a crash on real data gives no values", doors(P, write(sums), real("b")), 0, "it stopped with ValueError at line 3", never=("many",))
+        expect("a tested program gives a record, and no values", doors(P, real("a")), 0, "entered as `total`: 2 rows", "organum-mcp --closed . shut prog/own/sums.py", never=("Marshwood", "41"))
+        expect("then it stays as it is", doors(P, write(sums + "# other\n")), 0, "has already run on real data")
+        expect("an input can't be looked at any more", doors(P, ("sample", {"file": f"{'a' * 16}.csv", "form": False}), ("sample", {"file": f"{'a' * 16}.csv"})), 0, "only be shown as form", "aaaaaaaaa,00", never=("Marshwood", "41"))
+        expect("and what was looked at can't be an input", doors(P, ("sample", {"file": f"{'c' * 16}.csv", "form": False}), real("c", called="other")), 0, "south,7", "refused: you have seen")
+        expect("it may say that it can't be done", doors(P, ("cannot", {"why": "no table of newts exists", "tried": "two sites"})), 0, "written down in cannot.md")
+        expect("Lean checks all of it", doors(P, ("finish", {})), 0, "HowIWorked holds", "program sums: 2 versions, 2 real runs, 1 finished", "can't be done: no table of newts exists")
+        expect("the record can be made again", tool("check", cwd=P), 0, "answered by Own.Answers.Work")
+
+    # fetching in pieces, over a bad connection
+    from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+    big, asked_ = bytes(range(256)) * 5000, []
+    class Bad(BaseHTTPRequestHandler):
+        def log_message(self, *a): pass
+        def do_GET(self):
+            asked_.append(self.headers.get("Range"))
+            if self.path == "/no": self.send_response(404); self.end_headers(); return
+            b, m = big if self.path == "/big.bin" else b"small", re.fullmatch(r"bytes=(\d+)-(\d+)", self.headers.get("Range") or "")
+            part = b[int(m[1]):int(m[2]) + 1] if m else b
+            self.send_response(206 if m else 200); self.send_header("Content-Length", str(len(part)))
+            if m: self.send_header("Content-Range", f"bytes {m[1]}-{m[2]}/{len(b)}")
+            self.end_headers(); self.wfile.write(part[:len(part) // 2] if len(part) > 1000 and len(asked_) < 4 else part)      # the first pieces are cut off
+    site = ThreadingHTTPServer(("127.0.0.1", 0), Bad); __import__("threading").Thread(target=site.serve_forever, daemon=True).start()
+    at_ = f"http://127.0.0.1:{site.server_port}"
+    got, bad_, late_ = shut.fetch_all(P, [f"{at_}/big.bin", f"{at_}/small", f"{at_}/no"])
+    expect("a file comes whole over a bad connection", (int((P / got[f"{at_}/big.bin"]).read_bytes() != big), str(got) + str(bad_)), 0, "/small", "HTTPError")
+    before_ = len(asked_); shut.fetch_all(P, [f"{at_}/big.bin"]); expect("and isn't fetched twice", (len(asked_) - before_, ""), 0, "")
+    site.shutdown()
+    expect("only https addresses are fetched", doors(P, ("fetch", {"addresses": ["file:///etc/passwd"]})), 0, "each beginning with https://")
 
     P = closed_project("Older")
     (P / "trace").mkdir(); first = {"n": 1, "door": "read", "asked": "notes.md", "got": "", "at": "", "before": "start"}
