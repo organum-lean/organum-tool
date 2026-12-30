@@ -140,10 +140,12 @@ def name_records(box, names, log):
             new, old = check.record_name(e), check.short(e)
             if old in made: raise Problem(f"the words above a record hold the record's own name ({old}), which Organum makes from those words. Take it out of them")
             made.add(new)
-            for g, t in texts.items():
-                texts[g] = re.sub(rf"(?<![\w.'])((?:\w+\.)*){old}(?![\w'@])",
-                                  lambda m: m[1] + new if not m[1] or e["name"].endswith("." + m[1] + old) else m[0], t)
+            before, name = dict(texts), re.compile(rf"(?<![\w.'])((?:\w+\.)*){old}(?![\w'@])")
+            for g, t in before.items():
+                parts = re.split(r'("(?:\\.|[^"\\])*"|/-.*?-/|--[^\n]*)', t, flags=re.S)      # every second one is a comment or in quotes, where the short name may be an ordinary word
+                texts[g] = "".join(name.sub(lambda m: m[1] + new if e["name"].endswith("." + m[1] + old) and (m[1] or not i % 2) else m[0], x) for i, x in enumerate(parts))
                 write(g, texts[g])
+            if texts == before: raise Problem(f"{e['name']} can't be given the name Organum makes for it: it isn't in the files by that name")
             given.append(f"* `{old}@...` in the log is `{e['name'].removesuffix(old) + new}`")
             build(box)
         if given and log in texts: write(log, texts[log] + "\n/-! The names of the records here:\n\n" + "\n".join(given) + "\n-/\n")
