@@ -664,8 +664,14 @@ theorem three : two = 3 := by decide +kernel
     expect("the challenge changed too", tool("show", "LivelyPond", cwd=P), 0, "! Changed since it was certified: tester")
     edit(claims, "3 or more frogs", "4 or more frogs"); data.write_text(before, encoding="utf-8", newline="\n"); tool("record", cwd=P); tool("check", cwd=P)
     expect("what isn't", tool("find", "toads", cwd=P), 0, "It isn't known in this project")
-    if claude := shutil.which("claude"):                      # the real one; no account is needed, since nothing reaches the model
-        here = Path(__file__).resolve().parent / "connectors" / "claude-code"
+    def older(kind, version):
+        out = subprocess.run([sys.executable, "-c", "from organum.claude_code import main; main()", "--connector", version], input=json.dumps({"hook_event_name": kind, "session_id": "v", "cwd": str(P), "command_name": "organum:certify", "command_args": "LivelyPond"}), capture_output=True, text=True, encoding="utf-8")
+        return out.returncode, out.stdout + out.stderr
+    expect("a connector this tool knows", older("UserPromptExpansion", "1"), 0, "LivelyPond")
+    expect("a newer one", older("UserPromptExpansion", "2"), 0, '"decision": "block"', "the organum tool is older than its connector")
+    expect("an older one", older("SessionStart", "0"), 0, "systemMessage", "claude plugin update organum@organum")
+    here = os.environ.get("CONNECTOR", "") and str(Path(os.environ["CONNECTOR"]).resolve())      # a copy of organum-lean/claude-connector
+    if here and (claude := shutil.which("claude")):           # the real one; no account is needed, since nothing reaches the model
         chat = subprocess.run([claude, "-p", "--verbose", "--input-format", "stream-json", "--output-format", "stream-json", "--plugin-dir", str(here)], cwd=P, capture_output=True, text=True, encoding="utf-8",
                               input="".join(json.dumps({"type": "user", "message": {"role": "user", "content": c}}) + "\n" for c in ("/organum:certify LivelyPond", "/certify LivelyPond yes")))
         said = [json.loads(l) for l in chat.stdout.splitlines() if l.startswith("{")]

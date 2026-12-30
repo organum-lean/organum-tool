@@ -1,7 +1,0 @@
-{
-  "name": "organum",
-  "description": "Ask for something in plain words, certify the Lean, and have every answer checked",
-  "author": { "name": "organum-lean" },
-  "homepage": "https://github.com/organum-lean/organum-tool",
-  "license": "Apache-2.0"
-}
