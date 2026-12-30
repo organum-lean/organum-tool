@@ -32,7 +32,7 @@ from pathlib import Path
 from . import again, ai, base, keys, prints, before as bef, challenges as chal, checkup, claims as cl, drafting, entering as ent, explain as exp, me, page as pg, plugins, records as rec, sentences, share, software, trust, why
 from .platform import Log, describe, files_hash, fingerprint, organum, shared
 from .project import OLD, Problem, Project, build, find_lean, short as whose, write
-from . import show as showing
+from . import show as showing, signatures as sig
 from .template import example, template, without_example
 
 STANDARD = chal.STANDARD
@@ -125,7 +125,7 @@ def record(a):
         print(words)
         return 0 if same else 1
     if not p.submitter: raise Problem(NOBODY)
-    if a.source or a.rows: raise Problem("--source and --rows go with --compared: which record, compared with what, and which rows")
+    if a.source or a.rows or a.as_source: raise Problem("--source, --rows and --as-source go with --compared: which record, compared with what, and which rows")
     a.read_by = None if a.ask else a.ai      # with --ask, --ai says which of the person's AIs reads it; without, which one already did
     if a.file in ent.waiting(p) or any(r.get("name") == a.file for r in p.records): return again_named(p, a)
     if not a.file and not a.typed and not a.run_:
@@ -262,6 +262,16 @@ def record_ids(p, index):
     return by_name, more
 
 
+def taken_back(p, file):
+    """Sign that an earlier signature of one's own no longer counts."""
+    try: s = sig.read(json.loads((p.root / file).read_text(encoding="utf-8")))
+    except (OSError, ValueError): s = None
+    if not s: raise Problem(f"{file} is not a signed statement")
+    key = keys.own(p.submitter)
+    if not key or s["tag"] != p.submitter: raise Problem("only whoever signed it can take it back, with their key")
+    return sig.keep(p, sig.sign(key, p.who, [s["id"]], "back")).relative_to(p.root).as_posix()
+
+
 def withdraw(a):
     """Take back something of one's own: out of the project, or marked as wrong where readers see it."""
     p = Project()
@@ -269,6 +279,7 @@ def withdraw(a):
         print("took the example out: " + ", ".join(without_example(p)) + ". What you added yourself is as it was"); return
     if not a.name: raise Problem("say which record: organum withdraw NAME. For the example: organum withdraw --example")
     if share.KEY.fullmatch(a.name): raise Problem(f"{a.name} is somebody else's work. To stop using it: organum use --stop {a.name}")
+    if a.name.startswith("signatures/"): print(f"✓ taken back, in {taken_back(p, a.name)}. Keep both files: readers who got the first one see that it no longer counts, once this one is published or sent to them"); return
     if a.replaced_by and a.wrong is None: raise Problem("--replaced-by goes with --wrong \"why\"")
     if a.wrong is not None:
         if not a.wrong.strip(): raise Problem("say why, for whoever reads it: --wrong \"the sensor was broken\"")
@@ -297,23 +308,34 @@ def retract(p, a):
 
 
 def compare(p, a):
-    """Keep that somebody compared a record with its source."""
+    """Keep that somebody compared a record with its source. For somebody else's record that is signed at once; for one's own, when it is published."""
     if not a.file: raise Problem("say which record: organum record NAME --compared")
     a.name = a.file
     if a.ai is not None and not a.ai.strip(): raise Problem("name the AI: --ai NAME")
     if bad := rec.stale(p): raise Problem("\n".join(bad) + "\nrun `organum record`")
     known = {k: v[0] for k, v in ids(p).items()}
     if a.name not in known: known = {n.rsplit(".", 1)[-1]: i for n, i in ((again.last(p) or {}).get("records", {})).items()} | known       # written in Lean
-    if a.name not in known: raise Problem(f"no record {a.name}. There are: {', '.join(known) or 'none'}")
+    theirs = {} if a.name in known else {n: k for k in share.used(p).values() for n in k.bundle["records"] if n == a.name or n.endswith("." + a.name)}
+    if len(theirs) > 1: raise Problem(f"there is more than one {a.name}. Give the whole name: {', '.join(n.removeprefix('Organum.') for n in theirs)}")
+    if a.name not in known and not theirs: raise Problem(f"no record {a.name}. There are: {', '.join(known) or 'none'}")
     if not a.ai and not sys.stdin.isatty(): raise Problem("run this in a terminal and answer yourself. An AI must say that it is one, with --ai NAME, and readers will see it")
+    if a.ai and (theirs or a.as_source): raise Problem("this is signed with a person's key, so only a person can say it")
+    if (theirs or a.as_source) and not (key := keys.own(p.submitter)): raise Problem(share.NO_KEY.format(p.submitter))
     source = ask(a.source, "What did you compare it with")
     rows = ask(a.rows, "Which rows (all, or for example: 20 of 719, picked at random)")
     if not source or not rows: raise Problem("say what it was compared with, and which rows: --source \"table 2 of the paper\" --rows all")
     if not a.ai:
+        if a.as_source: print("You also say that you are its source: you, or those you speak for, published this data.")
+        if theirs: print(f"It is a record of {next(iter(theirs.values())).by()}. What you say is signed with your key, and is public once it is published.")
         said = input(f'Does {a.name} say what the source says, in those rows? Type "yes": ')
         if said.strip().lower() != "yes": raise Problem(f"not kept. Correct the data file, run `organum record`, and compare again")
+    if theirs:
+        (n, k), = theirs.items()
+        f = sig.keep(p, sig.sign(key, p.who, [k.bundle["records"][n]["fingerprint"]], "source" if a.as_source else "compared", source, rows))
+        print(f"✓ signed, in {f.relative_to(p.root).as_posix()}. It is published with this project. Or send that file to {k.called(80)}, who can put it in their own folder `signatures` and publish again")
+        return
     now = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
-    f = rec.note(p, "compared", known[a.name], {"record": known[a.name], "source": source, "rows": rows, "who": p.submitter, "by": a.ai or p.who, "ai": bool(a.ai), "when": now})
+    f = rec.note(p, "compared", known[a.name], {**({"as_source": True} if a.as_source else {}), "record": known[a.name], "source": source, "rows": rows, "who": p.submitter, "by": a.ai or p.who, "ai": bool(a.ai), "when": now})
     print(f"✓ {a.name}: {rec.compared_by(json.loads(f.read_text(encoding='utf-8')))}\n  kept in {f.relative_to(p.root).as_posix()}; commit it with the record")
 
 
@@ -815,6 +837,7 @@ def main():
     c("--unseen", action="store_true", help="enter it although nobody looks at it; the record will say so")
     c("--shape", help="the Lean structure its rows have, if a claim was written before the data")
     c("--compared", action="store_true", help="say that you compared the record with its source"); c("--source", help="with --compared: what you compared it with")
+    c("--as-source", action="store_true", help="with --compared: say too that you are its source, such as an author of the paper it is from")
     c("--rows", help="with --compared: which rows, all, or for example \"20 of 719, picked at random\"")
     c = command("ask", wish, ("wish", "*")); c("--ai", metavar="NAME", help="which of your AIs, if not the one in use")
     c = command("certify", certify, ("challenge", None))

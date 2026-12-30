@@ -281,8 +281,8 @@ def fields(columns, rows, given, old={}):
     return [typed(j, c) for j, c in enumerate(columns)]
 
 
-def lean_text(p, r, day, draft=False):
-    """The Lean file of one record. A draft is written the same way before it may be entered, to see whether it can be."""
+def lean_text(p, r, day, draft=False, old=None):
+    """The Lean file of one record. `old` are the types it had, if not those of the file that is there now. A draft is written the same way before it may be entered, to see whether it can be."""
     from . import checkup      # which is above this file
     check_entry(r)
     path = p.root / r["file"]
@@ -297,7 +297,7 @@ def lean_text(p, r, day, draft=False):
     if r.get("run") and (why := run_trouble(p, r)): raise Problem(f"{r['name']}: {why}")
     if not draft and (why := came_in(p, r)[1]): raise Problem(f"{r['name']}: {why}")
     if not draft and (why := checkup.trouble(r)): raise Problem(why)
-    fields_ = fields(columns, rows, given, before(p, r))
+    fields_ = fields(columns, rows, given, before(p, r) if old is None else old)
     row = capital(r["name"]) + "Row"
     shape = r.get("shape")
     start, between, end = (f"rowOf{capital(r['name'])} ", " ", "") if shape else ("⟨", ", ", "⟩")
@@ -470,7 +470,7 @@ def notes(p, folder):
     return out
 
 
-def compared_by(n): return f"{n['rows']} rows compared with {n['source']}, {'by an AI, not a person: ' if n['ai'] else 'by '}{n['by']}, {n['when'][:10]}".replace("all rows", "every row", 1)
+def compared_by(n): return f"{n['rows']} rows compared with {n['source']}, {'by an AI, not a person: ' if n['ai'] else 'by '}{n['by']}, {n['when'][:10]}{', who is its source' if n.get('as_source') else ''}".replace("all rows", "every row", 1)
 
 
 def retracted_as(n): return f"{n['record']}: {n['reason']} ({n['by']}, {n['when'][:10]})"

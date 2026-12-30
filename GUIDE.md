@@ -295,7 +295,7 @@ gives its name with `--ai NAME`. When the record changes, the new version counts
 optional: a record nobody compared works just the same, and the page says so.
 
 **Every row you enter becomes public if you publish, and others may have copied it before it can be removed.** Leave out names and
-anything else that should stay private. The originals aren't in the published file, but they are part of your project's folder. If you put that folder in
+anything else that should stay private. The originals aren't in the published file (a table of your own is, so that it can be checked), but they are part of your project's folder. If you put that folder in
 a public repository, leave out papers you may not share (`.gitignore`); others then can't check those records against their originals.
 
 ## Add a claim
@@ -736,6 +736,20 @@ What you declare is published with your work:
 * **no records about individual people**, also not without their names. Totals and averages over groups are fine;
 * **nothing from the closed topics**: weapons, and biology or chemistry that could do serious harm.
 
+**The check compares your records with their sources.** It fetches each address again, makes the record from what it gets, in the same way as your computer did, and
+compares the two. GitHub signs the result with the rest, so this is the tool's own signature: you can't make it yourself. Whoever uses your work sees one of these:
+
+| Organum's check says | When |
+|---|---|
+| every value is what the source gives | you fetched a table, and the address still gives the same file |
+| the source still gives the same original, but nobody checked what was made of it | an AI read it, or a program of yours made the table |
+| the source now gives something else | the file at the address changed |
+| its table has a sound form | the table is a file of yours, or you typed it. There is no public source to compare it with |
+| it is not what the tool makes of it | the record and its source or table don't fit together |
+| not compared, and why | what a program gave, an original that only you have, an address that didn't answer |
+
+It never says that the source is right.
+
 Know this before you say yes:
 
 * The attestation stays in a public log for good, also after you delete the repository. It holds the repository's name, your account and a fingerprint. Your data is not in it.
@@ -743,6 +757,25 @@ Know this before you say yes:
 * No check knows whether a record is true, or whether what you declared is. You answer for what you publish. Organum blocks repositories that break these rules.
 
 To say that a record was wrong, use `organum withdraw NAME --wrong "..."`, with `--replaced-by OTHER` if you entered the right one, then publish again: whoever uses it is told. To take everything back, delete the repository.
+
+### Signatures beside a record
+
+Your signature says that you made what you publish. Others can add theirs, as many as there are, also years later. The record stays the same, since each signature names
+its fingerprint and stands beside it.
+
+```
+organum record Ponds_7d31a462958f4c0b9e6a1f83c2d5b074.spring --compared --source "table 2 of the paper" --rows all
+organum record Ponds_7d31a462958f4c0b9e6a1f83c2d5b074.spring --compared --source "our paper" --rows all --as-source
+```
+
+The first says that you compared somebody else's record with its source. The second also says that you are the source: you wrote the paper it is from, for example.
+Take their project in with `organum use` first. Your statement is signed with your key and kept in `signatures/`. It is published with your own project, or you send that
+file to the record's author, who puts it in their folder `signatures` and publishes again. Then everybody who uses the record sees it.
+
+For your own records, `--compared` keeps a note, and `organum publish` signs it. To take a signature back: `organum withdraw signatures/FILE`, and pass on the new file
+as you did the first.
+
+Anybody can sign, so many signatures prove nothing by themselves, and nobody checks that a signer is the source. Ask whether you know the tag. What an AI compared isn't signed.
 
 ## Use what others published
 

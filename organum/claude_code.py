@@ -118,6 +118,7 @@ def refused(event):
         return "deny", ("This says that a person read it. Ask them to type /organum:certify NAME, or to run `organum record NAME --compared` in a terminal of their own. "
                         "Do it as an AI, with --ai and your name, only if they ask for that")
     if UNSEEN.search(command): return "ask", "Claude would enter this data although nobody looked at it. The record would say so. To look first, decline and type /organum:record NAME"
+    if re.search(r"\borganum\b[^\n]*\brecord\b[^\n]*--despite\b", command): return "ask", "The check found something in this data, and Claude would give a reason to enter it all the same. The record shows that reason. Is it yours?"
     if asked: return "ask", "Claude would certify or compare this as an AI. Readers will see that no person did."
 
 

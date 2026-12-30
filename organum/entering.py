@@ -30,6 +30,9 @@ def is_address(s): return bool(re.match(r"(?i)[a-z][a-z0-9+.-]+://", s or ""))
 
 # ---------------------------------------------------------------- the ways in
 
+def host(url): return plain(urllib.parse.urlsplit(url).hostname or "an unknown address", 100)
+
+
 def public(url):
     """The address in parts, if a record may show it to everybody."""
     u = urllib.parse.urlsplit(url)

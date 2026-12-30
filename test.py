@@ -53,6 +53,13 @@ def fetch(url, most=0):
     f = hub / at / (n.split("/")[0] + ".zip")
     return f.read_bytes() if f.is_file() else None
 share.versions, share.fetch, share.attested = versions, fetch, lambda a: json.loads(a)
+from organum import entering
+def web(url):
+    f = hub.parent / "web" / url.rsplit("/", 1)[1]
+    if not f.is_file(): raise Problem("example.org answered 404 Not Found")
+    return f.read_bytes(), f.suffix
+entering.input = lambda q: (print(q), next(says))[1]
+entering.fetch = web      # a folder in place of the internet
 if os.environ.get("SAYS"):
     says = iter(os.environ["SAYS"].split("|"))
     for s in (sys.stdin, sys.stdout): s.isatty = lambda: True
@@ -107,7 +114,7 @@ def github(at, version, **other):
     W = D / "work" / f"{at.replace('/', '-')}-{version}-{len(list(D.glob('work/*')))}"
     git("clone", "-q", "--branch", f"organum-{version}", str(H / (at + ".git")), str(W), cwd=D)
     got = there("inspect", str(W / share.MADE), str(W), cwd=D, run=PATHS)
-    if not got[0]: (H / at).mkdir(exist_ok=True); (H / at / f"{version}.zip").write_bytes(signed({f.relative_to(W).as_posix(): f.read_bytes() for f in [*(W / n for n in ("entry.json", "entry.sig", "check.json")), *W.glob("used/*/*.*")] if f.is_file()}, at, **other))
+    if not got[0]: (H / at).mkdir(exist_ok=True); (H / at / f"{version}.zip").write_bytes(signed({f.relative_to(W).as_posix(): f.read_bytes() for f in [*(W / n for n in ("entry.json", "entry.sig", "check.json", "signatures.json")), *W.glob("used/*/*.*")] if f.is_file()}, at, **other))
     return got
 from organum import keys, share
 CHECK = share.CHECKS[-1]
@@ -810,7 +817,7 @@ with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as d:
     expect("a change is checked too", tool("record", "--unseen", cwd=P), 1, "✗ column mass mixes numbers and text")
     edit(P / "data/toads.csv", "2,3,4x", "2,3,4")
     edit(toml, "every row has its own id and day", "all is well")
-    expect("nobody can write its findings", tool("check", cwd=P), 1, "frogs")
+    expect("nobody can write its findings", tool("check", cwd=P), 1, "toads")
     tool("record", "--unseen", cwd=P)
 
     # an address
@@ -1386,6 +1393,81 @@ end Organum.Rain""")
     (R / "Used/Mine.lean").unlink()
     edit(R / f"used/{PONDS}.data", '"natVal":"7"', '"natVal":"9"')
     expect("other data", there("check", cwd=R), 1, f"is not what Ponds_{ANN} says")
+
+with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as d:
+    # the tool's own signature: each record is compared with its source where its maker can't change that. And signatures of others beside it
+    D, H = hub(d)
+    W, P, ann = D / "web", project("ann", "Ponds", ANN, "Ann Lee"), os.environ["ORGANUM_ME"]
+    W.mkdir()
+    (W / "spring.csv").write_text("id,frogs\n1,4\n2,7\n3,5\n", encoding="utf-8", newline="\n")
+    (W / "rain.csv").write_text("id,mm\n1,4.5\n2,7\n", encoding="utf-8", newline="\n")
+    (W / "paper.txt").write_text("Two ponds held 12 and 31 frogs.\n", encoding="utf-8", newline="\n")
+    say = ("--about", "One visit", "--from", "paper", "--detail", "a public list", "--unseen")
+    for n in ("spring", "rain"): expect(f"fetched {n}", there("record", f"https://example.org/{n}.csv", *say, cwd=P), 0, f"{n} is a record", "✓ the file is the one that was fetched")
+    os.environ["ORGANUM_AI"] = str(D / "ai.toml")
+    (D / "reads.py").write_text("print('pond,frogs,found_in\\na,12,line 1\\nb,31,line 1')\n", encoding="utf-8")
+    tool("set", "ai", "mine", "--command", f'"{sys.executable}" "{(D / "reads.py").as_posix()}"', "--model", "Robot", cwd=P)
+    expect("read by an AI", there("record", "https://example.org/paper.txt", "--name", "paper", "--ask", "frogs", *say, cwd=P), 0, "paper is a record")
+    (P / "own.csv").write_text("id,frogs\n1,4\n2,7\n", encoding="utf-8", newline="\n")
+    expect("a file of one's own", tool("record", "own.csv", *say, cwd=P), 0, "own is a record")
+    (P / "excel.csv").write_bytes(b"\xef\xbb\xbfid,frogs\r\n1,4\r\n2,\r\n")
+    expect("one from a spreadsheet, that somebody looked at", there("record", "excel.csv", *say[:-1], cwd=P, says="yes"), 0, "excel is a record")
+    (P / "dice.py").write_text("print('n\\n3')\n", encoding="utf-8", newline="\n")
+    expect("a program's run", tool("record", "--run", f'"{sys.executable}" dice.py', "--name", "dice", "--about", "One throw", "--unseen", cwd=P), 0, "dice is a record")
+    # a type that stayed wider than the data needs now, after a correction
+    edit(P / "own.csv", "2,7", "2,7.5"); tool("record", "--unseen", cwd=P); edit(P / "own.csv", "2,7.5", "2,8"); tool("record", "--unseen", cwd=P)
+    expect("her own record, compared", there("record", "spring", "--compared", "--source", "the list", "--rows", "all", "--as-source", cwd=P, says="yes"), 0, "who is its source")
+    expect("all of it checks", tool("check", cwd=P), 0)
+    commit(P)
+    expect("published", there("publish", cwd=P, says="CC-BY-4.0|yes|yes|yes|Robot|yes"), 0, "version 1 is signed")
+    (W / "rain.csv").write_text("id,mm\n1,4.5\n2,8\n", encoding="utf-8", newline="\n")
+    expect("Organum's check passes on it", github("ann/ponds", 1), 0)
+    def found(v): 
+        with zipfile.ZipFile(H / f"ann/ponds/{v}.zip") as z: return {n.rsplit(".", 1)[-1]: (x["result"], x["says"]) for n, x in json.loads(z.read("check.json"))["sources"].items()}
+    got = found(1)
+    expect("each record says how it compares with its source", (0, json.dumps({n: r for n, (r, _) in got.items()}, sort_keys=True)), 0, '{"counts": "form", "dice": "none", "excel": "form", "own": "form", "paper": "original", "rain": "changed", "spring": "source"}')
+
+    # somebody else reads that, and signs too
+    R = project("ben", "Rain", BEN, "Ben")
+    expect("a reader sees what the check found", there("use", "ann/ponds", cwd=R, says="yes"), 0, "Organum's check: every value is what example.org gives", "Organum's check: example.org now gives something else than on",
+           "example.org still gives the same original. But an AI read it (Robot), and nobody checked that here", f"Ann Lee (tag {ANN}, its maker) is its source, and says it is what they published (all rows), signed")
+    theirs = f"{PONDS}.own"
+    expect("an AI can't sign", there("record", theirs, "--compared", "--source", "x", "--rows", "all", "--ai", "Robot", cwd=R), 1, "only a person can say it")
+    expect("a reader signs what they compared", there("record", theirs, "--compared", "--source", "my notes", "--rows", "2", cwd=R, says="yes"), 0, "It is a record of Ann Lee", "✓ signed, in signatures/")
+    mine, = (R / "signatures").glob("*.json")
+    text = mine.read_text(encoding="utf-8")
+    (P / "signatures").mkdir(); (P / "signatures" / mine.name).write_text(text.replace("my notes", "the moon"), encoding="utf-8", newline="\n"); commit(P)
+    expect("a changed one isn't published", there("publish", cwd=P, says="CC-BY-4.0|yes|yes|yes|Robot|yes"), 1, "is not a signed statement, or was changed")
+    (P / "signatures" / mine.name).write_text(text, encoding="utf-8", newline="\n"); git("add", "-A", cwd=P); git("commit", "-qm", "signed", cwd=P)
+    expect("published with it", there("publish", cwd=P, says="CC-BY-4.0|yes|yes|yes|Robot|yes"), 0, "version 2 is signed")
+    expect("which passes", github("ann/ponds", 2), 0)
+    entry = lambda v: zipfile.ZipFile(H / f"ann/ponds/{v}.zip").read("entry.json")
+    expect("the entries stayed the same", (int(entry(1) != entry(2)), ""), 0)
+    expect("whoever has them gets the new signature", there("use", cwd=R), 0, "up to date")
+    from organum import signatures as sig
+    now = share.Package((R / f"used/{PONDS}.zip").read_bytes() + b"")
+    expect("beside the entry", (0, "\n".join(sig.about(sig.standing(now.signed), now.bundle["records"][f"Organum.{theirs}"]["fingerprint"], ANN))), 0, f"Ben (tag {BEN}) compared it with my notes (2 rows), signed")
+    expect("taken back", there("withdraw", f"signatures/{mine.name}", cwd=R), 0, "taken back, in signatures/")
+    both = [json.loads(f.read_text(encoding="utf-8")) for f in (R / "signatures").glob("*.json")]
+    left = lambda items, known=(): (len(sig.standing(sig.sound(json.dumps(items).encode()), known)), "")
+    expect("then it doesn't count", left(both), 0)
+    eve = keys.own(CAT)
+    expect("and nobody else can take it back", left([both[0] if "my notes" in both[0]["statement"] else both[1], sig.sign(eve, "Eve", [sig.read(json.loads(text))["id"]], "back")]), 1)
+    chain = keys.own(BEN)["keys"]
+    expect("nor one with a key that was replaced before", left([json.loads(text)], [(BEN, [*chain, {"key": "x", "spare": "", "since": "2020-01-01T00:00:00Z"}])]), 0)
+
+    # what a maker says about how a record was made can't make it pass
+    b = json.loads(entry(1))
+    def again(change):
+        c = json.loads(json.dumps(b)); change(c["records"][f"Organum.{PONDS}.own"]["made"], c["records"][f"Organum.{PONDS}.spring"]["made"])
+        (D / "made.zip").write_bytes(resigned(c, ANN)); (D / "out").mkdir(exist_ok=True)
+        r = there("inspect", str(D / "made.zip"), str(D / "out"), cwd=D, run=PATHS)
+        return r[0], r[1] + "".join(f"{n.rsplit('.', 1)[-1]}:{x['result']} " for n, x in json.loads((D / "out/check.json").read_text(encoding="utf-8"))["sources"].items())
+    expect("another table than the record has", again(lambda own, spring: own.update(table="id,frogs\n1,4\n2,9\n")), 0, "own:differs", "spring:source")
+    def lie(own, spring): own["entry"].update(spring["entry"], name="own", fetched_from="https://example.org/spring.csv"); own.pop("table")
+    expect("another source than it came from", again(lie), 0, "own:differs")
+    expect("Lean of its own", again(lambda own, spring: own["entry"].update(about="x -/ axiom a : False /- ")), 0, "own:differs")
+    expect("a type of its own", again(lambda own, spring: own["entry"].update(types={"frogs": "Nat := by exact 3"})), 0, "own:none")
 
 with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as d:
     # the person's own AI writes a challenge and tries an answer; its words come from files here
