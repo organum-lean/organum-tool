@@ -25,6 +25,26 @@
         Find-Again
         if (-not (Test-Command lake)) { throw "Lean could not be installed. See https://lean-lang.org/install/, then run this again." }
     }
+    # Try Lean once, in the version that organum uses, before anything else is installed
+    $lean = (Invoke-RestMethod -UseBasicParsing "https://raw.githubusercontent.com/organum-lean/organum-tool/$version/organum/core/lean-toolchain").Trim()
+    try { if (Test-Command elan) {
+        if (-not ((elan toolchain list) -match [regex]::Escape(($lean -split ":")[-1]))) { Write-Host "Downloading Lean itself, about 690 MB. This can take some minutes ..." }
+        elan run --install $lean lean --version
+    } else { lean --version }
+    $code = $LASTEXITCODE } catch {
+        $why = $_.Exception; while ($why.InnerException) { $why = $why.InnerException }
+        if ($why.NativeErrorCode -ne 4551) { throw }
+        $code = -1058471934      # Windows didn't let it start at all
+    }
+    if ($code) {
+        $hex = "0x{0:X8}" -f $code
+        if ($hex -eq "0xC0E90002") {
+            $state = (Get-ItemProperty "HKLM:\SYSTEM\CurrentControlSet\Control\CI\Policy" -ErrorAction SilentlyContinue).VerifiedAndReputablePolicyState
+            $who = if ($state -eq 1) { "Smart App Control, a protection of Windows, is on and doesn't know all of Lean's files." } else { "A protection of Windows, such as Smart App Control or a rule of your organization, doesn't allow all of Lean's files." }
+            throw "Windows doesn't let Lean start on this computer. $who Leave the protection on: organum needs another computer for now. organum was not installed."
+        }
+        throw "Lean could not be downloaded, or it can't start on this computer (it ended with code $hex). What it says is above. organum was not installed."
+    }
     if (-not (Test-Command uv)) {
         Write-Host "Installing uv, which brings its own Python ..."
         powershell -NoProfile -ExecutionPolicy ByPass -Command "irm https://astral.sh/uv/install.ps1 | iex"

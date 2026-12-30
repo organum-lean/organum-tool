@@ -53,6 +53,13 @@ def fetch(url, most=0):
     f = hub / at / (n.split("/")[0] + ".zip")
     return f.read_bytes() if f.is_file() else None
 share.versions, share.fetch, share.attested = versions, fetch, lambda a: json.loads(a)
+from organum import entering
+def web(url):
+    f = hub.parent / "web" / url.rsplit("/", 1)[1]
+    if not f.is_file(): raise Problem("example.org answered 404 Not Found")
+    return f.read_bytes(), f.suffix
+entering.input = lambda q: (print(q), next(says))[1]
+entering.fetch = web      # a folder in place of the internet
 if os.environ.get("SAYS"):
     says = iter(os.environ["SAYS"].split("|"))
     for s in (sys.stdin, sys.stdout): s.isatty = lambda: True
@@ -107,11 +114,47 @@ def github(at, version, **other):
     W = D / "work" / f"{at.replace('/', '-')}-{version}-{len(list(D.glob('work/*')))}"
     git("clone", "-q", "--branch", f"organum-{version}", str(H / (at + ".git")), str(W), cwd=D)
     got = there("inspect", str(W / share.MADE), str(W), cwd=D, run=PATHS)
-    if not got[0]: (H / at).mkdir(exist_ok=True); (H / at / f"{version}.zip").write_bytes(signed({f.relative_to(W).as_posix(): f.read_bytes() for f in [*(W / n for n in ("entry.json", "entry.sig", "check.json")), *W.glob("used/*/*.*")] if f.is_file()}, at, **other))
+    if not got[0]: (H / at).mkdir(exist_ok=True); (H / at / f"{version}.zip").write_bytes(signed({f.relative_to(W).as_posix(): f.read_bytes() for f in [*(W / n for n in ("entry.json", "entry.sig", "check.json", "signatures.json")), *W.glob("used/*/*.*")] if f.is_file()}, at, **other))
     return got
 from organum import keys, share
 CHECK = share.CHECKS[-1]
 
+
+# where Windows doesn't let Lean start, simulated
+with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as d:
+    D = Path(d)
+    def says(code, out=""): return subprocess.run([sys.executable, "-c", f"""import subprocess
+from organum import project
+try: project.allowed_to_start(subprocess.CompletedProcess([], {code}, "", {out!r}), "lake"); print("goes on")
+except project.Blocked as e: print(e)"""], capture_output=True, text=True, encoding="utf-8").stdout
+    for label, said in (("lake is stopped", says(3236495362)), ("the same number with a sign", says(-1058471934)), ("Lean is stopped under lake", says(1, "error: Lean exited with code 3236495362")), ("elan can't start it", says(1, "could not start (os error 4551)"))):
+        expect(label, (0, said), 0, "Windows doesn't let Lean start", "Your project isn't the cause", "Leave the protection on")
+    expect("an ordinary mistake isn't that", (0, says(1, "error: unknown identifier")), 0, "goes on")
+    expect("nor is a number in a program that worked", (0, says(0, "3236495362")), 0, "goes on")
+    # Lean that doesn't run for another reason
+    out = subprocess.run([sys.executable, "-c", f"""import subprocess
+from organum import project
+project.subprocess.run = lambda cmd, **k: subprocess.CompletedProcess(cmd, 3, "no such library", "")
+try: project.build({str(D)!r})
+except project.Problem as e: print(e)"""], capture_output=True, text=True, encoding="utf-8").stdout
+    expect("the project isn't blamed", (0, out), 0, "Lean can't start on this computer", "code 3", "no such library", never=("does not accept",))
+    if shell := shutil.which("powershell") or shutil.which("pwsh"):
+        def installs(code, runs="", there=""):
+            """The installer, with stand-ins for all that it would install or start."""
+            (D / "try.ps1").write_text(f"""$env:Path = $env:Path
+function git {{}}; function lake {{}}; function lean {{}}
+function Invoke-RestMethod {{ "leanprover/lean4:v9.9.9" }}
+function elan {{ if ($args[0] -eq 'toolchain') {{ '{there}'; return }}; Write-Host ("ELAN " + ($args -join ' ')); {runs}; $global:LASTEXITCODE = {code} }}
+function uv {{ Write-Host ("UV " + ($args -join ' ')); $global:LASTEXITCODE = 0 }}
+try {{ Get-Content -Raw '{Path("install.ps1").resolve()}' | Invoke-Expression }} catch {{ Write-Host ("STOPPED " + $_); exit 1 }}
+""", encoding="utf-8")
+            out = subprocess.run([shell, "-NoProfile", "-ExecutionPolicy", "ByPass", "-File", str(D / "try.ps1")], capture_output=True, text=True, encoding="utf-8", errors="replace")
+            return out.returncode, out.stdout + out.stderr
+        expect("the installer tries Lean first", installs(0), 0, "about 690 MB", "ELAN run --install leanprover/lean4:v9.9.9 lean --version", "UV tool install", "Ready")
+        expect("which is there already", installs(0, there="leanprover/lean4:v9.9.9"), 0, "Ready", never=("690 MB",))
+        expect("the installer says that Windows stops Lean", installs(-1058471934), 1, "STOPPED Windows doesn't let Lean start", "Smart App Control", "Leave the protection on", never=("UV", "Ready"))
+        expect("or didn't start it at all", installs(0, "throw (New-Object System.ComponentModel.Win32Exception 4551)"), 1, "STOPPED Windows doesn't let Lean start", never=("UV",))
+        expect("another reason", installs(3), 1, "can't start on this computer", "0x00000003", never=("Smart App Control", "UV"))
 
 with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as d:
     expect("new", tool("new", "Ponds", "--submitter", ANN, "--called", "tester", cwd=d), 0, "Started")
@@ -767,9 +810,10 @@ with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as d:
     expect("nothing outside can write on the terminal", (int("\x1b" in tool("record", "spring_counts", cwd=P)[1]), ""), 0)
     expect("the person says no", person("no\n", *say), 1, "Nothing is entered")
     expect("it waits", tool("record", cwd=P), 0, "spring_counts")
-    expect("the person picks a type, and says yes", person("frogs=Rat\npond=Nat\nyes\n", "record", "spring_counts"), 0, "Rat, number", "is not a Nat", "spring_counts is a record")
+    expect("the person picks a type, and says yes", person("yes\n", "record", "spring_counts"), 1, "✗ column flow mixes numbers and text: 2 of 5 cells are no number (rows 5, 6)", "Nothing is entered")
+    expect("nor with a wrong type", person("frogs=Rat\npond=Nat\nflow=String\nyes\n", "record", "spring_counts"), 0, "Rat, number", "is not a Nat", "spring_counts is a record")
     expect("the file is kept as it was", (int((P / "data/spring_counts.csv").read_bytes() != outside.read_bytes()), ""), 0)
-    expect("its record says no more than that", (int("Nobody" in lean("Spring_counts")[1]), lean("Spring_counts")[1]), 0, "frogs : Option Rat", "Came from a person: by ear. -/")
+    expect("its record says no more than that", (int("Nobody" in lean("Spring_counts")[1]), lean("Spring_counts")[1]), 0, "frogs : Option Rat", "Came from a person: by ear. Checked by the tool when it was entered: 5 rows with 3 cells each", "tester was shown every row. Not checked: identifiers, since no column is known to identify a row; the values against their source. -/")
     edit(P / "data/spring_counts.csv", "north,5", "north,6")
     expect("changed since somebody looked", tool("record", cwd=P), 1, "changed since tester looked at it", "north  6")
     expect("and the check says so", tool("check", cwd=P), 1, "run `organum record`")
@@ -781,11 +825,38 @@ with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as d:
     # rows typed by hand
     expect("rows typed by hand", person("evening\nOne visit\nmy notebook\npond, frogs\nnorth, 4\nsouth\n\"south, low\", 6\n\nyes\n", "record", "--typed"), 0,
            "row 2 has 1 cells", "south, low", "evening is a record")
-    expect("their record", lean("Evening"), 0, '⟨"south, low", 6⟩', "Came from a person: my notebook. -/")
-    expect("nobody will look", tool("record", str(outside), "--name", "quick", "--about", "One visit", "--from", "program", "--unseen", cwd=P), 0, "quick is a record", "Not known: the command, the program's version and what it read")
-    expect("a paper that isn't here", tool("record", str(outside), "--name", "paperless", "--about", "One visit", "--from", "paper", "--unseen", cwd=P), 0, "not said which", "whether a person or an AI read it")
+    expect("their record", lean("Evening"), 0, '⟨"south, low", 6⟩', "Came from a person: my notebook. Checked")
+    expect("nobody will look", tool("record", str(outside), "--name", "quick", "--type", "flow=String", "--about", "One visit", "--from", "program", "--unseen", cwd=P), 0, "quick is a record", "Not known: the command, the program's version and what it read")
+    (D / "long.csv").write_text("a,b\n" + "".join(f"{i % 977}.5,{i % 13}\n" for i in range(3000)), encoding="utf-8")
+    expect("a table too long for Lean", tool("record", str(D / "long.csv"), "--about", "One number", "--from", "person", "--detail", "me", "--unseen", cwd=P), 1, "can't take 3000 rows like these in one piece", "at most 1500 rows")
+    expect("of which nothing stays", (int((P / "data/long.csv").exists()), ""), 0)
+    expect("a paper that isn't here", tool("record", str(outside), "--name", "paperless", "--type", "flow=String", "--about", "One visit", "--from", "paper", "--unseen", cwd=P), 0, "not said which", "whether a person or an AI read it")
     expect("taken out again", tool("withdraw", "paperless", cwd=P), 0, "took paperless out")
     expect("so the record says it", lean("Quick"), 0, "Nobody looked at it before it was entered.")
+
+    # what the check finds must be put right, or explained
+    def bring(name, text, *more):
+        (D / f"{name}.csv").write_text(text, encoding="utf-8", newline="\n")
+        return tool("record", str(D / f"{name}.csv"), "--about", "One frog", "--from", "instrument", "--detail", "a scale", "--unseen", *more, cwd=P)
+    expect("the same identifier twice, and none", bring("toads", "id,day,mass\n1,1,2.5\n1,2,2\n,3,4\n"), 1, "✗ no id in row 4", "✗ the same id more than once: rows 2, 3")
+    expect("so nothing is entered", (int("toads.csv" in toml.read_text(encoding="utf-8")), ""), 0)
+    expect("a file put right comes in", bring("toads", "id,day,mass\n1,1,2.5\n1,2,2\n2,3,4\n", "--id", "id,day"), 0, "✓ every row has its own id and day", "toads is a record")
+    (P / "uneven.csv").write_text("id,site,mass\n1,a,2.5\n2,b\n3,c,4\n", encoding="utf-8", newline="\n")
+    (P / "even.py").write_text("print('id,mass\\n1,2.5\\n2,\\n3,4')\n", encoding="utf-8", newline="\n")
+    ran = ("record", "--run", f'"{sys.executable}" even.py', "--inputs", "uneven.csv", "--name", "even", "--about", "One frog", "--unseen")
+    expect("uneven rows behind a program that prints an even table", tool(*ran, cwd=P), 1, "✗ uneven.csv: 1 row of 3 has more or fewer cells than the header (row 3)")
+    expect("said why", tool("record", "even", "--despite", "the site stopped weighing", "--unseen", cwd=P), 0, "even is a record")
+    expect("its readers see that", lean("Even"), 0, "Found, and entered all the same: uneven.csv: 1 row of 3 has more or fewer cells than the header (row 3). The reason given: the site stopped weighing.")
+    (P / "paper.txt").write_text("The two frogs weighed 2.5 and 1,400 g.\n", encoding="utf-8")
+    ai = ("--ai", "Robot", "--originals", "paper.txt", "--detail", "a paper", "--from", "paper")
+    expect("a number that the paper doesn't have", bring("masses", "frog,mass\na,2.5\nb,1300\n", *ai), 1, "✗ 1 number that the AI wrote is not in the original (row 3)")
+    expect("the numbers it has", bring("masses", "frog,mass\na,2.5\nb,1400\n", *ai), 0, "✓ every number stands somewhere in the original", "not checked: whether each value stands in its right place")
+    edit(P / "data/toads.csv", "2,3,4", "2,3,4x")
+    expect("a change is checked too", tool("record", "--unseen", cwd=P), 1, "✗ column mass mixes numbers and text")
+    edit(P / "data/toads.csv", "2,3,4x", "2,3,4")
+    edit(toml, "every row has its own id and day", "all is well")
+    expect("nobody can write its findings", tool("check", cwd=P), 1, "toads")
+    tool("record", "--unseen", cwd=P)
 
     # an address
     expect("an address in the open", tool("record", "http://example.org/a.csv", cwd=P), 1, "https://")
@@ -943,6 +1014,17 @@ theorem answer : Heard (mine.value.headD 0) := by unfold Heard; decide
     expect("without limits it counts, and is named", tries("Any", "open", renamed_.replace("Heard (mine.value.headD 0) := by unfold Heard; decide", "Any := ⟨mine, by decide⟩") + "/-- nothing is said about x. -/\ntheorem aside (x : Empty) : Never := x.elim\n"), 0, "accepted", "mine (which came with the answer, and nobody entered it as a record)")
     expect("and in the check, where a proof under a condition answers nothing", tool("check", cwd=P), 0, "! rests on mine", never=("answered by Ponds.Answers.Open.aside",))
     (P / "Ponds/Answers/Open.lean").unlink(); [(P / f"challenges/{n}.json").unlink() for n in ("Any", "Never")]
+    # a word of Organum's own library that a challenge uses
+    word = shared / "Deep.lean"
+    word.write_text("import Organum.Core\n\nnamespace Organum\n\n/-- how deep a pond is that counts as deep. -/\ndef deepPond : Nat := 5\n\nend Organum\n", encoding="utf-8", newline="\n")
+    before = claims.read_text(encoding="utf-8")
+    edit(claims, "import Organum.SharedA", "import Organum.Deep\nimport Organum.SharedA")
+    edit(claims, "end Organum.Ponds", "/-- eight is deep. -/\ndef Deep : Prop := deepPond ≤ 8\n\nend Organum.Ponds")
+    expect("the library's words are shown", tool("certify", "Deep", "--ai", "Robot", cwd=P), 0, "words of Organum's own library", "def deepPond : Nat := 5")
+    expect("nothing changed", tool("check", cwd=P), 0, "Ponds.Deep: eight is deep", never=("changed since",))
+    edit(word, ":= 5", ":= 4")
+    expect("a changed one ends the certification", tool("check", cwd=P), 1, "Deep changed since it was certified")
+    (P / "challenges/Deep.json").unlink(); claims.write_text(before, encoding="utf-8", newline="\n")
     expect("from an allowed source, by anybody", tries("Published", "registry", heard("Published", "B", 9)), 0, "accepted")
     expect("not from it", tries("Published", "typed", heard("Published", "A", 8)), 1, "frogsSharedA, which was not fetched from a public source")
     expect("the check says it too", tool("check", cwd=P), 0, "answered by", f"It may rest only on records entered by: {ANN} (tester), {BEN}")
@@ -1349,6 +1431,81 @@ end Organum.Rain""")
     (R / "Used/Mine.lean").unlink()
     edit(R / f"used/{PONDS}.data", '"natVal":"7"', '"natVal":"9"')
     expect("other data", there("check", cwd=R), 1, f"is not what Ponds_{ANN} says")
+
+with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as d:
+    # the tool's own signature: each record is compared with its source where its maker can't change that. And signatures of others beside it
+    D, H = hub(d)
+    W, P, ann = D / "web", project("ann", "Ponds", ANN, "Ann Lee"), os.environ["ORGANUM_ME"]
+    W.mkdir()
+    (W / "spring.csv").write_text("id,frogs\n1,4\n2,7\n3,5\n", encoding="utf-8", newline="\n")
+    (W / "rain.csv").write_text("id,mm\n1,4.5\n2,7\n", encoding="utf-8", newline="\n")
+    (W / "paper.txt").write_text("Two ponds held 12 and 31 frogs.\n", encoding="utf-8", newline="\n")
+    say = ("--about", "One visit", "--from", "paper", "--detail", "a public list", "--unseen")
+    for n in ("spring", "rain"): expect(f"fetched {n}", there("record", f"https://example.org/{n}.csv", *say, cwd=P), 0, f"{n} is a record", "✓ the file is the one that was fetched")
+    os.environ["ORGANUM_AI"] = str(D / "ai.toml")
+    (D / "reads.py").write_text("print('pond,frogs,found_in\\na,12,line 1\\nb,31,line 1')\n", encoding="utf-8")
+    tool("set", "ai", "mine", "--command", f'"{sys.executable}" "{(D / "reads.py").as_posix()}"', "--model", "Robot", cwd=P)
+    expect("read by an AI", there("record", "https://example.org/paper.txt", "--name", "paper", "--ask", "frogs", *say, cwd=P), 0, "paper is a record")
+    (P / "own.csv").write_text("id,frogs\n1,4\n2,7\n", encoding="utf-8", newline="\n")
+    expect("a file of one's own", tool("record", "own.csv", *say, cwd=P), 0, "own is a record")
+    (P / "excel.csv").write_bytes(b"\xef\xbb\xbfid,frogs\r\n1,4\r\n2,\r\n")
+    expect("one from a spreadsheet, that somebody looked at", there("record", "excel.csv", *say[:-1], cwd=P, says="yes"), 0, "excel is a record")
+    (P / "dice.py").write_text("print('n\\n3')\n", encoding="utf-8", newline="\n")
+    expect("a program's run", tool("record", "--run", f'"{sys.executable}" dice.py', "--name", "dice", "--about", "One throw", "--unseen", cwd=P), 0, "dice is a record")
+    # a type that stayed wider than the data needs now, after a correction
+    edit(P / "own.csv", "2,7", "2,7.5"); tool("record", "--unseen", cwd=P); edit(P / "own.csv", "2,7.5", "2,8"); tool("record", "--unseen", cwd=P)
+    expect("her own record, compared", there("record", "spring", "--compared", "--source", "the list", "--rows", "all", "--as-source", cwd=P, says="yes"), 0, "who is its source")
+    expect("all of it checks", tool("check", cwd=P), 0)
+    commit(P)
+    expect("published", there("publish", cwd=P, says="CC-BY-4.0|yes|yes|yes|Robot|yes"), 0, "version 1 is signed")
+    (W / "rain.csv").write_text("id,mm\n1,4.5\n2,8\n", encoding="utf-8", newline="\n")
+    expect("Organum's check passes on it", github("ann/ponds", 1), 0)
+    def found(v): 
+        with zipfile.ZipFile(H / f"ann/ponds/{v}.zip") as z: return {n.rsplit(".", 1)[-1]: (x["result"], x["says"]) for n, x in json.loads(z.read("check.json"))["sources"].items()}
+    got = found(1)
+    expect("each record says how it compares with its source", (0, json.dumps({n: r for n, (r, _) in got.items()}, sort_keys=True)), 0, '{"counts": "form", "dice": "none", "excel": "form", "own": "form", "paper": "original", "rain": "changed", "spring": "source"}')
+
+    # somebody else reads that, and signs too
+    R = project("ben", "Rain", BEN, "Ben")
+    expect("a reader sees what the check found", there("use", "ann/ponds", cwd=R, says="yes"), 0, "Organum's check: every value is what example.org gives", "Organum's check: example.org now gives something else than on",
+           "example.org still gives the same original. But an AI read it (Robot), and nobody checked that here", f"Ann Lee (tag {ANN}, its maker) is its source, and says it is what they published (all rows), signed")
+    theirs = f"{PONDS}.own"
+    expect("an AI can't sign", there("record", theirs, "--compared", "--source", "x", "--rows", "all", "--ai", "Robot", cwd=R), 1, "only a person can say it")
+    expect("a reader signs what they compared", there("record", theirs, "--compared", "--source", "my notes", "--rows", "2", cwd=R, says="yes"), 0, "It is a record of Ann Lee", "✓ signed, in signatures/")
+    mine, = (R / "signatures").glob("*.json")
+    text = mine.read_text(encoding="utf-8")
+    (P / "signatures").mkdir(); (P / "signatures" / mine.name).write_text(text.replace("my notes", "the moon"), encoding="utf-8", newline="\n"); commit(P)
+    expect("a changed one isn't published", there("publish", cwd=P, says="CC-BY-4.0|yes|yes|yes|Robot|yes"), 1, "is not a signed statement, or was changed")
+    (P / "signatures" / mine.name).write_text(text, encoding="utf-8", newline="\n"); git("add", "-A", cwd=P); git("commit", "-qm", "signed", cwd=P)
+    expect("published with it", there("publish", cwd=P, says="CC-BY-4.0|yes|yes|yes|Robot|yes"), 0, "version 2 is signed")
+    expect("which passes", github("ann/ponds", 2), 0)
+    entry = lambda v: zipfile.ZipFile(H / f"ann/ponds/{v}.zip").read("entry.json")
+    expect("the entries stayed the same", (int(entry(1) != entry(2)), ""), 0)
+    expect("whoever has them gets the new signature", there("use", cwd=R), 0, "up to date")
+    from organum import signatures as sig
+    now = share.Package((R / f"used/{PONDS}.zip").read_bytes() + b"")
+    expect("beside the entry", (0, "\n".join(sig.about(sig.standing(now.signed), now.bundle["records"][f"Organum.{theirs}"]["fingerprint"], ANN))), 0, f"Ben (tag {BEN}) compared it with my notes (2 rows), signed")
+    expect("taken back", there("withdraw", f"signatures/{mine.name}", cwd=R), 0, "taken back, in signatures/")
+    both = [json.loads(f.read_text(encoding="utf-8")) for f in (R / "signatures").glob("*.json")]
+    left = lambda items, known=(): (len(sig.standing(sig.sound(json.dumps(items).encode()), known)), "")
+    expect("then it doesn't count", left(both), 0)
+    eve = keys.own(CAT)
+    expect("and nobody else can take it back", left([both[0] if "my notes" in both[0]["statement"] else both[1], sig.sign(eve, "Eve", [sig.read(json.loads(text))["id"]], "back")]), 1)
+    chain = keys.own(BEN)["keys"]
+    expect("nor one with a key that was replaced before", left([json.loads(text)], [(BEN, [*chain, {"key": "x", "spare": "", "since": "2020-01-01T00:00:00Z"}])]), 0)
+
+    # what a maker says about how a record was made can't make it pass
+    b = json.loads(entry(1))
+    def again(change):
+        c = json.loads(json.dumps(b)); change(c["records"][f"Organum.{PONDS}.own"]["made"], c["records"][f"Organum.{PONDS}.spring"]["made"])
+        (D / "made.zip").write_bytes(resigned(c, ANN)); (D / "out").mkdir(exist_ok=True)
+        r = there("inspect", str(D / "made.zip"), str(D / "out"), cwd=D, run=PATHS)
+        return r[0], r[1] + "".join(f"{n.rsplit('.', 1)[-1]}:{x['result']} " for n, x in json.loads((D / "out/check.json").read_text(encoding="utf-8"))["sources"].items())
+    expect("another table than the record has", again(lambda own, spring: own.update(table="id,frogs\n1,4\n2,9\n")), 0, "own:differs", "spring:source")
+    def lie(own, spring): own["entry"].update(spring["entry"], name="own", fetched_from="https://example.org/spring.csv"); own.pop("table")
+    expect("another source than it came from", again(lie), 0, "own:differs")
+    expect("Lean of its own", again(lambda own, spring: own["entry"].update(about="x -/ axiom a : False /- ")), 0, "own:differs")
+    expect("a type of its own", again(lambda own, spring: own["entry"].update(types={"frogs": "Nat := by exact 3"})), 0, "own:none")
 
 with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as d:
     # the person's own AI writes a challenge and tries an answer; its words come from files here

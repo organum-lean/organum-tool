@@ -1,11 +1,12 @@
 """Data files as Organum records. One path for every kind of observation: a table (CSV, TSV, JSON or
 JSON lines), one row per observation, and a line in organum.toml saying where it came from. The Lean
 file is written from the table and never edited by hand, so `organum check` can write it again and compare."""
-import csv, datetime, hashlib, json, re, urllib.parse
+import csv, datetime, hashlib, io, json, re, tempfile, urllib.parse
 from decimal import Decimal, InvalidOperation
+from pathlib import Path
 
 from .plugins import output
-from .project import Problem, write
+from .project import Problem, run, write
 
 ORIGINS = ("program", "instrument", "person", "paper")
 KEYWORDS = set("""abbrev at axiom by class def deriving do else end example extends for from fun have if import in
@@ -13,6 +14,7 @@ inductive instance let macro match mut mutual namespace notation of open prefix 
 structure syntax then theorem universe variable where while with Type Prop Sort true false""".split())
 FORMATS = (".csv", ".tsv", ".json", ".jsonl")
 RUN = ("command", "language", "version", "code", "inputs", "output", "who", "day")      # the details of a program's run, as Organum/Standard.lean wants them
+TRIED = 30_000          # from this length on, Lean tries a table before it is entered
 MAX_BYTES = 90_000      # Organum takes files under 100 KB
 
 
@@ -42,7 +44,7 @@ def table(p, path):
         if kind in (".csv", ".tsv", ".json", ".jsonl", ".txt"): raise Problem(f"{path.name}: not saved as UTF-8 (in Excel: Save as, CSV UTF-8)")
         raise Problem(f"{path.name}: {no_table(kind)}")
     if kind in (".csv", ".tsv"):
-        rows = [r for r in csv.reader(text.splitlines(), delimiter="\t" if kind == ".tsv" else ",") if any(c.strip() for c in r)]
+        rows = [r for r in csv.reader(io.StringIO(text, newline=""), delimiter="\t" if kind == ".tsv" else ",") if any(c.strip() for c in r)]
         if not rows:
             raise Problem(f"{path.name}: empty")
         columns, rows = [c.strip() for c in rows[0]], rows[1:]
@@ -279,8 +281,9 @@ def fields(columns, rows, given, old={}):
     return [typed(j, c) for j, c in enumerate(columns)]
 
 
-def lean_text(p, r, day, draft=False):
-    """The Lean file of one record. A draft is written the same way before it may be entered, to see whether it can be."""
+def lean_text(p, r, day, draft=False, old=None):
+    """The Lean file of one record. `old` are the types it had, if not those of the file that is there now. A draft is written the same way before it may be entered, to see whether it can be."""
+    from . import checkup      # which is above this file
     check_entry(r)
     path = p.root / r["file"]
     if not path.is_file():
@@ -293,7 +296,8 @@ def lean_text(p, r, day, draft=False):
         raise Problem(f"{r['name']}: {(r.get('originals') or [r['file']])[0]} is no longer the file it was entered from. Put it back as it was, or enter the new one under another name")
     if r.get("run") and (why := run_trouble(p, r)): raise Problem(f"{r['name']}: {why}")
     if not draft and (why := came_in(p, r)[1]): raise Problem(f"{r['name']}: {why}")
-    fields_ = fields(columns, rows, given, before(p, r))
+    if not draft and (why := checkup.trouble(r)): raise Problem(why)
+    fields_ = fields(columns, rows, given, before(p, r) if old is None else old)
     row = capital(r["name"]) + "Row"
     shape = r.get("shape")
     start, between, end = (f"rowOf{capital(r['name'])} ", " ", "") if shape else ("⟨", ", ", "⟩")
@@ -326,7 +330,7 @@ namespace Organum.{p.name}
 
 {rows_as}
 
-/-- {comment(r['about'])} ({len(rows)} rows). {came(p, r)}.{by}{kept_from(p, r)} -/
+/-- {comment(r['about'])} ({len(rows)} rows). {came(p, r)}.{by}{kept_from(p, r)}{checkup.told(r)} -/
 def {r['name']} : Record (List {shape or row}) :=
   {{ value :=
    {value},
@@ -339,6 +343,19 @@ end Organum.{p.name}
         raise Problem(f"{r['name']}: {len(text.encode()) // 1000} KB as Lean, and Organum takes files under 100 KB. "
                       "Split the table into several files, one [[records]] entry each.")
     return text
+
+
+def buildable(p, r, text):
+    """Refuse a table that is too long for Lean in one piece. How long that is depends on what the cells hold, so a long one is tried."""
+    if len(text.encode()) < TRIED: return
+    run(["lake", "build", *re.findall(r"(?m)^import (\S+)", text)], p.root)      # in a new project nothing is built yet
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as d:
+        write(Path(d) / "Table.lean", text)
+        out = run(["lake", "env", "lean", str(Path(d) / "Table.lean")], p.root)
+    if out.returncode:
+        n, said = len(table(p, p.root / r["file"])[1]), (out.stdout + out.stderr).strip()
+        if "maximum recursion depth" not in said: raise Problem(f"{r['name']}: Lean can't build it:\n{said[:600]}")
+        raise Problem(f"{r['name']}: Lean can't take {n} rows like these in one piece. Split the table into files of at most {n // 2} rows, and enter each as a record of its own")
 
 
 def entry(r):
@@ -356,9 +373,10 @@ def parted(p, name):
 
 
 def note_look(p, r):
-    """Keep in organum.toml who looked at a record that changed, and the types it now has."""
+    """Keep in organum.toml who looked at a record that changed, the types it now has, and what the check found."""
+    from .checkup import KEPT      # which is above this file
     parts, i = parted(p, r["name"])
-    keys = ("looked_by", "looked_at", "unseen", "types")
+    keys = ("looked_by", "looked_at", "unseen", "types", *KEPT)
     rest = re.sub(rf"(?m)^({'|'.join(keys)})\s*=.*\n?", "", parts[i])
     parts[i] = rest.rstrip() + "\n" + entry({k: r[k] for k in keys if r.get(k)}).split("\n", 1)[1] + rest[len(rest.rstrip()) + 1:]
     write(p.root / "organum.toml", "".join(parts))
@@ -389,6 +407,7 @@ def refresh(p, look=None, only=None):
     """Write every record whose data or description changed. Returns what was written. If somebody looked at a record
     before it was entered, somebody has to look at what it is now: `look` shows it to them and notes who did. `only` names the one record to write, so that
     trouble with another doesn't stop it."""
+    from . import checkup      # which is above this file
     done = []
     for r in p.records:
         if only and r.get("name") != only: continue
@@ -399,19 +418,26 @@ def refresh(p, look=None, only=None):
             done.append(r["file"])
         if r.get("looked_by") and r.get("looked_at") != looked_hash(p, r):
             lean_text(p, r, "2000-01-01", draft=True)
+            checkup.do(p, r)
             if not look: raise Problem(f"{r['name']}: nobody has looked at it since it changed")
             look(r)
             note_look(p, r)
         if f.is_file():
             old = f.read_text(encoding="utf-8")
         if old is None or lean_text(p, r, day_of(f)) != old:
-            write(f, lean_text(p, r, datetime.date.today().isoformat()))
+            if checkup.untrue(p, r) or not r.get("checkup"):      # it changed, or was put in organum.toml by hand
+                if why := checkup.trouble(checkup.do(p, r)): raise Problem(why)
+                note_look(p, r)
+            text = lean_text(p, r, datetime.date.today().isoformat())
+            if old is not None: buildable(p, r, text)      # a new one was tried when it came in
+            write(f, text)
             done.append(f.relative_to(p.root).as_posix())
     return done
 
 
 def stale(p):
     """Records whose Lean file is not what the data file gives now."""
+    from . import checkup      # which is above this file
     bad = []
     for r in p.records:
         check_entry(r)
@@ -422,6 +448,7 @@ def stale(p):
             bad.append(f"{r['name']}: {r['file']} is not what `{r['made_by']}` makes from the original files")
         elif r.get("looked_by") and r.get("looked_at") != looked_hash(p, r) or lean_text(p, r, day_of(f)) != f.read_text(encoding="utf-8"):
             bad.append(f"{r['name']}: {r['file']}, its original files or its description changed since it was recorded, or the Lean file was edited")
+        elif checkup.untrue(p, r): bad.append(f"{r['name']}: organum.toml doesn't say what the check of its data finds")
     return bad
 
 
@@ -443,7 +470,7 @@ def notes(p, folder):
     return out
 
 
-def compared_by(n): return f"{n['rows']} rows compared with {n['source']}, {'by an AI, not a person: ' if n['ai'] else 'by '}{n['by']}, {n['when'][:10]}".replace("all rows", "every row", 1)
+def compared_by(n): return f"{n['rows']} rows compared with {n['source']}, {'by an AI, not a person: ' if n['ai'] else 'by '}{n['by']}, {n['when'][:10]}{', who is its source' if n.get('as_source') else ''}".replace("all rows", "every row", 1)
 
 
 def retracted_as(n): return f"{n['record']}: {n['reason']} ({n['by']}, {n['when'][:10]})"

@@ -10,7 +10,7 @@ from pathlib import Path
 from .project import Problem, write
 
 TAG = re.compile(r"[0-9a-f]{32}")
-ENTRY, CHANGE = "signed-entry", "key-change"      # what a signature is for, so that one can't pass for the other. It names no product, since it can never change
+ENTRY, CHANGE, STATEMENT = "signed-entry", "key-change", "signed-statement"      # what a signature is for, so that one can't pass for the other. It names no product, since it can never change
 TIME = re.compile(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ", re.ASCII)
 KIND = b"ssh-ed25519"
 S = lambda b: struct.pack(">I", len(b)) + b      # a text as SSH writes it: its length, then itself
@@ -27,6 +27,9 @@ def blob(public):
         if kind == KIND.decode() and len(b) == 51 and b.startswith(S(KIND) + struct.pack(">I", 32)) and base64.b64encode(b).decode() == text: return b
     except (ValueError, AttributeError): pass
     raise Problem("this is not a public key of the kind that Organum uses, `ssh-ed25519 AAAA...`")
+
+
+def fingerprint(text): return hashlib.sha256(text.encode()).hexdigest()
 
 
 def tag(public): return hashlib.sha256(blob(public)).hexdigest()[:32]

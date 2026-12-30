@@ -62,7 +62,12 @@ def about(told, full, limits=None, data=None):
     if not t or not t.get("asks"): raise Problem(f"{full} can't be a challenge: it must be a definition that gives a Prop")
     if not t["doc"]: raise Problem(f"{full} has no words above it. Say in a /-- description -/ what it asks for")
     return {"name": full, "limits": limits, "says": t["doc"], "records": t["uses"], "meaning": {n for n, _ in t["meaning"]},
-            "fingerprint": data and data.challenge(full, t["doc"], limits)}
+            "fingerprint": data and data.challenge(full, t["doc"], limits), "library": data and data.library.challenge(full, t["doc"], limits)}
+
+
+def same(c, ch):
+    """Whether a challenge still asks for what was certified, down to Organum's own words. A certification from before the tool kept those says nothing about them."""
+    return c["fingerprint"] == ch["fingerprint"] and c.get("library", ch["library"]) == ch["library"]
 
 
 def lean_text(p, index, ch):
@@ -109,6 +114,7 @@ def question(p, index, ch, helped=(), explained=None):
             + ("\nmade of these words:\n" + "\n\n".join(show(t) for t in own[1:]) + "\n" if own[1:] else "")
             + (f"\nTyped into it, so no record says where it comes from: {', '.join(typed)}\n  A limit that you chose is fine. What was measured or read somewhere belongs in a record.\n" if (typed := typed_in(own)) else "")
             + (explained or "")
+            + ("\nIt uses words of Organum's own library:\n" + "\n\n".join(show(t) for _, t in sorted(ch["borrowed"].items())) + "\n" if ch.get("borrowed") else "")
             + others_words(p, index, ch)
             + "\nWho wrote these definitions:\n" + "\n".join("  " + l for l in trust.grouped(trust.authors(p, index), sorted(ch["meaning"] - set(ch["records"])))) + "\n"
             + (f"\nIt is about the records: {', '.join(n.rsplit('.', 1)[-1] for n in ch['records'])}\n" + "".join(f"  {there[n][0]}\n" for n in ch["records"] if n in there) if ch["records"] else
@@ -176,7 +182,7 @@ def keep(p, index, ch, ids, ai=None, earlier=None, helped=(), through=None, expl
     now = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
     me = {"who": p.submitter, "by": ai or p.who, "ai": bool(ai), "when": now, **({"through": through} if through else {})}
     c = {"challenge": ch["name"], **({"who": p.submitter if earlier[0] == p.who else "unknown", "by": earlier[0], "ai": False, "when": earlier[1], "entered": {**me, "evidence": earlier[2]}} if earlier else me),
-         "says": ch["says"], "lean": lean_text(p, index, ch), "records": {n: ids[n] for n in ch["records"]}, "fingerprint": ch["fingerprint"], "checker": {"name": "Lean", "version": (p.root / "lean-toolchain").read_text(encoding="utf-8").strip()}, **({"limits": ch["limits"]} if ch["limits"] else {}),
+         "says": ch["says"], "lean": lean_text(p, index, ch), "records": {n: ids[n] for n in ch["records"]}, "fingerprint": ch["fingerprint"], "library": ch["library"], "checker": {"name": "Lean", "version": (p.root / "lean-toolchain").read_text(encoding="utf-8").strip()}, **({"limits": ch["limits"]} if ch["limits"] else {}),
          **({"read_before": list(helped)} if helped else {}), **({"explained": {"by": explained[1], "says": explained[0]}} if explained else {})}
     f = folder(p) / f"{ch['name'].removeprefix('Organum.').removeprefix(p.name + '.')}.json"
     write(f, json.dumps(c, indent=1, ensure_ascii=False) + "\n")
@@ -248,14 +254,14 @@ def state(p, told, ids, index, all_here=True, wrong=()):
     if lost := next((n for n in kept if n not in told), None): raise Problem(f"the challenge {lost} was certified, but is no longer in the project. Put it back, or delete its file in challenges/")
     if kept:
         abouts = {full: about(told, full, limits.get(full), data) for full in kept}
-        given = answering(p, told, {full: (abouts[full]["fingerprint"], c, limits.get(full)) for full, c in kept.items() if c["fingerprint"] == abouts[full]["fingerprint"]}, wrong)
+        given = answering(p, told, {full: (abouts[full]["fingerprint"], c, limits.get(full)) for full, c in kept.items() if same(c, abouts[full])}, wrong)
     for full, c in kept.items():
         ch, (found, no) = abouts[full], given.get(full, ([], {}))
         answers = [n for n, *_ in found]
         texts = {n: f.read_text(encoding="utf-8") for n in answers if (f := p.modules().get(told[n].get("module")))}
         moved = [n for n in ch["records"] if n in c.get("records", {}) and ids.get(n) != c["records"][n]]
         out.append({"name": full, "says": ch["says"], "by": c["by"], "doubt": doubt(c), "when": c["when"], "certified": certifier(c), "old_form": old_form(c),
-                    "same": c["fingerprint"] == ch["fingerprint"], "answers": answers, "refused": no, "allows": trust.lines(p, ch["limits"]) if ch["limits"] else [], "said": {n: said(p, x) + basis(rs, ch["records"], ran, on) + by.get(told[n].get("module"), "") for n, x, rs, on in found}, "typed": {n: ts for n, t in texts.items() if (ts := brought(p, index, ch, [t]))}, "records": ch["records"], "words": sorted(ch["meaning"] - set(ch["records"])), "corrected": moved})
+                    "same": same(c, ch), "answers": answers, "refused": no, "allows": trust.lines(p, ch["limits"]) if ch["limits"] else [], "said": {n: said(p, x) + basis(rs, ch["records"], ran, on) + by.get(told[n].get("module"), "") for n, x, rs, on in found}, "typed": {n: ts for n, t in texts.items() if (ts := brought(p, index, ch, [t]))}, "records": ch["records"], "words": sorted(ch["meaning"] - set(ch["records"])), "corrected": moved})
     return out
 
 

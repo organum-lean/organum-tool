@@ -116,14 +116,52 @@ def find_lean():
 
 
 def run(cmd, cwd, **kw):
-    cmd = [shutil.which(cmd[0]) or cmd[0], *cmd[1:]] if cmd[0] == "lake" else cmd
+    cmd = [shutil.which(cmd[0]) or cmd[0], *cmd[1:]] if cmd[0] in ("lake", "lean") else cmd
     try:
-        return subprocess.run(cmd, cwd=cwd, capture_output=True, text=True, encoding="utf-8", **kw)
+        return allowed_to_start(subprocess.run(cmd, cwd=cwd, capture_output=True, text=True, encoding="utf-8", **kw), cmd[0])
     except FileNotFoundError:
-        raise Problem(f"`{cmd[0]}` not found. " + ("Install Lean: https://lean-lang.org/install/" if cmd[0] == "lake" else ""))
+        raise Problem(f"`{cmd[0]}` not found. " + ("Install Lean: https://lean-lang.org/install/" if cmd[0] in ("lake", "lean") else ""))
+    except OSError as e:
+        if getattr(e, "winerror", None) == 4551: raise Blocked(blocked(cmd[0]))
+        raise
 
 
 class Stopped(Problem): """It took more than it may."""
+
+
+class Blocked(Problem): """The computer's own protection kept a program from starting."""
+
+
+# How Windows says so: a program that may not load one of its files ends with 0xC0E90002, and one that may not start at all gives error 4551
+REFUSED = re.compile(r"(?i)0xc0e90002|(?<!\d)3236495362(?!\d)|-1058471934(?!\d)|os error 4551")
+
+
+def allowed_to_start(out, name):
+    """What a program gave, unless Windows kept it, or one that it started, from starting."""
+    if out.returncode & 0xffffffff == 0xC0E90002 or out.returncode and REFUSED.search((out.stdout or "") + (out.stderr or "")): raise Blocked(blocked(name))
+    return out
+
+
+def smart_app_control():
+    """Whether Windows' Smart App Control is on."""
+    if sys.platform != "win32": return False
+    import winreg
+    try:
+        with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, r"SYSTEM\CurrentControlSet\Control\CI\Policy") as k: return winreg.QueryValueEx(k, "VerifiedAndReputablePolicyState")[0] == 1
+    except OSError: return False
+
+
+def blocked(name):
+    what = "Lean" if Path(name).stem in ("lake", "lean", "leanchecker") else Path(name).name
+    who = ("Smart App Control, a protection of Windows, is on and doesn't know all the files of this program" if smart_app_control() else
+           "A protection of Windows, such as Smart App Control or a rule of your organization, doesn't allow all the files of this program")
+    return f"Windows doesn't let {what} start on this computer, so nothing was checked. {who}. Your project isn't the cause. Leave the protection on: Organum needs another computer for now"
+
+
+def starts(cwd):
+    """Refuse to blame a project if Lean itself doesn't run here."""
+    out = run(["lean", "--version"], cwd)
+    if out.returncode: raise Problem(f"Lean can't start on this computer, so nothing was checked (it ended with code {out.returncode}). Your project isn't the cause.\n" + (out.stderr + out.stdout).strip()[-600:])
 
 
 def watched(cmd, cwd, env, seconds, memory):
@@ -132,7 +170,7 @@ def watched(cmd, cwd, env, seconds, memory):
     end, wait = time.monotonic() + seconds, 0.2
     try:
         while True:
-            try: out, err = it.communicate(timeout=wait); return subprocess.CompletedProcess(cmd, it.returncode, out, err)
+            try: out, err = it.communicate(timeout=wait); return allowed_to_start(subprocess.CompletedProcess(cmd, it.returncode, out, err), cmd[0])
             except subprocess.TimeoutExpired: wait = min(2, wait * 1.5)
             if time.monotonic() > end: raise Stopped(f"it was stopped after {seconds // 60} minutes")
             if takes(it.pid) > memory: raise Stopped(f"it was stopped when it took more than {memory >> 10} GB of memory")
@@ -165,6 +203,7 @@ def build(cwd, explain=None, instead=None):
     takes the place of all that."""
     out = run(["lake", "build"], cwd)
     if out.returncode:
+        starts(cwd)
         text = (out.stdout + out.stderr).splitlines()
         if instead and (told := instead("\n".join(text))): raise Problem(told)
         said, all_of_it = explain(cwd, "\n".join(text)) if explain else ([], False)

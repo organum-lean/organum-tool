@@ -13,6 +13,12 @@ if ! has lake; then
   echo "Installing Lean ..."
   curl -LsSf https://raw.githubusercontent.com/leanprover/elan/master/elan-init.sh | sh -s -- -y --default-toolchain none
 fi
+# Try Lean once, in the version that organum uses, before anything else is installed
+lean=$(curl -LsSf "https://raw.githubusercontent.com/organum-lean/organum-tool/${ORGANUM_VERSION:-main}/organum/core/lean-toolchain")
+if has elan; then
+  elan toolchain list | grep -qF "${lean##*:}" || echo "Downloading Lean itself, about 690 MB. This can take some minutes ..."
+  elan run --install "$lean" lean --version || { echo "Lean could not be downloaded, or it can't start on this computer. What it says is above. organum was not installed." >&2; exit 1; }
+fi
 if ! has uv; then
   echo "Installing uv, which brings its own Python ..."
   curl -LsSf https://astral.sh/uv/install.sh | sh

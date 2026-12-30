@@ -135,7 +135,8 @@ def entered(p, index, challenge, limits):
         who = f"{k.called(80)} ({k.tag}), in {k.project}" if k else f"you ({o['who']})" if o["who"] and o["who"] == p.submitter else named(p, o["who"]) if o["who"] else "somebody, and nothing shows who"
         route = share.one_line(r["route"] or "", 200)
         came = "it doesn't say from where" if route in ("", "<not a literal>") else "typed in by hand" if route == "manual" else route
-        out[r["name"]] = (f"{r['name'].rsplit('.', 1)[-1]}: entered by {who}. Source: {came}", not limits or not allowed(json.dumps({"noAI": False, **limits}), "[]", json.dumps([o])))
+        more = "".join(f". {x}" for x in ([f"Organum's check: {k.compared(r['name'])}"] if k and k.compared(r["name"]) else []) + (k.stated(r["name"], share.known(share.notes(p)["people"]), p.known) if k else []))
+        out[r["name"]] = (f"{r['name'].rsplit('.', 1)[-1]}: entered by {who}. Source: {came}{more}", not limits or not allowed(json.dumps({"noAI": False, **limits}), "[]", json.dumps([o])))
     return out
 
 
