@@ -627,7 +627,7 @@ theorem three : two = 3 := by decide +kernel
     expect("a connector this tool knows", older("UserPromptExpansion", "1"), 0, "LivelyPond")
     expect("a newer one", older("UserPromptExpansion", "2"), 0, '"decision": "block"', "the organum tool is older than its connector")
     expect("an older one", older("SessionStart", "0"), 0, "systemMessage", "claude plugin update organum@organum")
-    here = os.environ.get("CONNECTOR", "")                     # a copy of organum-lean/claude-connector
+    here = os.environ.get("CONNECTOR", "") and str(Path(os.environ["CONNECTOR"]).resolve())      # a copy of organum-lean/claude-connector
     if here and (claude := shutil.which("claude")):           # the real one; no account is needed, since nothing reaches the model
         chat = subprocess.run([claude, "-p", "--verbose", "--input-format", "stream-json", "--output-format", "stream-json", "--plugin-dir", str(here)], cwd=P, capture_output=True, text=True, encoding="utf-8",
                               input="".join(json.dumps({"type": "user", "message": {"role": "user", "content": c}}) + "\n" for c in ("/organum:certify LivelyPond", "/certify LivelyPond yes")))
