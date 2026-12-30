@@ -668,7 +668,7 @@ theorem three : two = 3 := by decide +kernel
         out = subprocess.run([sys.executable, "-c", "from organum.claude_code import main; main()", "--connector", version], input=json.dumps({"hook_event_name": kind, "session_id": "v", "cwd": str(P), "command_name": "organum:certify", "command_args": "LivelyPond"}), capture_output=True, text=True, encoding="utf-8")
         return out.returncode, out.stdout + out.stderr
     expect("a connector this tool knows", older("UserPromptExpansion", "1"), 0, "LivelyPond")
-    expect("a newer one", older("UserPromptExpansion", "2"), 0, '"decision": "block"', "the organum tool is older than its connector")
+    expect("a newer one", older("UserPromptExpansion", "99"), 0, '"decision": "block"', "the organum tool is older than its connector")
     expect("an older one", older("SessionStart", "0"), 0, "systemMessage", "claude plugin update organum@organum")
     here = os.environ.get("CONNECTOR", "") and str(Path(os.environ["CONNECTOR"]).resolve())      # a copy of organum-lean/claude-connector
     if here and (claude := shutil.which("claude")):           # the real one; no account is needed, since nothing reaches the model
