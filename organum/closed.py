@@ -7,7 +7,7 @@ each entry carries the fingerprint of the one before. Rows of a table stay hidde
   organum-mcp --closed FOLDER log N   prints its first N steps as the table that `finish` enters and Lean checks (Workflow.lean)
 
 What this can't keep out: what a model remembers, and a person who switches the plugin off. Then Claude Code's own log says so."""
-import csv, datetime, hashlib, io, json, os, re, shutil, subprocess, sys, tempfile, urllib.parse, urllib.request
+import csv, datetime, hashlib, io, json, os, re, shutil, subprocess, sys, tempfile, tomllib, urllib.parse, urllib.request
 from collections import Counter
 from importlib.metadata import version
 from pathlib import Path
@@ -21,7 +21,9 @@ VIEW = "mcp__plugin_organum_view__show_answer"      # shows a finished answer to
 def at(folder):
     global P, NAME, T, KEEP
     P = Path(folder).resolve()
-    NAME, T, KEEP = P.name, P / "trace" / "trace.jsonl", P / "data" / "originals"
+    try: NAME = tomllib.loads((P / "organum.toml").read_text(encoding="utf-8"))["name"]      # the folder can have another name, such as that of a repository
+    except (OSError, KeyError, ValueError): NAME = P.name
+    T, KEEP = P / "trace" / "trace.jsonl", P / "data" / "originals"
 
 
 PYTHON = "python" if os.name == "nt" else "python3"
@@ -148,7 +150,7 @@ def organum(*a):
 
 
 def get(address):
-    if not address.startswith("https://"): raise ValueError("only https addresses can be opened")
+    if not address.startswith("https://"): raise ValueError("only https addresses can be opened. A page or paper that is saved already is shown by `sentences`, with its file name alone, and the form of a saved table by `sample`")
     q = urllib.request.Request(address, headers={"User-Agent": "Mozilla/5.0 (research script)"})
     with urllib.request.urlopen(q, timeout=60) as r: return r.read(64_000_000)
 
@@ -540,12 +542,14 @@ def draft(module, text):
         shutil.rmtree(d / ".lake" / "build", ignore_errors=True)
         r = subprocess.run(["lake", "build", f"{NAME}.{module}"], cwd=d, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=600)
         if r.returncode: return (r.stdout + r.stderr)[-3000:]
-        lost = [m[1] for m in re.finditer(r"(?ms)^def (\w+)\b(.*?)(?=^(?:def|theorem|/--|end)\b|\Z)", re.sub(r"(?s)/-(?!-).*?-/|--[^\n]*", " ", text)) if re.search(r"\bFormalizes\b", m[2]) and way_to(d, m[1], f"{NAME}.{module}") is None]
-        return "Lean accepts the text." + (f" But no tree could be shown for {', '.join(lost)}, so its answer would be refused: join `Formalizes` to the rest only with `∧`. Change it before the person certifies it." if lost else "")
+        firsts = {m[1]: way_to(d, m[1], f"{NAME}.{module}") for m in re.finditer(r"(?ms)^def (\w+)\b(.*?)(?=^(?:def|theorem|/--|end)\b|\Z)", re.sub(r"(?s)/-(?!-).*?-/|--[^\n]*", " ", text)) if re.search(r"\bFormalizes\b", m[2])}
+        lost, loose = [c for c, (w, _) in firsts.items() if w is None], [f"{b} in {c}" for c, (_, bs) in firsts.items() for b in bs]
+        return "Lean accepts the text." + (f" But no tree could be shown for {', '.join(lost)}, so its answer would be refused: join `Formalizes` to the rest only with `∧`. Change it before the person certifies it." if lost else "") + \
+            (f" But it leaves open {', '.join(loose)}, so an answer could fill in anything that fits. If it is a table or something from it, name the record itself, such as `counts.value`. Change it before the person certifies it, or tell them why it is open." if loose else "")
 
 
 def way_to(root, challenge, module):
-    """Where `Formalizes` stands in a challenge, as the steps from its proof to that part: `` or `.2.1`. None if it can't be reached through `∧` alone."""
+    """Where `Formalizes` stands in a challenge, as the steps from its proof to that part: `` or `.2.1`, None if it can't be reached through `∧` alone. And its blanks besides the tree, the assumptions and what is lost."""
     with tempfile.TemporaryDirectory() as e:
         f = Path(e) / "Way.lean"
         f.write_text(f"""import {module}
@@ -562,10 +566,13 @@ partial def way (p : String) (t : Expr) : MetaM (Option String) := do
 run_cmd liftTermElabM do
   let c := mkConst `Organum.{NAME}.{challenge}
   forallTelescope (← inferType c) fun xs _ => do
+    for x in xs do
+      let s := toString (← inferType x)
+      unless ["Place", "Assumption", "Doubt"].any (fun k => (s.splitOn s!"Organum.{NAME}.{{k}}").length > 1) do logInfo s!"BLANK:{{(← x.fvarId!.getUserName)}};"
     if let some x ← way "" (mkAppN c xs) then logInfo ("WAY:" ++ x ++ ";")
 """, encoding="utf-8")
         r = subprocess.run(["lake", "env", "lean", str(f)], cwd=root, capture_output=True, text=True, encoding="utf-8", errors="replace", stdin=subprocess.DEVNULL, timeout=600)
-    return (m := re.search(r"WAY:([.12]*);", r.stdout)) and m[1]
+    return ((m := re.search(r"WAY:([.12]*);", r.stdout)) and m[1]), re.findall(r"BLANK:(\S+?);", r.stdout)
 
 
 def rules(text):
@@ -599,7 +606,7 @@ def answer(challenge, text):
 def read(file, start=0):
     """Read a file of the project: a paper in the folder paper/, its Lean, the notes, or, once the challenge is certified, a table."""
     f = (P / file).resolve()
-    if P not in f.parents or ".organum" in f.parts or "files" in f.parts or f.suffix not in (".lean", ".md", ".csv", ".json", ".toml", ".pdf", ".txt"): raise ValueError("only the project's own files can be read")
+    if P not in f.parents or ".organum" in f.parts or "files" in f.parts or f.suffix not in (".lean", ".md", ".csv", ".json", ".toml", ".pdf", ".txt"): raise ValueError("only the project's own files can be read. A page or paper that is saved already is shown by `sentences`, with its file name alone, and the form of a saved table by `sample`")
     b = f.read_bytes()
     if ("Data" in f.parts and kept_back(f.stem)) or ("data" in f.parts and kept_back(f.stem[:1].upper() + f.stem[1:])): return "hidden until a person certifies a challenge about it"
     note("read", file, b)
@@ -638,7 +645,7 @@ def tree_of(challenge, text):
     for q in dict.fromkeys(q.rsplit(".", 1)[-1] for q in named):
         if re.search(rf"\b(?:def|abbrev|let|have|theorem|instance)\s+{re.escape(q)}\b", bare): return f"{q} is made anew in the answer"
         if not any(re.search(asks(q), t) for t in lean.values()): return f"no certified challenge asks {q}.Answered or {q}.Holds"
-    if (way := way_to(P, challenge, home_of(challenge))) is None: return f"no tree can be read from {challenge}: `Formalizes` has to be joined to the rest with `∧` alone. Write it anew with `draft`, and ask the person to certify it"
+    if (way := way_to(P, challenge, home_of(challenge))[0]) is None: return f"no tree can be read from {challenge}: `Formalizes` has to be joined to the rest with `∧` alone. Write it anew with `draft`, and ask the person to certify it"
     with tempfile.TemporaryDirectory() as d:
         f = Path(d) / "Page.lean"
         last = max((m.end() for m in re.finditer(r"(?m)^import .*$", text)), default=0)
@@ -714,6 +721,13 @@ def set_up():
         if f.parent.exists() and not f.exists(): f.write_text((Path(__file__).parent / f"{m}.lean").read_text(encoding="utf-8").replace("PROJECT", NAME), encoding="utf-8", newline="\n")
 
 
+def wrong(name, why, instead=""):
+    """Mark a record as wrong. It stays, readers see why, and answers that rest on it no longer stand. First enter the right data as a record of its own, and give its name in `instead`, if there is any."""
+    if not any((P / "data" / f"{name}{x}").exists() for x in TABLES): raise ValueError(f"there is no record {name} here")
+    note("wrong", name, why.encode())
+    return organum("withdraw", name, "--wrong", why, *(["--replaced-by", instead] if instead else []))[-3000:]
+
+
 def notes(text):
     """Write notes.md, for the person who certifies: the statements, what each needs, and what is missing."""
     note("notes", "notes.md", text.encode())
@@ -730,7 +744,7 @@ DOORS = {"search": (search, {"words": "string"}), "open": (open_, {"address": "s
          "fetch": (fetch, {"addresses": "array", "file": "string", "column": "string"}), "sample": (sample, {"file": "string", "form": "boolean"}),
          "sentences": (sentences, {"file": "string", "name": "string", "source": "string", "first": "string", "last": "string"}),
          "method": (method, {"name": "string", "sentence": "string", "granted": "string", "wanted": "array", "unwanted": "array"}), "ready": (ready, {"questions": "array"}), "certify": (certify, {"name": "string", "asks": "string"}),
-         "cannot": (cannot, {"why": "string", "tried": "string"}), "notes": (notes, {"text": "string"})}
+         "cannot": (cannot, {"why": "string", "tried": "string"}), "wrong": (wrong, {"name": "string", "why": "string", "instead": "string"}), "notes": (notes, {"text": "string"})}
 
 
 def doors(): return DOORS
@@ -746,7 +760,7 @@ def serve():
         if q == "initialize": r = {"protocolVersion": m["params"]["protocolVersion"], "capabilities": {"tools": {}}, "serverInfo": {"name": "door", "version": "0.1"}}
         elif q == "tools/list":
             r = {"tools": [{"name": n, "description": f.__doc__.strip(), "inputSchema": {"type": "object", "properties": {k: {"type": "array" if t == "list" else t, **({"items": {"type": "object" if t == "list" else "string"}} if t in ("array", "list") else {})} for k, t in a.items()},
-                 "required": [k for k in a if k not in ("start", "from_row", "to_row", "id", "first", "last") and n not in ("run", "finish", "fetch") and (n, k) not in (("sample", "form"), ("cannot", "tried"))]}} for n, (f, a) in doors().items()]}
+                 "required": [k for k in a if k not in ("start", "from_row", "to_row", "id", "first", "last") and n not in ("run", "finish", "fetch") and (n, k) not in (("sample", "form"), ("cannot", "tried"), ("wrong", "instead"))]}} for n, (f, a) in doors().items()]}
         elif q == "tools/call":
             n, a = m["params"]["name"], m["params"].get("arguments") or {}
             CALL = call_of(n, a)
