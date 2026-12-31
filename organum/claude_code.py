@@ -88,7 +88,7 @@ def certify(event):
 
 def enter(event):
     """The same for data: the first command shows what would be entered, and with `yes` it becomes a record."""
-    from . import entering as ent, records as rec
+    from . import checkup, entering as ent, records as rec
     from .cli import entered, reentered
     from .project import Problem
     name, yes, p = typed(event, "record")
@@ -96,8 +96,9 @@ def enter(event):
     if r and (not r.get("looked_by") or r["looked_at"] == rec.looked_hash(p, r)): raise Problem(f"{name} is a record already, and nothing about it waits for you")
     new = r is None
     if new: r = ent.draft(p, name)
-    text = ent.preview(p, r)
+    text = ent.preview(p, checkup.do(p, r))
     if len(text) > LONGEST: raise Problem(f"{name} is too long to show here in full. Enter it in a terminal of your own: organum record {name}")
+    if checkup.trouble(r): return f"{text}\n\nNothing is entered yet."
     if confirmed(p, event, "record", name, text + rec.looked_hash(p, r), yes):
         with contextlib.redirect_stdout(io.StringIO()): (entered if new else reentered)(p, ent.seen(p, r, p.who))
         return f"✓ {name} is a record"
@@ -118,6 +119,7 @@ def refused(event):
         return "deny", ("This says that a person read it. Ask them to type /organum:certify NAME, or to run `organum record NAME --compared` in a terminal of their own. "
                         "Do it as an AI, with --ai and your name, only if they ask for that")
     if UNSEEN.search(command): return "ask", "Claude would enter this data although nobody looked at it. The record would say so. To look first, decline and type /organum:record NAME"
+    if re.search(r"\borganum\b[^\n]*\brecord\b[^\n]*--despite\b", command): return "ask", "The check found something in this data, and Claude would give a reason to enter it all the same. The record shows that reason. Is it yours?"
     if asked: return "ask", "Claude would certify or compare this as an AI. Readers will see that no person did."
 
 

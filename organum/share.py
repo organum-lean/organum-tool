@@ -6,24 +6,25 @@ A published project is one file, NAME_TAG.zip:
   entry.sig         the author's signature on exactly those bytes (keys.py)
   check.json        what Organum's own check read in it, with the fingerprint of entry.json
   attestation.json  GitHub's signature that this check ran and gave check.json
-  used/KEY/         the same four files of each project it is built on, directly or not, each once. entry.json names them by fingerprint
+  signatures.json   what people state about its entries, each signed by them (signatures.py). It can grow, and the entries stay the same
+  used/KEY/         the same files of each project it is built on, directly or not, each once. entry.json names them by fingerprint
 Nothing of its author ever runs here: Lean's kernel reads the data."""
 import functools, hashlib, io, json, os, re, tempfile, time, tomllib, urllib.error, urllib.parse, urllib.request, zipfile
 from pathlib import Path
 
-from . import base, keys, prints, records as rec
+from . import base, keys, prints, records as rec, signatures as sig, sources
 from .platform import files_hash, organum, shared
 from .project import HERE, Problem, build, run, script, write
 
 HUB = "https://github.com/"
 # Organum's own check, by the exact commits of the versions that count. Whatever name one is called by, a commit's content can't change.
 WORKFLOW = HUB + "organum-lean/organum-tool/.github/workflows/check-and-attest.yml"
-CHECKS = [f"{WORKFLOW}@{c}" for c in ("a6c88909d5b7fce6c0ae2d5332b277c2033be392",)]
+CHECKS = [f"{WORKFLOW}@{c}" for c in ("74ab231c39e92388bad64e105c94055c45fd9d8e",)]
 BLOCKLIST = "https://raw.githubusercontent.com/organum-lean/organum-tool/main/blocklist.txt"
 OURS = "organum-lean"      # the account of Organum's own projects
 LARGEST = 100 * 2**20      # bytes, of a published file once unpacked
 STANDARD, TAG = "0.1", "organum-"      # the version of the rules that a published file follows, and what the names of versions start with
-PARTS = ("entry.json", "entry.sig", "check.json", "attestation.json")
+PARTS = ("entry.json", "entry.sig", "check.json", "attestation.json", "signatures.json")
 KEY = re.compile(r"([A-Z]\w*)_([0-9a-f]{32})", re.ASCII)
 MADE = "published/organum.zip"      # where the author's computer puts the signed file
 
@@ -70,10 +71,11 @@ class Package:
         self.project, self.maker = self.bundle["project"], self.bundle["maker"]
         self.tag, self.keys, self.key = self.maker["tag"], self.maker["keys"], f"{self.project}_{self.maker['tag']}"
         self.unsigned = unsigned(self.bundle, self.raw, self.signature)
-        self.listing, self.facts = [], attested(attestation) if attestation else None
+        self.listing, self.sources, self.signed = [], {}, sig.sound(part("signatures.json"))
+        self.facts = attested(attestation) if attestation else None
         if self.facts:      # GitHub signed check.json, and that names the file it is about
             c = read_check(checked) if digest(checked) == self.facts["digest"] else None
-            self.facts["digest"], self.listing = (c["entry"], c["listing"]) if c else ("", [])
+            self.facts["digest"], self.listing, self.sources = (c["entry"], c["listing"], c["sources"]) if c else ("", [], {})
         self.inside = {n: Package(x) for n, x in theirs.items()}
         for n, u in self.inside.items():
             if u.key != n: raise Problem(f"{one_line(n)} holds {u.key}")
@@ -112,6 +114,15 @@ class Package:
         from .challenges import certifier      # which is above this file
         return one_line(certifier(self.bundle["challenges"][name]))
 
+    def compared(self, name):
+        """What Organum's check found when it compared a record with its source, in words, or None."""
+        return one_line(self.sources[name]["says"]) if name in self.sources else None
+
+    def stated(self, name, known=(), names=None):
+        """What people signed about one of its entries, a line each."""
+        e = self.bundle["records"].get(name) or self.bundle["challenges"].get(name)
+        return sig.about(sig.standing(self.signed, known), e["fingerprint"], self.tag, names) if e else []
+
     def why_wrong(self): return {n: w["reason"] for n, w in self.bundle["wrong"].items()}
 
 
@@ -149,7 +160,7 @@ def sound(raw):
     ok = is_text(b.get("project"), b.get("data")) and has(b.get("maker"), "tag", "called") and has(b.get("checker"), "name", "version") and isinstance(b.get("declared"), dict) \
         and isinstance(b["declared"].get("ais", []), list) and group("words", is_text) and group("used", is_text) and group("challenges", certification) \
         and group("wrong", lambda w: has(w, "record", "reason", "who", "day") and isinstance(w.get("replacement"), (str, type(None)))) \
-        and group("records", lambda r: has(r, "fingerprint") and (r.get("run") is None or run_(r["run"]))) and group("written", lambda v: isinstance(v, list) and is_text(*v)) and isinstance(b.get("connectors"), list)
+        and group("records", lambda r: has(r, "fingerprint") and (r.get("run") is None or run_(r["run"])) and isinstance(r.get("made"), (dict, type(None)))) and group("written", lambda v: isinstance(v, list) and is_text(*v)) and isinstance(b.get("connectors"), list)
     if not ok: raise Problem("the published file doesn't have the form that these rules describe")
     if b["connectors"]: raise Problem("the published file has results from another language, through a connector. This version of the tool knows no connector yet")
     if b["checker"]["name"] != "Lean": raise Problem(f"the published file is for another proof checker than Lean: {one_line(b['checker']['name'], 40)}")
@@ -171,7 +182,8 @@ def read_check(raw):
     """What the check wrote, or None if it isn't that."""
     try: c = json.loads(raw)
     except (ValueError, RecursionError): return None
-    ok = isinstance(c, dict) and is_text(c.get("entry")) and isinstance(c.get("listing"), list) and all(isinstance(d, dict) and is_text(d.get("name"), d.get("kind")) for d in c["listing"])
+    ok = isinstance(c, dict) and is_text(c.get("entry")) and isinstance(c.get("listing"), list) and all(isinstance(d, dict) and is_text(d.get("name"), d.get("kind")) for d in c["listing"]) \
+        and isinstance(c.setdefault("sources", {}), dict) and all(isinstance(x, dict) and is_text(x.get("says")) and x.get("result") in sources.RESULTS for x in c["sources"].values())
     return c if ok else None
 
 
@@ -346,11 +358,12 @@ def make(p):
     on = used(p)
     b = {"used": {n: u.digest for n, u in on.items()}, "data": data}
     said, runs = prints.package(b, on.values(), f"{p.name}_{p.submitter}"), {f"Organum.{p.name}.{r['name']}": rec.run_details(r) for r in p.records if r.get("run")}
+    made = {f"Organum.{p.name}.{r['name']}": m for r in p.records if (m := sources.told(p, r))}
     now = {r["id"]: to(r["name"]) for r in own}
     keep_ = ("who", "by", "ai", "when", "entered", "fingerprint", "checker", "limits", "explained")
     return {"standard": STANDARD, "project": p.name, "maker": {"tag": p.submitter, "called": p.who, "keys": k["keys"]}, "checker": {"name": "Lean", "version": toolchain()},
             "declared": publication(p)["declared"], **({"mathlib": {"rev": base.REV, "modules": of}} if of else {}), "words": words,
-            "records": {to(r["name"]): {"fingerprint": said.record(to(r["name"]), r["doc"]), **({"run": runs[r["name"]]} if r["name"] in runs else {})} for r in own},
+            "records": {to(r["name"]): {"fingerprint": said.record(to(r["name"]), r["doc"]), **({"run": runs[r["name"]]} if r["name"] in runs else {}), **({"made": made[r["name"]]} if r["name"] in made else {})} for r in own},
             "challenges": {to(n): {x: c[x] for x in keep_ if x in c} for n, c in chal.saved(p).items()},
             "written": {to(n): ais for n, ais in last["written"].items()},
             "wrong": {to(r["name"]): {"record": to(r["name"]), "reason": w["reason"], "who": w.get("who") or "unknown", "called": w["by"], "day": w["when"][:10],
@@ -358,14 +371,23 @@ def make(p):
             "connectors": [], **b}
 
 
+def said_here(p, b, key):
+    """What the author says about their own records, signed: which they compared with a source, and which they are the source of."""
+    last, notes_, to = json.loads(p.last_check.read_text(encoding="utf-8")), rec.notes(p, "compared"), names(p)
+    said = [(b["records"][to(r["name"])]["fingerprint"], n) for r in last["records"] if (n := notes_.get(r["id"])) and not n["ai"] and n.get("who") == p.submitter and to(r["name"]) in b["records"]]
+    return [sig.sign(key, p.who, [f], "source" if n.get("as_source") else "compared", n["source"], n["rows"]) for f, n in said]
+
+
 NO_KEY = ("this computer has no key for {0}, the `submitter` in organum.toml, so it can't sign what you publish. `organum show me` says your tag. If this project is yours, "
           "put that tag there and run `organum record`, then `organum check`. If the key is on another computer: organum set key FILE")
 
 
-def pack(b, private, on=()):
-    """The signed file, as its author's computer makes it, with the files it is built on."""
-    raw = json.dumps(b, ensure_ascii=False).encode()
-    return zipped({"entry.json": raw, "entry.sig": keys.sign(private, raw, keys.ENTRY).encode(), **together(on)})
+def pack(b, private, on=(), signed=()):
+    """The signed file, as its author's computer makes it, with the files it is built on and the signatures on its entries. The maker's own
+    names each entry by its fingerprint, so that one entry can travel without the others."""
+    raw, about = json.dumps(b, ensure_ascii=False).encode(), {x["fingerprint"] for k in ("records", "challenges") for x in b[k].values()}
+    mine = [sig.sign({**b["maker"], "private": private}, b["maker"]["called"], about, "made")] if about else []
+    return zipped({"entry.json": raw, "entry.sig": keys.sign(private, raw, keys.ENTRY).encode(), "signatures.json": json.dumps([*mine, *signed], ensure_ascii=False).encode(), **together(on)})
 
 
 def zipped(parts):
@@ -375,11 +397,11 @@ def zipped(parts):
     return out.getvalue()
 
 
-def inspect(data, blocked, checks=()):
+def inspect(data, blocked, checks=(), get=None):
     """What is in a signed file: its `check.json`, once everything in it was read again without running anything of its author's. Raises why
     it may not be published."""
     signed_ = Package(data)
-    b, errors, listing, certificates = signed_.bundle, [signed_.unsigned] if signed_.unsigned else [], [], []
+    b, errors, listing, certificates, found = signed_.bundle, [signed_.unsigned] if signed_.unsigned else [], [], [], {}
     key, inside = signed_.key, signed_.inside
     if no := signed_.incomplete(): errors.append(no)
     if b["checker"]["version"] != toolchain(): errors.append(f"it was made with {one_line(b['checker']['version'])}, not {toolchain()}")
@@ -405,10 +427,16 @@ def inspect(data, blocked, checks=()):
                 if not listing: errors.append("there is nothing in it")
                 try: errors += untrue(b, inside.values(), key, listing) if listing else []
                 except (LookupError, ValueError, TypeError, AttributeError, RecursionError): errors.append("it speaks of something that isn't in it")
+            if listing and not errors: found = sources.compare(b, made_again(d), get)
     no = shared(publication={"tag": signed_.tag, "errors": errors, "certificates": certificates, "intakes": [d["intake"] for d in listing if "intake" in d],
                              "declared": b["declared"] or None})["unpublished"]
     if no: raise Problem(f"Organum doesn't publish it: {no}")
-    return json.dumps({"standard": STANDARD, "entry": signed_.digest, "listing": listing}, ensure_ascii=False).encode()
+    return json.dumps({"standard": STANDARD, "entry": signed_.digest, "listing": listing, "sources": found}, ensure_ascii=False).encode()
+
+
+def made_again(d):
+    (d / "again").mkdir()
+    return d / "again"
 
 
 def untrue(b, on, key, listing):
@@ -437,7 +465,7 @@ def main(args):
     if args[0] == "inspect":
         data = Path(args[1]).read_bytes()
         raw, k = inspect(data, blocklist(), [f"{WORKFLOW}@{args[3]}"] if args[3:] else ()), Package(data)      # the commit of the workflow that runs this
-        for n, part in (("entry.json", k.raw), ("entry.sig", k.signature.encode()), ("check.json", raw), *together(k.inside.values()).items()):
+        for n, part in (("entry.json", k.raw), ("entry.sig", k.signature.encode()), ("check.json", raw), ("signatures.json", json.dumps([x for _, x in k.signed], ensure_ascii=False).encode()), *together(k.inside.values()).items()):
             (Path(args[2]) / n).parent.mkdir(parents=True, exist_ok=True); (Path(args[2]) / n).write_bytes(part)
         print(digest(raw))
 
@@ -485,7 +513,7 @@ def publish(p, ask, yes):
     `yes` one that is answered with yes."""
     if not KEY.fullmatch(f"{p.name}_{p.submitter}"): raise Problem("organum.toml: `submitter` must be your tag. `organum show me` shows it")
     if not (key := keys.own(p.submitter)): raise Problem(NO_KEY.format(p.submitter))
-    at = repository(p)
+    at, signed = repository(p), sig.kept(p)
     written = {"publication.json", ".github/workflows/publish.yml", MADE}
     status = [l[3:].strip('"') for l in git(p, "status", "--porcelain", "-uall").splitlines()]
     if left := [f for f in status if f not in written]: raise Problem(f"commit your work first, so that people can find what you publish: {', '.join(left[:8])}" + (f" and {len(left) - 8} more" if len(left) > 8 else ""))
@@ -511,7 +539,7 @@ def publish(p, ask, yes):
     write(p.root / "publication.json", json.dumps({"version": version, "declared": said, "by": p.submitter}, indent=1, ensure_ascii=False) + "\n")
     write(p.root / ".github" / "workflows" / "publish.yml", CALLER)
     (p.root / MADE).parent.mkdir(exist_ok=True)
-    (p.root / MADE).write_bytes(pack(make(p), key["private"], used(p).values()))
+    (p.root / MADE).write_bytes(pack(b := make(p), key["private"], used(p).values(), [*said_here(p, b, key), *signed]))
     git(p, "add", *sorted(written)); git(p, "commit", "-qm", f"Publish version {version}", "--", *sorted(written))
     git(p, "tag", f"{TAG}{version}")
     git(p, "push", "origin", "HEAD", f"{TAG}{version}")
@@ -537,6 +565,8 @@ def described(k, words=(), answers=None):
             text.append(f"      {k.certified(d['name'])}")
             if x := b["challenges"][d["name"]].get("explained"): text.append(f"      before that, {one_line(x['by'], 80)} put its Lean in plain words: {one_line(x['says'])}")
             if answers is not None: text.append("      answered in " + ", ".join(sorted(answers[d["name"]])) if answers.get(d["name"]) else "      open: no answer published yet")
+        if kind == "record" and (found := k.compared(d["name"])): text.append(f"      Organum's check: {found}")
+        text += [f"      {l}" for l in k.stated(d["name"])]
         if d["name"] in b["wrong"]: text.append(f"      ! its author says it is wrong: {one_line(b['wrong'][d['name']]['reason'])}")
         if not words or any(w in " ".join([k.project, *text]).lower() for w in words): out.append((("challenge", "claim", "record", "word").index(kind), text))
     return [l for _, t in sorted(out, key=lambda x: x[0]) for l in t]
@@ -603,6 +633,8 @@ def look(p):
         elif now and now.key == key and now.facts and not shared(policy=policy(p, []), offers=[now.offer()])["unused"][0][0]:
             news["wrong"] = {**news.get("wrong", {}), **now.why_wrong()}      # a mark can't be taken back
         n["news"][key], found[key] = news, now
+        if now and now.key == key and now.digest == k.digest and len(now.signed) > len(k.signed):      # the same entries, and more people signed them
+            if not shared(policy=policy(p, []), offers=[now.offer()])["unused"][0][0]: (p.root / "used" / f"{key}.zip").write_bytes(now.alone())
     keep(p, n)
     if found: write(p.root / ".organum" / "looked.json", json.dumps({**looks(p), **dict.fromkeys(found, time.strftime("%Y-%m-%d %H:%M UTC", time.gmtime()))}, indent=1) + "\n")
     return found, told

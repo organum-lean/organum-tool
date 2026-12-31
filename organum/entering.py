@@ -4,7 +4,7 @@ What must be known before it is entered, and what the record then says, is Lean'
 import csv, datetime, hashlib, io, json, os, platform, re, shutil, sys, unicodedata, urllib.error, urllib.parse, urllib.request
 from pathlib import Path
 
-from . import ai, records as rec
+from . import ai, checkup, records as rec
 from .project import Problem, write
 
 LARGEST = 50_000_000      # bytes of one download
@@ -29,6 +29,9 @@ def is_address(s): return bool(re.match(r"(?i)[a-z][a-z0-9+.-]+://", s or ""))
 
 
 # ---------------------------------------------------------------- the ways in
+
+def host(url): return plain(urllib.parse.urlsplit(url).hostname or "an unknown address", 100)
+
 
 def public(url):
     """The address in parts, if a record may show it to everybody."""
@@ -184,6 +187,9 @@ def bring(p, a, ask):
             raise Problem(f"{r['read_by']} did not answer with a table ({e}). It said:\n" + "\n".join("  " + plain(l, 200) for l in table.splitlines()[:8]))
     if r.get("fetched_from") or r.get("read_by"): r["original_sha256"] = rec.original_hash(p, r)
     if lacks := unknown(p, r): r["unknown"] = lacks
+    if a.id: r["id"] = a.id
+    checkup.do(p, r)
+    if a.despite and r.get("found"): r["despite"] = a.despite
     rec.buildable(p, r, rec.lean_text(p, r, "2000-01-01", draft=True))      # refuse a table we cannot read, or Lean can't
     save(p, r)
     return r
@@ -258,13 +264,6 @@ def plain(s, most=40):
     return s if len(s) <= most else s[:most - 1] + "…"
 
 
-def odd(cells):
-    """The cell that made a column text although nearly all of it is numbers, as a hint."""
-    seen = [(i, c) for i, c in enumerate(cells, 1) if c is not None]
-    bad = [(i, c) for i, c in seen if rec.number(c) is None]
-    return f". Not all numbers: row {bad[0][0]} has {plain(bad[0][1])!r}" if bad and len(bad) * 4 <= len(seen) else ""
-
-
 def grid(columns, rows):
     cells = [[plain(c or "–") for c in x] for x in [columns, *rows]]
     widths = [max(len(x[j]) for x in cells) for j in range(len(columns))]
@@ -287,7 +286,11 @@ def preview(p, r):
     said += [f"  table      {r['file']}", "", *("  " + l for l in lines), "", "  Each column is entered as:"]
     for j, (_, t, opt, c) in enumerate(fields):
         cells = [x[j] for x in rows]
-        said.append(f"    {plain(c).ljust(width)}  {t}, {PEOPLE.get(t, t)}" + (f"; {cells.count(None)} empty" if opt else "") + (odd(cells) if t == "String" and c not in r.get("types", {}) else ""))
+        said.append(f"    {plain(c).ljust(width)}  {t}, {PEOPLE.get(t, t)}" + (f"; {cells.count(None)} empty" if opt else ""))
+    said += ["", "  The tool's check:", *(f"    ✓ {plain(x, 300)}" for x in r.get("checked", [])), *(f"    ✗ {plain(x, 400)}" for x in r.get("found", [])),
+             *(f"    not checked: {plain(x, 300)}" for x in r.get("unchecked", []))]
+    if r.get("despite"): said.append(f"    entered all the same, since: {plain(r['despite'], 300)}")
+    elif r.get("found"): said.append("  It can't be entered like this. " + checkup.HOW.format(r["name"]))
     return "\n".join(said)
 
 
@@ -297,14 +300,17 @@ def look(p, r):
     else: last = ""
     while True:
         print("\n" + preview(p, r) + "\n" + (f"\n{last}\n" if last else ""))
-        said = input("Enter it? yes, no, or column=Type to change a type: ").strip()
-        if said.lower() in ("yes", "y"): return True
+        stuck = bool(checkup.trouble(r))
+        said = input("Column=Type to change a type, or `because ...` to say why it is right as it is. Enter to leave it: " if stuck else "Enter it? yes, no, or column=Type to change a type: ").strip()
+        if stuck and (m := re.fullmatch(r"(?i)because\s+(.*\S)", said)): r["despite"] = m[1]; continue
+        if said.lower() in ("yes", "y") and not stuck: return True
         if "=" not in said: return False
         try:
             column, t = typing(said)
             changed = r | {"types": r.get("types", {}) | {column: t}}
             rec.lean_text(p, changed, "2000-01-01", draft=True)
             r.update(changed)
+            checkup.do(p, r)
         except Problem as e: print(f"✗ {e}")
 
 
@@ -312,7 +318,7 @@ def seen(p, r, by=None):
     """Note who looked at it, as it is now; nobody if `by` is None."""
     for k in ("looked_by", "looked_at", "unseen"): r.pop(k, None)
     r.update({"looked_by": by, "looked_at": rec.looked_hash(p, r)} if by else {"unseen": True})
-    return r
+    return checkup.do(p, r)
 
 
 def drop(p, name): (folder(p) / f"{name}.json").unlink(missing_ok=True)
