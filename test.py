@@ -537,7 +537,7 @@ end Organum.Ponds""")
         use_of("record", name="ants", source="pond,ants\nnorth,40\n", about="one visit", came_from="person", detail="Ann"),
         use_of("answer", challenge="LivelyPond", lean=f'theorem answer : LivelyPond "south" := {proof}\n', ai="Robot"),
         use_of("answer", challenge="LivelyPond", lean=f'theorem answer : LivelyPond "north" := {proof}\n', ai="Robot"))
-    expect("an app that speaks MCP gets five tools", (0, str([t["name"] for t in json.loads(offers)["tools"]])), 0, "['find', 'show', 'check', 'record', 'answer']")
+    expect("an app that speaks MCP gets six tools", (0, str([t["name"] for t in json.loads(offers)["tools"]])), 0, "['find', 'show', 'verdict', 'check', 'record', 'answer']")
     expect("it reads a challenge", (0, seen), 0, "at least 4 frogs")
     expect("it can't slip in an option", (0, option), 0, "isn't a name or a word")
     expect("what it brings in waits for a person", (0, brought), 0, "Nothing is entered until a person has looked at it")
@@ -1729,7 +1729,7 @@ with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as d:
     eve = keys.own(CAT)
     expect("and nobody else can take it back", left([both[0] if "my notes" in both[0]["statement"] else both[1], sig.sign(eve, "Eve", [sig.read(json.loads(text))["id"]], "back")]), 1)
     chain = keys.own(BEN)["keys"]
-    expect("nor one with a key that was replaced before", left([json.loads(text)], [(BEN, [*chain, {"key": "x", "spare": "", "since": "2020-01-01T00:00:00Z"}])]), 0)
+    expect("nor one with a key that was replaced before", left([json.loads(text)], [(BEN, [*keys.told(chain), {"key": "x", "spare": "", "since": "2020-01-01T00:00:00Z", "bySpare": False}])]), 0)
 
     # what a maker says about how a record was made can't make it pass
     b = json.loads(entry(1))
