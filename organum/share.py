@@ -632,10 +632,10 @@ def use(p, at, yes):
                 if v.key in came and came[v.key].digest != v.digest: raise Problem(f"{u.project}, which you use, needs another version of {v.key}. Update {u.project} first: organum use {u.facts['at']}")
     offers, blocked = [u.offer() for u in came.values()], blocklist()
     doubts = shared(policy=policy(p, blocked), offers=offers)["unused"]
-    parted = notes(p)
+    before, parted = notes(p), notes(p)
     for u in came.values():
         if not u.unsigned and u.facts and (x := parted["people"].get(u.tag)): met(x, u.keys)
-    keep(p, parted)      # also if it is refused below: if somebody's keys part, that is known from now on
+    if parted != before: keep(p, parted)      # also if it is refused below: if somebody's keys part, that is known from now on
     for u, (doubt, _) in zip(came.values(), doubts):
         if doubt: raise Problem(f"{u.project} by {u.by()} can't be used: {doubt}")
     new = [u for u, (_, no) in zip(came.values(), doubts) if no]
