@@ -148,7 +148,7 @@ def organum(*a):
 
 
 def get(address):
-    if not address.startswith("https://"): raise ValueError("only https addresses can be opened")
+    if not address.startswith("https://"): raise ValueError("only https addresses can be opened. A page or paper that is saved already is shown by `sentences`, with its file name alone, and the form of a saved table by `sample`")
     q = urllib.request.Request(address, headers={"User-Agent": "Mozilla/5.0 (research script)"})
     with urllib.request.urlopen(q, timeout=60) as r: return r.read(64_000_000)
 
@@ -540,12 +540,14 @@ def draft(module, text):
         shutil.rmtree(d / ".lake" / "build", ignore_errors=True)
         r = subprocess.run(["lake", "build", f"{NAME}.{module}"], cwd=d, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=600)
         if r.returncode: return (r.stdout + r.stderr)[-3000:]
-        lost = [m[1] for m in re.finditer(r"(?ms)^def (\w+)\b(.*?)(?=^(?:def|theorem|/--|end)\b|\Z)", re.sub(r"(?s)/-(?!-).*?-/|--[^\n]*", " ", text)) if re.search(r"\bFormalizes\b", m[2]) and way_to(d, m[1], f"{NAME}.{module}") is None]
-        return "Lean accepts the text." + (f" But no tree could be shown for {', '.join(lost)}, so its answer would be refused: join `Formalizes` to the rest only with `∧`. Change it before the person certifies it." if lost else "")
+        firsts = {m[1]: way_to(d, m[1], f"{NAME}.{module}") for m in re.finditer(r"(?ms)^def (\w+)\b(.*?)(?=^(?:def|theorem|/--|end)\b|\Z)", re.sub(r"(?s)/-(?!-).*?-/|--[^\n]*", " ", text)) if re.search(r"\bFormalizes\b", m[2])}
+        lost, loose = [c for c, (w, _) in firsts.items() if w is None], [f"{b} in {c}" for c, (_, bs) in firsts.items() for b in bs]
+        return "Lean accepts the text." + (f" But no tree could be shown for {', '.join(lost)}, so its answer would be refused: join `Formalizes` to the rest only with `∧`. Change it before the person certifies it." if lost else "") + \
+            (f" But it leaves open {', '.join(loose)}, so an answer could fill in anything that fits. If it is a table or something from it, name the record itself, such as `counts.value`. Change it before the person certifies it, or tell them why it is open." if loose else "")
 
 
 def way_to(root, challenge, module):
-    """Where `Formalizes` stands in a challenge, as the steps from its proof to that part: `` or `.2.1`. None if it can't be reached through `∧` alone."""
+    """Where `Formalizes` stands in a challenge, as the steps from its proof to that part: `` or `.2.1`, None if it can't be reached through `∧` alone. And its blanks besides the tree, the assumptions and what is lost."""
     with tempfile.TemporaryDirectory() as e:
         f = Path(e) / "Way.lean"
         f.write_text(f"""import {module}
@@ -562,10 +564,13 @@ partial def way (p : String) (t : Expr) : MetaM (Option String) := do
 run_cmd liftTermElabM do
   let c := mkConst `Organum.{NAME}.{challenge}
   forallTelescope (← inferType c) fun xs _ => do
+    for x in xs do
+      let s := toString (← inferType x)
+      unless ["Place", "Assumption", "Doubt"].any (fun k => (s.splitOn s!"Organum.{NAME}.{{k}}").length > 1) do logInfo s!"BLANK:{{(← x.fvarId!.getUserName)}};"
     if let some x ← way "" (mkAppN c xs) then logInfo ("WAY:" ++ x ++ ";")
 """, encoding="utf-8")
         r = subprocess.run(["lake", "env", "lean", str(f)], cwd=root, capture_output=True, text=True, encoding="utf-8", errors="replace", stdin=subprocess.DEVNULL, timeout=600)
-    return (m := re.search(r"WAY:([.12]*);", r.stdout)) and m[1]
+    return ((m := re.search(r"WAY:([.12]*);", r.stdout)) and m[1]), re.findall(r"BLANK:(\S+?);", r.stdout)
 
 
 def rules(text):
@@ -599,7 +604,7 @@ def answer(challenge, text):
 def read(file, start=0):
     """Read a file of the project: a paper in the folder paper/, its Lean, the notes, or, once the challenge is certified, a table."""
     f = (P / file).resolve()
-    if P not in f.parents or ".organum" in f.parts or "files" in f.parts or f.suffix not in (".lean", ".md", ".csv", ".json", ".toml", ".pdf", ".txt"): raise ValueError("only the project's own files can be read")
+    if P not in f.parents or ".organum" in f.parts or "files" in f.parts or f.suffix not in (".lean", ".md", ".csv", ".json", ".toml", ".pdf", ".txt"): raise ValueError("only the project's own files can be read. A page or paper that is saved already is shown by `sentences`, with its file name alone, and the form of a saved table by `sample`")
     b = f.read_bytes()
     if ("Data" in f.parts and kept_back(f.stem)) or ("data" in f.parts and kept_back(f.stem[:1].upper() + f.stem[1:])): return "hidden until a person certifies a challenge about it"
     note("read", file, b)
@@ -638,7 +643,7 @@ def tree_of(challenge, text):
     for q in dict.fromkeys(q.rsplit(".", 1)[-1] for q in named):
         if re.search(rf"\b(?:def|abbrev|let|have|theorem|instance)\s+{re.escape(q)}\b", bare): return f"{q} is made anew in the answer"
         if not any(re.search(asks(q), t) for t in lean.values()): return f"no certified challenge asks {q}.Answered or {q}.Holds"
-    if (way := way_to(P, challenge, home_of(challenge))) is None: return f"no tree can be read from {challenge}: `Formalizes` has to be joined to the rest with `∧` alone. Write it anew with `draft`, and ask the person to certify it"
+    if (way := way_to(P, challenge, home_of(challenge))[0]) is None: return f"no tree can be read from {challenge}: `Formalizes` has to be joined to the rest with `∧` alone. Write it anew with `draft`, and ask the person to certify it"
     with tempfile.TemporaryDirectory() as d:
         f = Path(d) / "Page.lean"
         last = max((m.end() for m in re.finditer(r"(?m)^import .*$", text)), default=0)
