@@ -175,6 +175,9 @@ def answer(event, version=1):
     if version == 2:      # the plugin organum-closed
         from .closed import hook
         return hook(event)
+    if version == 3:      # a closed repository in the cloud
+        from .cloud import hook
+        return hook(event)
     if kind == "PreToolUse":
         r = refused(event)
         return {"hookSpecificOutput": {"hookEventName": kind, "permissionDecision": r[0], "permissionDecisionReason": r[1]}} if r else {}

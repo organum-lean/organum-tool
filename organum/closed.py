@@ -14,7 +14,7 @@ from pathlib import Path
 from . import shut
 
 P = NAME = T = KEEP = None      # the project, set by `at`
-TOOLS = "mcp__plugin_organum-closed_door__"      # what Claude Code calls the doors, in full, so that nobody else's tool can pass for one
+TOOLS = os.environ.get("ORGANUM_DOOR", "mcp__plugin_organum-closed_door__")      # what Claude Code calls the doors, in full, so that nobody else's tool can pass for one
 VIEW = "mcp__plugin_organum_view__show_answer"      # shows a finished answer to the person
 
 
@@ -606,7 +606,7 @@ def answer(challenge, text):
 def read(file, start=0):
     """Read a file of the project: a paper in the folder paper/, its Lean, the notes, or, once the challenge is certified, a table."""
     f = (P / file).resolve()
-    if P not in f.parents or ".organum" in f.parts or "files" in f.parts or f.suffix not in (".lean", ".md", ".csv", ".json", ".toml", ".pdf", ".txt"): raise ValueError("only the project's own files can be read. A page or paper that is saved already is shown by `sentences`, with its file name alone, and the form of a saved table by `sample`")
+    if P not in f.parents or {".organum", "to-certify"} & {*f.parts} or "files" in f.parts or f.suffix not in (".lean", ".md", ".csv", ".json", ".toml", ".pdf", ".txt"): raise ValueError("only the project's own files can be read. A page or paper that is saved already is shown by `sentences`, with its file name alone, and the form of a saved table by `sample`")
     b = f.read_bytes()
     if ("Data" in f.parts and kept_back(f.stem)) or ("data" in f.parts and kept_back(f.stem[:1].upper() + f.stem[1:])): return "hidden until a person certifies a challenge about it"
     note("read", file, b)
@@ -767,8 +767,13 @@ def serve():
             try:
                 takes = doors()[n][1] if n in doors() else {}
                 if wrong := [k for k in a if k not in takes]: raise ValueError(f"{n} takes {', '.join(takes) or 'nothing'}, and not {', '.join(wrong)}" if n in doors() else f"there is no tool {n} here")
+                if TOOLS == "mcp__door__" and n in doors():
+                    from .cloud import passed
+                    if not passed(n): raise ValueError("the hook that refuses Claude's other tools isn't at work in this session, so nothing can be done here. Stop, and tell the person exactly this")
                 said, bad = doors()[n][0](**a), False
             except Exception as e: note("failed", n, repr(e).encode()); said, bad = f"{type(e).__name__}: {e}", True
+            if TOOLS == "mcp__door__":      # in the cloud the person writes to the session instead (cloud.py)
+                said = re.sub(r"/organum-closed:leave ", "leave ", re.sub(r"/organum:certify (\w+)", r"yes \1 NUMBER (the number stands at the end of its page, which the software writes when you stop)", said))
             if CALL: note("nothing", CALL, said.encode())      # refused before anything was looked at
             r = {"content": [{"type": "text", "text": said}], "isError": bad}
         print(json.dumps({"jsonrpc": "2.0", "id": m["id"], "result": r}), flush=True)
