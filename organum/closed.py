@@ -414,22 +414,25 @@ def record(file, name, about, columns, as_names, from_row=None, to_row=None, id=
 
 
 def quote(file, name, about, figures):
-    """Enter figures that a paper prints, as a record of what the paper says. Each figure: {"figure": a short name, "value": the number as printed, "page": the page of the file, "words": the paper's exact words around it}. Refused if the words don't stand on that page or don't hold the number."""
-    if not re.fullmatch(r"paper/[\w.-]+\.pdf", file) or not re.fullmatch(r"[a-z]\w{0,30}", name): raise ValueError("give a file such as paper/paper.pdf, and a short name that begins with a small letter")
+    """Enter figures that a paper prints, as a record of what the paper says. Each figure: {"figure": a short name, "value": the number as printed, "page": the page of the file, "words": the paper's exact words around it}. Refused if the words don't stand on that page or don't hold the number.
+    file: paper/NAME.pdf, or the name of a PDF that `open` saved, so that a table printed in a cited paper can be entered too: for each value, give its whole row as the words."""
+    if not re.fullmatch(r"paper/[\w.-]+\.pdf|[0-9a-f]{16}\.\w+", file) or not re.fullmatch(r"[a-z]\w{0,30}", name): raise ValueError("give a PDF, such as paper/paper.pdf or the name of one that `open` saved, and a short name that begins with a small letter")
+    f = P / file if file.startswith("paper/") else KEEP / file
+    if not f.exists() or f.read_bytes()[:4] != b"%PDF": raise ValueError(f"{file} isn't a PDF that is saved here")
     if (P / "data" / f"{name}.csv").exists(): raise ValueError(f"{name} exists already")
     from pypdf import PdfReader
-    b, plain = (P / file).read_bytes(), lambda t: re.sub(r"[\s\u00ad\u200b-]+", "", t)
+    b, plain = f.read_bytes(), lambda t: re.sub(r"[\s\u00ad\u200b\u2212-]+", "", t)
     pages = [plain(p.extract_text()) for p in PdfReader(io.BytesIO(b)).pages]
     rows = []
     for x in figures:
-        v, n, w = str(x["value"]), int(x["page"]), str(x["words"])
-        if not re.fullmatch(r"\d+(\.\d+)?", v) or not re.search(rf"(?<![\d.]){re.escape(v)}(?!\.?\d)", w): raise ValueError(f"{x['figure']}: the words don't hold the number {v} as a number of its own")
+        v, n, w = str(x["value"]).replace("\u2212", "-"), int(x["page"]), str(x["words"])
+        if not re.fullmatch(r"-?\d+(\.\d+)?", v) or not re.search(rf"(?<![\d.]){re.escape(v)}(?!\.?\d)", w.replace("\u2212", "-")): raise ValueError(f"{x['figure']}: the words don't hold the number {v} as a number of its own")
         if not 1 <= n <= len(pages) or plain(w) not in pages[n - 1]: raise ValueError(f"{x['figure']}: these words don't stand on page {n}")
         rows.append([x["figure"], v, f"page {n}", w])
     o = io.StringIO(); c = csv.writer(o, lineterminator="\n"); c.writerow(["figure", "value", "found_in", "words"]); c.writerows(rows)
     note("quote", f"{name}: " + "; ".join(f"{r[0]} = {r[1]}, {r[2]}" for r in rows), o.getvalue().encode())
     (P / "data" / f"{name}.csv").write_text(o.getvalue(), encoding="utf-8", newline="\n")
-    said = organum("record", f"data/{name}.csv", "--name", name, "--about", about, "--from", "paper", "--detail", f"{file}, words compared with the page by a program", "--originals", file, "--ai", os.environ.get("DOOR_AI", "Claude"), "--unseen", "--type", "value=Rat", "--type", "figure=String")
+    said = organum("record", f"data/{name}.csv", "--name", name, "--about", about, "--from", "paper", "--detail", f"{file}, words compared with the page by a program", "--originals", f.relative_to(P).as_posix(), "--ai", os.environ.get("DOOR_AI", "Claude"), "--unseen", "--type", "value=Rat", "--type", "figure=String")
     if f"✓ {name} is a record" not in said: (P / "data" / f"{name}.csv").unlink(); return "not entered. " + said[-600:]
     M = name[0].upper() + name[1:]
     return f"entered as `{name}` : Record (List {M}Row), rows with figure : String, value : Rat, found_in : String, words : String. Import {NAME}.Data.{M}"
