@@ -903,6 +903,7 @@ theorem answer : WholeText tree [⟨"no immigration", "No frogs came from other 
     expect("and isn't certified before the last one", shown_in_parts(P, "WholeText yes"), 0, "PART 2 OF 2", "WholeText yes", never=("certified by",))
     expect("but then it is", shown_in_parts(P, "WholeText yes"), 0, "certified by tester"); certify(P, "HowIWorked")
     expect("a list needs the method for each question", doors(P, cut_(f"{'e' * 16}.txt", "dry"), enter, ("draft", {"module": "Ask", "text": questions}), ("ready", {"questions": ["InAll", "Clean"]})), 0, "2 sentences", "use `method` for each question first: InAll, Clean")
+    expect("a question put together on the spot is told of at once", doors(P, ("draft", {"module": "Spot", "text": questions.replace("inAll.Answered", "(id inAll).Answered")})), 0, "InAll: the tree takes only a question", never=("InAll, Clean:",)); (P / "Whole/Spot.lean").unlink()
     expect("no value opens while the list waits", doors(P, method("InAll"), method("Clean"), ("ready", {"questions": ["InAll", "Clean"]}), look), 0, "2 questions are listed", "hidden", never=("Marshwood",))
     expect("the first challenge can't be left", leave(P, "WholeText"), 0, "not on the list")
     asks_ = lambda name: ("certify", {"name": name, "asks": "it asks what the sentence says and leaves nothing out at all"})
@@ -923,6 +924,8 @@ theorem answer : WholeText tree [⟨"no immigration", "No frogs came from other 
     whole_tree = "import Whole.Shape\n" + whole_tree
     expect("the right one is kept", doors(P, hand(), ("finish", {})), 0, "✓ accepted", "tree.html", "HowIWorked holds", "left them to it: Clean")
     expect("and shown with who certified what", (0, (P / "tree.md").read_text(encoding="utf-8")), 0, "certified by the AI", "Without water, all 12 frogs died", "2 of 6 sentences lose their support: text 2, text 4")
+    place = lambda n, says, needs: ["place", ["text", str(n), "words", "0", "derived" if needs else "tested", "", says], [], needs]
+    expect("a sentence that its own answer goes against isn't shown as fine", (0, __import__("organum.tree", fromlist=["show"]).show("X", [place(1, "NO: 5", []), place(2, "so", ["text 1"]), place(3, "7", [])], [("Q", "a person")] * 3)[0]), 0, "goes against text 1. So these lose support: text 2.", "text 3, answered from data.**")
     from organum import tree
     expect("abbreviations don't end a sentence", (0, "|".join(tree.cut("In E. coli, e.g. strain K12, it grew. We saw 3.5 turns [2]. Why? See Fig. 2.\nA heading\nThe next\nline goes on."))), 0, "In E. coli, e.g. strain K12, it grew.|We saw 3.5 turns [2].|Why?|See Fig. 2.|A heading|The next line goes on.")
 
