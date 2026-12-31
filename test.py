@@ -809,6 +809,9 @@ def Stricter (log : List Step) (work : Work) : Prop := KeptRules "Stricter" log 
     expect("a file comes whole over a bad connection", (int((P / got[f"{at_}/big.bin"]).read_bytes() != big), str(got) + str(bad_)), 0, "/small", "HTTPError")
     before_ = len(asked_); shut.fetch_all(P, [f"{at_}/big.bin"]); expect("and isn't fetched twice", (len(asked_) - before_, ""), 0, "")
     site.shutdown()
+    look_up = "import sys; from organum import closed; closed.at(sys.argv[1]); closed.get = lambda a: b'{\"results\": [{\"title\": \"Frogs\"}]}' if 'openalex' in a else b'pond,frogs,newts\\nMarshwood,41,2\\n' if a.endswith('csv') else b'<html>Frogs sing.</html>'; print(closed.search('frogs')); print(closed.open_('https://a.b/t.csv')); print(closed.open_('https://a.b/p'))"
+    out = subprocess.run([sys.executable, "-c", look_up, str(P)], capture_output=True, text=True, encoding="utf-8")
+    expect("a paper is searched, a table opened without its values, a page read", (out.returncode, out.stdout + out.stderr), 0, "None Frogs", "a table, saved as", "Frogs sing.", never=("Marshwood",))
     expect("only https addresses are fetched", doors(P, ("fetch", {"addresses": ["file:///etc/passwd"]})), 0, "each beginning with https://")
 
     P = closed_project("Older")

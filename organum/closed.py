@@ -130,7 +130,7 @@ def organum(*a):
     return (r.stdout + r.stderr).strip()
 
 
-def fetch(address):
+def get(address):
     if not address.startswith("https://"): raise ValueError("only https addresses can be opened")
     q = urllib.request.Request(address, headers={"User-Agent": "Mozilla/5.0 (research script)"})
     with urllib.request.urlopen(q, timeout=60) as r: return r.read(64_000_000)
@@ -165,14 +165,14 @@ def readable(b):
 
 def search(words):
     """Search OpenAlex for papers. Gives titles, years and addresses, no abstracts."""
-    b = fetch("https://api.openalex.org/works?per-page=15&search=" + urllib.parse.quote(words))
+    b = get("https://api.openalex.org/works?per-page=15&search=" + urllib.parse.quote(words))
     note("search", words, b)
     return "\n".join(f"{w.get('publication_year')} {w.get('title')} {w.get('doi') or w.get('id')}" for w in json.loads(b)["results"]) or "nothing found"
 
 
 def open_(address, start=0):
     """Open a page or a table on the internet. A table shows only its columns and number of rows until the challenge is certified."""
-    b = fetch(address)
+    b = get(address)
     table = looks_like_table(address, b)
     used = did("used", sha(b)[:16])      # an input of a real run stays hidden, whatever its form
     hide = (table or used) and hidden(sha(b))
