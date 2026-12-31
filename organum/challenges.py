@@ -381,6 +381,7 @@ def state(p, told_, ids, index, all_here=True, wrong=()):
     for full, l in kept.items():
         ch, (found, no) = abouts[full], answers_.get(full, ([], {}))
         good = [c for c in l if same(c, ch)] and given([c for c in l if same(c, ch)], statements, full, ch["fingerprint"])
+        good.sort(key=lambda c: not vouched(c, makers(p, full), statements))      # those that count come first
         c, answers = (good or l)[0], [n for n, *_ in found]
         texts = {n: f.read_text(encoding="utf-8") for n in answers if (f := p.modules().get(told_[n].get("module")))}
         moved = [n for n in ch["records"] if n in c.get("records", {}) and ids.get(n) != c["records"][n]]
