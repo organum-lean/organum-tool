@@ -744,7 +744,7 @@ def tree_of(challenge, text):
 def log_table(upto):
     """The first steps as the table that Lean checks."""
     o = io.StringIO(); w = csv.writer(o, lineterminator="\n"); w.writerow(["n", "who", "did", "what", "about", "before", "mark"])
-    for e in steps()[:int(upto)]: w.writerow([e["n"], e.get("who", "AI"), e["door"], " ".join(e["asked"].split())[:200] or "-", e.get("about") or "-", e["before"][:16], e["mark"][:16]])
+    for e in steps()[:int(upto)]: w.writerow([e["n"], e.get("who", "AI"), e["door"], " ".join(e["asked"].split())[:200].strip() or "-", e.get("about") or "-", e["before"][:16], e["mark"][:16]])
     return o.getvalue()
 
 
@@ -792,12 +792,33 @@ theorem answer : {challenge} ({name}.value.map fun r => ⟨r.n, r.who, r.did, r.
     ok = "✓ accepted" in said
     note("accepted" if ok else "refused", challenge, said.encode())
     open_ = [c for c, a, b in questions if not b and c != challenge]
-    return (f"Lean accepts it: {challenge} holds for the log up to step {upto}.\n" if ok else f"Lean refuses it: the log up to step {upto} breaks a rule of {challenge}, or this check failed.\n{said[-1500:]}\n") + \
+    return (f"Lean accepts it: {challenge} holds for the log up to step {upto}.\n" if ok else f"Lean refuses it: the log up to step {upto} breaks a rule of {challenge}, or this check failed.\n{broke(challenge, name)}\n{said[-1500:]}\n") + \
         "".join(f"- {c}: {a} tries, {b} accepted\n" for c, a, b in questions) + (f"Certified after values of its own table were shown: {', '.join(late)}\n" if late else "") + (f"Certified by {'checkers, AIs that did none of the work' if team.on() else 'the AI'}, because the person left them to it: {', '.join(by_ai)}\n" if by_ai else "") + \
         ("".join(f"- {p}: {sum(s['about'] == p for s in began)} worker(s) of its own\n" for p in there) if challenge == team.CHALLENGE else "") + \
         "".join(f"- program {c}: {a} versions, {b} real runs, {d} finished\n" for c, a, b, d in made) + "".join(f"- can't be done: {s}\n" for s in stopped) + \
         (f"NOT FINISHED: no answer to {', '.join(open_)} was accepted. This shows only that the rules were kept so far. Tell the person so first.\n" if open_ else "") + \
         "It rests on this software having written down every step. Someone with access to this computer could rewrite the whole log. What you do from now on isn't in it: use `finish` again."
+
+
+def broke(challenge, name):
+    """Which of the usual rules Lean refuses for this log, and at which steps."""
+    given = {"rulesComeFirst": f'(rulesComeFirst "{challenge}")'}
+    found = [r for m in ("Workflow", "Team") if (f := P / NAME / f"{m}.lean").exists() for r in re.findall(r"(?m)^def (\w+)(?: \(rules : String\))? : Rule\b", f.read_text(encoding="utf-8"))]
+    with tempfile.TemporaryDirectory() as d:
+        f = Path(d) / "Which.lean"
+        f.write_text(f"""import {NAME}.Data.{name[0].upper() + name[1:]}
+import {NAME}.{"Team" if team.on() else "Workflow"}
+open Organum.{NAME}
+def theLog : List Step := {name}.value.map fun r => ⟨r.n, r.who, r.did, r.what, r.about, r.before, r.mark⟩
+def refusedAt (r : Rule) : List Nat := (theLog.zipIdx.filter fun (s, i) => !r (theLog.take i) s).map (·.2 + 1)
+""" + "".join(f'#eval IO.println s!"RULE {r} {{refusedAt {given.get(r, r)}}}"\n' for r in found), encoding="utf-8")
+        try:
+            subprocess.run(["lake", "build", f"{NAME}.Data.{name[0].upper() + name[1:]}", f"{NAME}.{'Team' if team.on() else 'Workflow'}"], cwd=P, capture_output=True, stdin=subprocess.DEVNULL, timeout=600)
+            r = subprocess.run(["lake", "env", "lean", str(f)], cwd=P, capture_output=True, text=True, encoding="utf-8", stdin=subprocess.DEVNULL, timeout=600)
+        except subprocess.TimeoutExpired: return "Which rule it is couldn't be found out in time."
+    seen = re.findall(r"RULE (\w+) \[(.*?)\]", r.stdout)
+    if len(seen) < len(found): return "Which rule it is couldn't be found out."
+    return "Broken: " + "; ".join(f"{x} at step {n}" for x, n in seen if n) if any(n for _, n in seen) else "None of the usual rules is broken, so the fault is in a rule of your own, in what the software says about the log, or in the check. Tell the person just that."
 
 
 def set_up():

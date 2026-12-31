@@ -106,6 +106,7 @@ def begin(paper):
     return f"You work on {paper}: {papers()[paper]}\n" + (f"Others worked on it before you ({len(earlier)}), and you go on from what they left. " if earlier else "Nobody has worked on it yet. ") + \
         f"Records: {', '.join(own('record')) or 'none'}. Lean modules: {', '.join(own('module')) or 'none'}. Questions: " + \
         (", ".join(f"{q} ({'answered' if q in answered else 'certified, so answer it' if q in done else 'not certified'})" for q in own("question")) or "none") + \
+        "".join(f"\nA CHECKER OBJECTED to {q}, so repair it: {t}" for q, t in objected(own("question"))) + \
         "\nWhat other papers hand on, which you can read and import: " + ("; ".join(f"{o}: {', '.join(x)}" for o, x in others.items()) or "nothing yet")
 
 
@@ -119,13 +120,19 @@ def written(name):
 def objection(name): return next((e for e in reversed(closed.steps()) if e["door"] == "objects" and e["asked"] == name), None)
 
 
+def objected(names):
+    """What checkers said against questions that nobody has certified since."""
+    done = closed.certified()
+    return [(e["asked"], (closed.P / "trace" / "objections" / f"{e['n']}.md").read_text(encoding="utf-8").strip()) for e in closed.steps() if e["door"] == "objects" and e["asked"] in names and e["asked"] not in done]
+
+
 def check():
     """For a checker, first of all: get the person's words, the questions that wait for you, and where everything stands. You can't work on a paper afterwards."""
     w = closed.waiting()
     closed.note("checks", closed.WHO, b"", "software")
     made, P = makers(), closed.P
     said = (P / "trace" / "said.md").read_text(encoding="utf-8") if (P / "trace" / "said.md").exists() else "not kept"
-    before = [(e["asked"], (P / "trace" / "objections" / f"{e['n']}.md").read_text(encoding="utf-8").strip()) for e in closed.steps() if e["door"] == "objects" and e["asked"] in w]
+    before = objected(w)
     of = lambda kind, p: ", ".join(n for (k, n), o in made.items() if k == kind and o == p) or "none"
     return f"THE PERSON'S WORDS\n{said.strip()}\n\nWAITING FOR YOU: {', '.join(w) or 'none'}\n" + \
         "".join(f"- {q}, of the paper {made.get(('question', q), 'none')}: {closed.home_of(q).replace('.', '/')}.lean, and its plan questions/{q}.md\n" for q in w) + \
