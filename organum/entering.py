@@ -4,8 +4,9 @@ What must be known before it is entered, and what the record then says, is Lean'
 import csv, datetime, hashlib, io, json, os, platform, re, shutil, sys, unicodedata, urllib.error, urllib.parse, urllib.request
 from pathlib import Path
 
-from . import ai, checkup, records as rec
-from .project import Problem, write
+from . import ai, checkup, records as rec, trust
+from .platform import organum
+from .project import Problem, build, write
 
 LARGEST = 50_000_000      # bytes of one download
 SHOWN = 30                # rows a person sees at once; of a longer table, the first 20 and the last 5
@@ -135,7 +136,9 @@ def bring(p, a, ask):
     away = is_address(a.file)
     if away: public(a.file)
     if a.run_ and (a.file or a.typed or a.ask or a.made_by or a.originals): raise Problem("--run makes the table itself, so it takes no file and none of the other ways in: organum record --run \"python dice.py\" --name dice --about \"one throw\"")
-    if (a.with_ or a.code or a.inputs) and not a.run_: raise Problem("--with, --code and --inputs say more about a program that --run runs")
+    if (a.with_ or a.code or a.inputs) and not (a.run_ or a.ran): raise Problem("--with, --code and --inputs say more about a program that --run runs, or that ran before (--ran)")
+    if a.ran and (a.run_ or a.typed or a.ask or a.made_by or not a.file): raise Problem("--ran says which command gave this file, before now: organum record out.csv --ran \"python dice.py\". If you don't know it: --ran unknown")
+    if a.ran_on and not a.ran: raise Problem("--ran-on is the day of the run that --ran speaks of")
     if a.typed and (a.file or a.ask or a.made_by): raise Problem("--typed is for rows you type yourself, so it takes no file and no program")
     if a.ask and a.made_by: raise Problem("--ask has your AI read the file. Leave out --made-by")
     if a.read_by is not None and not (a.read_by.strip() and a.originals): raise Problem("--ai names the AI that read the table, and --originals the file it read. To have an AI read it now, say with --ask what to look for")
@@ -148,9 +151,9 @@ def bring(p, a, ask):
     if any(r.get("name") == name for r in p.records): raise Problem(f"there is a record {name} already. If its file changed, run `organum record` alone. To enter it in another way, such as with another --type, take it out first: organum withdraw {name}")
     c = ai.chosen(a.ai) if a.ask else None
     about = ask(a.about, "What is one row")
-    origin, detail = a.origin or ("person" if a.typed else "program" if a.run_ else None), a.detail
+    origin, detail = a.origin or ("person" if a.typed else "program" if a.run_ or a.ran else None), a.detail
     if not origin: origin = ask(None, "What did it come from", rec.ORIGINS)
-    if origin and not detail and not a.run_ and sys.stdin.isatty(): detail = input("Which one, and how (Enter to skip): ").strip()
+    if origin and not detail and not (a.run_ or a.ran) and sys.stdin.isatty(): detail = input("Which one, and how (Enter to skip): ").strip()
     if not origin or not about: raise Problem("say what it is and what it came from: --about \"...\" --from " + "|".join(rec.ORIGINS))
     r = {"name": name, "about": about, "from": origin, **{k: v for k, v in (("detail", detail), ("made_by", a.made_by), ("shape", a.shape), ("read_by", a.read_by)) if v}}
     if a.type: r["types"] = dict(typing(t) for t in a.type)
@@ -173,6 +176,10 @@ def bring(p, a, ask):
         if origin != "program": raise Problem("what --run enters came from a program, so leave out --from")
         r["run"], given = ran(p, a)
         place(p, name, r["file"], given)
+    if a.ran:
+        if origin != "program": raise Problem("what --ran speaks of came from a program, so leave out --from")
+        r["run"] = ran_before(p, a, p.root / r["file"])
+    if made := made_from(p, a, r): r["made_from"] = made
     if a.made_by:
         if (p.root / r["file"]).is_file() and not rec.same_table(p, r) and name not in waiting(p):
             raise Problem(f"{r['file']} is there already, and is not what `{a.made_by}` makes from the original files. Move it away to have it written")
@@ -205,6 +212,7 @@ def unknown(p, r):
         (r["from"] == "paper" and not kept, "what the paper says, since no copy is kept here"),
         (r["from"] == "paper" and not r.get("read_by") and not r.get("made_by") and not r.get("fetched_from"), "whether a person or an AI read it"),
         (r.get("read_by") and "found_in" not in columns, "where in the original each row stands"),
+        *((True, x) for x in (trust.unknowns(rec.run_details(r)) if r.get("run") else [])),
         (r.get("run"), "whether the program read files that aren't named" + (f". Its text speaks of {', '.join(spoken)}" if spoken else "")),
         (r["from"] == "program" and not r.get("run") and not r.get("made_by"), "the command, the program's version and what it read")) if missing]
 
@@ -212,8 +220,8 @@ def unknown(p, r):
 def spoken_of(p, run, most=5):
     """Files and folders of the project whose names stand in a program's text and that its run doesn't name. A hint: a program can put a name
     together, or read outside the project."""
-    named = [f for f, _ in [*run["code"], *run["inputs"]]]
-    text = "\n".join((p.root / f).read_bytes().decode("utf-8", "replace") for f, _ in run["code"])
+    named = [f for f, _ in [*run["code"], *run["inputs"]] if f != rec.UNKNOWN]
+    text = "\n".join((p.root / f).read_bytes().decode("utf-8", "replace") for f, _ in run["code"] if (p.root / f).is_file())
     found = []
     for d, folders, files in os.walk(p.root):
         folders[:] = [x for x in folders if x[0] != "." and x != "__pycache__"]
@@ -224,6 +232,50 @@ def spoken_of(p, run, most=5):
     return found[:most] + (["others"] if len(found) > most else [])
 
 
+def made_from(p, a, r):
+    """What a record was made from, of what is here already: what the person names, and each record whose own file a program read for it.
+    {its full name: [the module it is in, which version of it, for a record of this project]}"""
+    from .cli import ids      # which is above this file
+    from . import share
+    now, own = ids(p), {f"Organum.{p.name}.{x['name']}": x for x in p.records}
+    read = {f for f, _ in r.get("run", {}).get("inputs", [])} | {f.relative_to(p.root).as_posix() for f in (rec.originals(p, r) if r.get("originals") else [])}
+    names = [n for n, x in own.items() if x["file"] in read]
+    theirs = {n: f"Used.{k.key}" for k in share.used(p).values() for n in [d["name"] for d in k.listing if d["kind"] in ("record", "claim")]}
+    index = None
+    for given in a.made_from or []:
+        like = lambda n: n.removeprefix("Organum.") == given.removeprefix("Organum.") or n.endswith("." + given)
+        found = [n for n in [*own, *theirs] if like(n)]
+        if not found:      # a result, or a record written in Lean
+            if index is None:
+                build(p.root)
+                index = {e["name"]: e["module"] for e in p.index(organum() / "scripts" / "Entries.lean") if e["kind"] in ("record", "claim")}
+            found = [n for n in index if like(n)]
+        if len(found) != 1: raise Problem(f"there is more than one {given}. Give the whole name: {', '.join(n.removeprefix('Organum.') for n in found)}" if found else f"no record or result {given} here. --made-from names what this was made from, of what is in the project or in work that it uses")
+        names += found
+    return {n: [f"{p.lean[0]}.Data.{rec.capital(own[n]['name'])}", now[own[n]["name"]][0]] if n in own else [theirs.get(n) or index[n], ""] for n in dict.fromkeys(names)}
+
+
+def ran_before(p, a, file):
+    """What is known of a run that happened before. What nobody says is written down as unknown."""
+    fp = lambda f: [f, hashlib.sha256((p.root / f).read_bytes()).hexdigest()]
+    def named(fs):
+        out = [inside(p, f) if f != rec.UNKNOWN else f for f in fs or []]
+        if gone := [f for f, x in zip(fs or [], out) if not x or x != rec.UNKNOWN and not (p.root / x).is_file()]: raise Problem(f"{gone[0]} is no file of this project. Copy it in first, or say that it isn't known: unknown")
+        return [[f, f] if f == rec.UNKNOWN else fp(f) for f in out]
+    if a.ran_on:
+        try: datetime.date.fromisoformat(a.ran_on)
+        except ValueError: raise Problem("--ran-on takes a day, such as 2026-12-25")
+    language, version = told_with(a.with_) if a.with_ else (rec.UNKNOWN, rec.UNKNOWN)
+    return {"command": a.ran.strip() or rec.UNKNOWN, "language": language, "version": version, "code": named(a.code) or [[rec.UNKNOWN, rec.UNKNOWN]], "inputs": named(a.inputs) or [[rec.UNKNOWN, rec.UNKNOWN]],
+            "output": hashlib.sha256(file.read_bytes()).hexdigest(), "who": rec.UNKNOWN, "day": a.ran_on or rec.UNKNOWN}
+
+
+def told_with(said):
+    """What ran a program, and its version, which stands last. Without one it is unknown."""
+    language, _, version = said.strip().rpartition(" ")
+    return (language, version) if language and (re.search(r"\d", version) or version == rec.UNKNOWN) else (said.strip(), rec.UNKNOWN)
+
+
 def ran(p, a):
     """Run a program once, and what must be known of that run: (details, what it printed)."""
     from .plugins import output, words
@@ -232,19 +284,14 @@ def ran(p, a):
     named = [f for w in ([first] if inside_(first) else []) + rest if (f := inside_(w))]
     code, inputs = [inside_(f) or f for f in a.code or named[:1]], [inside_(f) or f for f in a.inputs or []]
     inputs += [f for f in named if f not in code and f not in inputs]
-    if not code: raise Problem("say which file of this project holds the program, so that others can look at it: --code dice.c")
     if gone := [f for f in [*code, *inputs] if not inside_(f)]: raise Problem(f"{gone[0]} is no file of this project. Copy it in first")
-    if a.with_:
-        language, _, version = a.with_.strip().rpartition(" ")
-        if not language or not re.search(r"\d", version): raise Problem("say what ran it and in which version, the version last: --with \"C, gcc 14.2.0\"")
-    elif first == sys.executable: language, version = "Python", platform.python_version()
-    else: raise Problem("say what ran it and in which version, the version last: --with \"C, gcc 14.2.0\"")
+    language, version = told_with(a.with_) if a.with_ else ("Python", platform.python_version()) if first == sys.executable else (rec.UNKNOWN, rec.UNKNOWN)
     prints = lambda fs: [[f, hashlib.sha256((p.root / f).read_bytes()).hexdigest()] for f in fs]
     before = prints([*code, *inputs])
     given = output(p, a.run_).encode()
     if prints([*code, *inputs]) != before: raise Problem("the program changed its own files while it ran, so nobody could repeat this run")
     day = datetime.datetime.now(datetime.timezone.utc).date().isoformat()
-    return {"command": a.run_, "language": language, "version": version, "code": prints(code), "inputs": prints(inputs), "output": hashlib.sha256(given).hexdigest(), "who": p.submitter, "day": day}, given
+    return {"command": a.run_, "language": language, "version": version, "code": prints(code) or [[rec.UNKNOWN, rec.UNKNOWN]], "inputs": prints(inputs), "output": hashlib.sha256(given).hexdigest(), "who": p.submitter, "day": day}, given
 
 
 def save(p, r): write(folder(p) / f"{r['name']}.json", json.dumps(r, indent=1, ensure_ascii=False) + "\n")
@@ -280,7 +327,7 @@ def preview(p, r):
     if cut: lines.insert(21, f"... {len(rows) - 25} more rows ...")
     width = max(len(plain(c)) for c in columns)
     said = [f"{r['name']}: {len(rows)} row{'s' * (len(rows) != 1)}. One row is: {plain(r['about'], 300)}", f"  came from  {plain(rec.origin(p, r | {'unseen': False}), 1000)}"]
-    if r.get("run") and r.get("unknown"): said.append(f"  ! not known  {plain('; '.join(r['unknown']), 500)}\n    If it read other files, start over and name each: --inputs FILE")
+    if r.get("run") and r.get("unknown"): said.append(f"  ! not known  {plain('; '.join(r['unknown']), 500)}\n    If you do know it, start over and say it: --with \"C, gcc 14.2.0\", --code FILE for the program, --inputs FILE for each file it read")
     if r.get("asked"): said.append(f"  asked for  {plain(r['asked'], 300)}")
     if r.get("originals"): said.append(f"  original   {', '.join(f.relative_to(p.root).as_posix() for f in rec.originals(p, r)[:5])}")
     said += [f"  table      {r['file']}", "", *("  " + l for l in lines), "", "  Each column is entered as:"]

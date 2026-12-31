@@ -63,7 +63,8 @@ entering.fetch = web      # a folder in place of the internet
 if os.environ.get("SAYS"):
     says = iter(os.environ["SAYS"].split("|"))
     for s in (sys.stdin, sys.stdout): s.isatty = lambda: True
-    cli.input = share.input = lambda q: (print(q), next(says))[1]
+    from organum import challenges
+    cli.input = share.input = challenges.input = lambda q: (print(q), next(says))[1]
 """
 
 
@@ -80,7 +81,7 @@ def hub(d):
     PONDS, RAIN = f"Ponds_{ANN}", f"Rain_{BEN}"
     return D, H
 def there(*args, cwd, says="", run="cli.main()"):
-    out = subprocess.run([sys.executable, "-c", STANDIN + run, *args], cwd=cwd, capture_output=True, text=True, encoding="utf-8", env={**os.environ, "SAYS": says})
+    out = subprocess.run([sys.executable, "-c", STANDIN + run, *args], stdin=subprocess.DEVNULL, cwd=cwd, capture_output=True, text=True, encoding="utf-8", env={**os.environ, "SAYS": says})
     return out.returncode, out.stdout + out.stderr
 def git(*a, cwd): return subprocess.run(["git", *a], cwd=cwd, capture_output=True, text=True, encoding="utf-8", check=True).stdout
 def commit(P): git("add", "-A", cwd=P); git("commit", "-qm", "work", cwd=P)
@@ -1857,6 +1858,94 @@ with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as d:
     if not real:
         os.environ["MATHLIB"] += "0" * 64
         expect("other compiled files than the rechecked ones", there("check", cwd=R), 1, "is not the one Organum rechecked")
+
+# what may be said of a result: proved from its records, and accepted as the answer to a certified challenge
+with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as d:
+    D, H = hub(d)
+    P = project("ann", "Ponds", ANN, "Ann Lee")
+    (P / "sum.py").write_text('import csv\nprint("total"); print(sum(int(r["frogs"]) for r in csv.DictReader(open("data/counts.csv"))))\n', encoding="utf-8", newline="\n")
+    (D / "old.csv").write_text("n\n4\n", encoding="utf-8")
+    def verdict(name, cwd):
+        got = there("show", name, "--verdict", cwd=cwd)
+        return json.loads(got[1]) if not got[0] else {"verdict": got[1]}
+    def is_(label, got, want): expect(label, (0 if got == want else 1, f"{got!r} is not {want!r}"), 0)
+    expect("a run without its version is taken in", there("record", str(D / "old.csv"), "--ran", "unknown", "--with", "Python", "--about", "an old number", "--unseen", cwd=P), 0, "✓ old is a record", "not known  its command; that one's version; the files of the program")
+    expect("a day that is none", there("record", str(D / "old.csv"), "--ran", "unknown", "--ran-on", "soon", "--name", "older", "--about", "x", "--unseen", cwd=P), 1, "--ran-on takes a day")
+    expect("what a program read is what its table was made from", there("record", "--run", "python sum.py data/counts.csv", "--name", "total", "--about", "the total", "--unseen", cwd=P), 0, "✓ total is a record")
+    (D / "half.csv").write_text("half\n4\n", encoding="utf-8")
+    expect("a record made from another, by name", there("record", str(D / "half.csv"), "--about", "half of it", "--from", "person", "--detail", "by hand", "--made-from", "total", "--unseen", cwd=P), 0, "✓ half is a record")
+    expect("from something that isn't here", there("record", str(D / "half.csv"), "--name", "x", "--about", "x", "--from", "person", "--detail", "x", "--made-from", "nothing", "--unseen", cwd=P), 1, "no record or result nothing here")
+    edit(P / "Ponds/Claims.lean", "import Ponds.Data.Counts", "import Ponds.Data.Counts\nimport Ponds.Data.Total\nimport Ponds.Data.Half\nimport Ponds.Data.Old")
+    edit(P / "Ponds/Claims.lean", "end Organum.Ponds", f"""/-- find a number that is at most half of the frogs, and above two. -/
+def Below (n : Nat) : Prop := 2 < n ∧ ∀ r ∈ half.value, n ≤ r.half
+
+/-- the old number is four. -/
+theorem old_is_four : old.value.map (·.n) = [4] := by decide +kernel
+
+/-- find the old number. -/
+def Old (n : Nat) : Prop := ∃ r ∈ old.value, r.n = n
+/-- who must have compared what it rests on. -/
+def Old_compared_by : List String := ["{ANN}", "{BEN}"]
+
+end Organum.Ponds""")
+    v = verdict("old_is_four", P)
+    is_("without a certification it is proved and not accepted", (v["verdict"], v["why_not_accepted"], v["words_certified"], v["challenge"], v["statement"], v["typed"]),
+        ("proved from its records", "nobody has certified the challenge", False, None, "List.map (fun x => x.n) Organum.Ponds.old.value = [4]", ["4"]))
+    is_("what isn't known of a run is said", v["records"][0]["unknown"], ["its command", "that one's version", "the files of the program", "the fingerprints of the program's files", "the files it read", "the fingerprints of the files it read", "who ran it", "the day"])
+    expect("a person certifies", there("certify", "Below", cwd=P, says="yes"), 0, "✓ certified by Ann Lee")
+    expect("an AI does too, beside them", there("certify", "Below", "--ai", "Robot", cwd=P), 0, "challenges/more/Below-")
+    (D / "a.lean").write_text("theorem answer : Below 4 := by unfold Below; decide +kernel\n", encoding="utf-8")
+    expect("an answer", there("answer", "Below", str(D / "a.lean"), "--ai", "Robot", cwd=P), 0, "✓ accepted", "also certified by an AI, not a person: Robot")
+    v = verdict("A.answer", P)
+    is_("the verdict names who wrote, certified and answered", (v["verdict"], v["challenge"]["written_by"], [(c["called"], c["ai"]) for c in v["challenge"]["certifications"]], v["answered_by"]["ais"]),
+        ("accepted", f"Ann Lee ({ANN})", [("Ann Lee", False), ("Robot", True)], ["Robot"]))
+    is_("and every record, through what each was made from", {r["name"].rsplit(".", 1)[-1]: [m.rsplit(".", 1)[-1] for m in r["made_from"]] for r in v["records"]}, {"counts": [], "half": ["total"], "total": ["counts"]})
+    is_("with the definitions", [d["name"].rsplit(".", 1)[-1] for d in v["definitions"]], ["Below", "HalfRow"])
+    expect("the certifier takes it back", there("withdraw", "Below", "--wrong", "I misread it", cwd=P), 0, "marked as wrong: the certification of Ponds.Below", "no longer accepted because of it")
+    is_("another certification still stands", (v := verdict("A.answer", P))["verdict"], "accepted")
+    is_("the mark is shown", v["challenge"]["certifications"][1]["wrong"]["why"], "I misread it")
+    expect("the AI's is marked too", there("withdraw", "Below", "--wrong", "it read an older text", "--ai", "Robot", cwd=P), 0, "by an AI, not a person: Robot")
+    v = verdict("A.answer", P)
+    is_("then the answer is proved and not accepted", (v["verdict"], v["why_not_accepted"], v["words_certified"]), ("proved from its records", "whoever certified the challenge marked that as wrong", False))
+    expect("check says so", there("check", cwd=P), 0, "A.answer doesn't count: it is proved, and not accepted", "Ann Lee marked this certification as wrong")
+    expect("nothing is accepted before it is certified again", there("answer", "Below", str(D / "a.lean"), "--name", "More", cwd=P), 1, "whoever certified Below marked that as wrong: ")
+    expect("certified again", there("certify", "Below", cwd=P, says="yes"), 0, "✓ certified by Ann Lee")
+    is_("the marks stay", (v := verdict("A.answer", P)) and (v["verdict"], [bool(c["wrong"]) for c in v["challenge"]["certifications"]]), ("accepted", [False, True, True]))
+    there("certify", "Old", cwd=P, says="yes")
+    (D / "o.lean").write_text("theorem answer : Old 4 := by unfold Old; decide +kernel\n", encoding="utf-8")
+    expect("a challenge can ask for a comparison", there("answer", "Old", str(D / "o.lean"), cwd=P), 1, "none of those whom the challenge names compared that with its source")
+    there("record", "old", "--compared", "--source", "the printout", "--rows", "all", "--ai", "Robot", cwd=P)
+    expect("an AI's doesn't count for that", there("answer", "Old", str(D / "o.lean"), cwd=P), 1, "none of those whom the challenge names")
+    there("record", "old", "--compared", "--source", "the printout", "--rows", "all", cwd=P, says="yes")
+    expect("a person's does", there("answer", "Old", str(D / "o.lean"), cwd=P), 0, "✓ accepted")
+    (D / "me.toml").with_name("checks.toml").write_text('faulty = ["leanprover/lean4:v4.0.0"]\n', encoding="utf-8")
+    is_("another version of Lean is faulty", verdict("O.answer", P)["verdict"], "accepted")
+    (D / "me.toml").with_name("checks.toml").write_text(f'faulty = ["{share.toolchain().rsplit(":v")[-1]}"]\n', encoding="utf-8")
+    is_("this one is", (v := verdict("O.answer", P)) and (v["verdict"], v["why_refused"]), ("not proved from its records", "it was checked with a version of Lean that is known to be faulty"))
+    (D / "me.toml").with_name("checks.toml").unlink()
+
+    # somebody else builds on it, and objects
+    there("check", cwd=P); commit(P)
+    expect("publish it", there("publish", cwd=P, says=YES), 0, "is signed with your key and sent")
+    expect("the check on GitHub", github("ann/ponds", 1), 0)
+    Q = project("ben", "Rain", BEN, "Ben Ray")
+    expect("use it", there("use", "ann/ponds", cwd=Q, says="yes"), 0)
+    theirs = f"{PONDS}.Answers.A.answer"
+    v = verdict(theirs, Q)
+    is_("the same verdict there", (v["verdict"], [bool(c["wrong"]) for c in v["challenge"]["certifications"]], len(v["records"])), ("accepted", [False, True, True], 3))
+    is_("with what each was made from", sorted(len(r["made_from"]) for r in v["records"]), [0, 1, 1])
+    expect("an objection to a record", there("withdraw", f"{PONDS}.counts", "--wrong", "two ponds were mixed up", cwd=Q, says="yes"), 0, "what you say is an objection", "✓ signed")
+    expect("and to a certification", there("withdraw", f"{PONDS}.Below", "--wrong", "the words say more", cwd=Q, says="yes"), 0, "✓ signed")
+    expect("only a person signs one", there("withdraw", f"{PONDS}.counts", "--wrong", "x", cwd=Q), 1, "only a person signs an objection")
+    v = verdict(theirs, Q)
+    is_("both are shown and end nothing", (v["verdict"], [o["reason"] for r in v["records"] for o in r["objections"]], [o["why"] for c in v["challenge"]["certifications"] for o in c["objections"]]), ("accepted", ["two ponds were mixed up"], ["the words say more"]))
+    f = next(x for x in (Q / "signatures").glob("*.json") if "mixed up" in x.read_text(encoding="utf-8"))
+    expect("a mark can't be taken back", there("withdraw", f"signatures/{f.name}", cwd=Q), 1, "can't be taken back")
+    (P / "signatures").mkdir(exist_ok=True); shutil.copy(f, P / "signatures")
+    is_("its maker can show it too", [o["reason"] for r in verdict("A.answer", P)["records"] for o in r["objections"]], ["two ponds were mixed up"])
+    expect("the maker's own mark", there("withdraw", "counts", "--wrong", "the sensor was broken", cwd=P), 0, "marked as wrong: counts@")
+    is_("ends what rests on it, two steps away", (v := verdict("A.answer", P)) and (v["verdict"], v["why_refused"]), ("not proved from its records", "it rests on a record that is marked as wrong"))
+    is_("and nothing else", verdict("O.answer", P)["verdict"], "accepted")
 
 print("all passed" if not fails else f"{fails} failed")
 sys.exit(bool(fails))

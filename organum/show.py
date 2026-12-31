@@ -65,6 +65,7 @@ def views(p, names):
         if v["kind"] == "challenge": v["answers"] = [(n, fact(n)) for n in q["answers"]]
         if q:
             c = kept.get(q["name"])
+            if c and c.get("wrong"): c = kept[q["name"]] = None      # nobody's certification stands; `of` says who took theirs back
             certified.append([c["ai"] if c else None, bool(c) and q["same"] and (p.last_check.is_file() and current or unchanged(p, c))]); v["asked"] = len(certified) - 1
         v["rests"] = [full] if full in records else (after.get("claims", {}).get(full) or claims.get(full) or q or {"records": []})["records"]
         v["by"], v["word"] = last.get("authors", {}), words.get(full)
@@ -101,6 +102,7 @@ def drawn(p, v, told, asked, claims, records, ids, after, retracted, kept, last)
     if q:
         a, c = asked[v["asked"]], kept.get(q["name"])
         lines.append(["✓" if a[2] else "!", a[1] + (f": {chal.certifier(c).removeprefix('certified by an AI, not a person: ').removeprefix('certified by ')}" if c else ""), not a[2]])
+        lines += [["!" if (bad := l.startswith("! ")) else "", l.removeprefix("! "), bad] for l in chal.of(q)]
         if c and (x := c.get("explained")): lines.append(["", f"Before that, {x['by']} put its Lean in plain words, which can be wrong: {' '.join(x['says'].split())}", False])
     if state: claim(v["full"], state, "") if not state[2] else lines.append(["✓", f"{state[1]}: {says(v['full'])}", False])
     for n, i in v.get("answers", []):

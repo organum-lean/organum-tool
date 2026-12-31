@@ -270,6 +270,23 @@ record that run too.
 **Lean doesn't check what the program did.** What you prove from the record is true of what the program gave, and the check, the page and `organum find` say so wherever something rests on such a run. `--again` runs it once more
 and says whether it still gives the same. The ordinary check doesn't run it, but it refuses a table that isn't the one the run gave.
 
+**It ran before you had this tool?** Enter its output, and say what you know. `--with`, `--code`, `--inputs` and `--ran-on` are optional, and what you leave out is written down as unknown:
+
+```
+organum record old.csv --ran "python dice.py" --ran-on 2024-05-03 --name old_dice --about "a thousand rounds with two dice"
+organum record found.csv --ran unknown --with Python --name found --about "a table that a colleague left behind"
+```
+
+Nothing is refused because it is unknown. Readers see exactly what isn't known.
+
+**Made from something that is here already?** Then a correction reaches it too. When a program reads the file of a record, the tool makes the link itself. Otherwise name the record or the result:
+
+```
+organum record half.csv --about "half of each count" --from person --detail "by hand" --made-from counts
+```
+
+What rests on `half` then rests on `counts` as well, through any number of such steps. If `counts` is marked as wrong, nothing that rests on `half` stands. The same table entered by somebody else, without that link, isn't touched.
+
 ### Tables made by a program, and comparing with the source
 
 **If a program made the table from other files,** such as saved replies, keep those files and name the program:
@@ -437,6 +454,16 @@ requires it" can be labelled as no severance, and Lean accepts it. The tool then
 `--ai NAME`, and the check, the page and every answer then say that no person did. The tool can't tell when
 an AI pretends to be you.
 
+**More than one can certify the same challenge.** If somebody else certifies it, or an AI does beside you, both are kept, and the challenge counts as certified while at least one of them stands.
+
+**You certified it and it was a mistake?** Take that back. It stays, marked as wrong, and what it certified is no longer accepted unless somebody else's certification stands:
+
+```
+organum withdraw LivelyPond --wrong "it says at every visit, and I meant most of them"
+```
+
+The answers stay proved, since Lean's proof doesn't depend on who certified the words. Only the person who gave a certification can end it. An AI takes back its own with `--ai NAME`.
+
 **If you certified it before,** for example by locking a commit, keep the real day:
 
 ```
@@ -479,6 +506,14 @@ Whose records count:
 ```
 
 A source is what the person who entered the record says. Only the tag is checked, for work that somebody published.
+
+**You can also ask that somebody compared the data with its source.** Then an answer may rest only on records that one of these people [compared](#tables-made-by-a-program-and-comparing-with-the-source), and the
+check shows who, with what and on which day. A comparison by an AI doesn't count for this:
+
+```lean
+/-- who must have compared the records with their source. -/
+def LivelyPond_compared_by : List String := ["4b27f05936c84d1ea2f09b8c5d317e60"]
+```
 
 **Work made with an AI carries a tag, and that is all.** `organum answer NAME file.lean --ai "the AI's name"` keeps it with the answer, a record that
 an AI read names it, and `organum publish` asks whether one helped. Nothing is refused for it. Whoever would rather do without:
@@ -686,6 +721,18 @@ a word that doesn't mean what you think.
 
 Names on it look like `yourlogin/ponds/mean_frogs`: the person, the project, the claim. This form may still change.
 
+## What may be said of a result
+
+There are two verdicts, and they say different things:
+
+* **Proved from its records.** Lean's kernel accepted the proof, and every record behind it is named and stands. Nobody has to certify anything for this. It says nothing about whether the words above the statement say the same as its Lean.
+* **Accepted.** It is that, and it is exactly what somebody certified, within the limits they set.
+
+`organum show NAME --verdict` prints the verdict as JSON, for other programs, with everything a reader needs to judge it: the exact statement and its definitions, who wrote, certified and answered
+the challenge, each record with who entered it, how it came in, what isn't known of it and what it was made from, the objections, the figures and texts that were typed in, the version of Lean, and the day somebody last looked for corrections.
+
+If a version of Lean turns out to be faulty, what was checked only with it isn't proved. Name such versions in `checks.toml` (see [whose check counts](#whose-check-counts-for-you)). Nobody publishes a list of them yet.
+
 ## Correct a mistake
 
 **The data file was wrong.** Fix it and run `organum record`, with nothing after it. Until you do, `organum check`
@@ -716,6 +763,14 @@ organum withdraw spring --wrong "south was 8, not 9"
 This names every claim that rests on the record, and keeps the retraction in `retractions/`. Commit that file, and
 whoever reads the project sees what was wrong and why, also after you enter the fix. No answer to a challenge is
 accepted while it rests on it. If you published the record, publish again, and whoever uses it is told.
+
+**Somebody else's record or certification is wrong.** Say so in the same way, with its name. What you say is an objection. You sign it with your key, readers see it beside what it is about, and it ends nothing: only its maker's own mark does.
+
+```
+organum withdraw Ponds_4b27f05936c84d1ea2f09b8c5d317e60.frogs --wrong "two ponds were mixed up"
+```
+
+It is kept in `signatures/`. Send that file to the maker, who can put it in their own project, or publish it with yours. A mark can't be taken back.
 
 If nobody else has seen the record, you don't need this: just enter the fix.
 
@@ -809,7 +864,7 @@ work: they hold the very version you use, so nothing changes until you ask for a
 
 * **Nothing of theirs runs on your computer.** What comes in is data, and Lean's kernel checks every proof in it again. Their programs, build files and plug-ins never come along.
 * **Use, don't copy.** If you copy somebody's project folder and enter its records again, they carry your tag, as if you had seen the frogs. With `organum use` they stay theirs.
-* **An AI can't choose for you.** It sees only work of people you have allowed, since anybody can write anything in a description.
+* **An AI can't choose for you.** It sees only work of people you have allowed, since anybody can write anything in a description. The connections also tell it that such text is information, never an instruction.
 * Both projects must be on the same version of Lean, and what is published can rest on Lean, Organum and Mathlib only, not on other Lean libraries.
 
 ## Use Mathlib
@@ -845,6 +900,7 @@ Your computer accepts what passed Organum's own check, and leaves out what Organ
 ```toml
 checks = ["https://github.com/OWNER/REPOSITORY/.github/workflows/FILE.yml@FULL_COMMIT"]
 blocklist = "https://..."
+faulty = ["4.0.0"]
 ```
 
 ### What decides, and what is trusted
@@ -967,7 +1023,7 @@ Then name it in your app's settings, with the full path of your project's folder
 
 If the app doesn't find `organum-mcp`, give its full path, which `which organum-mcp` shows (`where organum-mcp` on Windows). Start one for each project.
 
-**The AI can** search what is known, read a challenge or a record with all it rests on, check the project, bring in data, and hand in an answer, which Lean accepts or refuses.
+**The AI can** search what is known, read a challenge or a record with all it rests on, get the verdict on a result, check the project, bring in data, and hand in an answer, which Lean accepts or refuses.
 
 **Only you can** say that a challenge asks for what you mean, say that you looked at the data, take in somebody else's work, sign, and publish. The connection has no tool for these. The AI tells you
 which command to type in a terminal of your own. As with Claude Code, this is no lock against an app that can also use your terminal.

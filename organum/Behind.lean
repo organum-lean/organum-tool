@@ -26,6 +26,12 @@ def isRecord (env : Environment) (ci : ConstantInfo) : Bool :=
   !(ci matches .thmInfo _) && (ci.type.isAppOf `Organum.Record ||
     match Kernel.whnf env {} ci.type with | .ok t => t.isAppOf `Organum.Record | .error _ => false)
 
+/-- what a record says it was made from: the names that it writes in front of its value, as `let _madeFrom := NAME`. -/
+partial def madeFrom : Expr → List Name
+  | .letE n _ v b _ => (if n == `_madeFrom || n == `madeFrom then v.getAppFn.constName?.toList else []) ++ madeFrom b
+  | .mdata _ e => madeFrom e
+  | _ => []
+
 /-- the records written out inside an expression. -/
 partial def writtenOut (e : Expr) : StateM (Std.HashSet Expr × Array Expr) Unit := do
   if (← get).1.contains e then return
@@ -40,10 +46,16 @@ partial def writtenOut (e : Expr) : StateM (Std.HashSet Expr × Array Expr) Unit
   | .mdata _ e | .proj _ _ e => writtenOut e
   | _ => return
 
+/-- a value without the `let`s in front of it that it doesn't use, such as those that say what a record was made from. -/
+partial def withoutLets : Expr → Expr
+  | e@(.letE _ _ _ b _) => if b.hasLooseBVar 0 then e else withoutLets (b.lowerLooseBVars 1 1)
+  | .mdata _ e => withoutLets e
+  | e => e
+
 /-- of all that is behind a declaration, what makes a record without being one: nobody entered that. Writing out a record that is there
     too, as Lean does in some proofs, makes nothing new. What comes with Organum's own `Core` is left out, by the file it is in. -/
 def makesRecord (env : Environment) (behind : List Name) : List Name :=
-  let there := behind.filterMap fun n => (env.find? n).bind fun c => if isRecord env c then c.value? (allowOpaque := true) else none
+  let there := (behind.filterMap fun n => (env.find? n).bind fun c => if isRecord env c then c.value? (allowOpaque := true) else none).map withoutLets
   behind.filter fun n => env.getModuleIdxFor? n != env.getModuleIdx? `Organum.Core && match env.find? n with
     | some c => !isRecord env c && match c.value? (allowOpaque := true) with
       | some v => v.getUsedConstants.contains `Organum.Record.mk && ((writtenOut v).run ({}, #[])).2.2.any (!there.contains ·)

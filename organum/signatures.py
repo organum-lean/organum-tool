@@ -9,7 +9,7 @@ from . import keys
 from .project import Problem, write
 
 STANDARD, MOST = "0.1", 5000
-SAYS = {"made": "made it", "compared": "compared it with {0}", "source": "is its source, and says it is what they published{1}", "back": "takes an earlier signature back"}
+SAYS = {"made": "made it", "compared": "compared it with {0}", "source": "is its source, and says it is what they published{1}", "wrong": "says that it is wrong: {0}", "back": "takes an earlier signature back"}
 FIELDS = {"standard", "about", "says", "with", "rows", "called", "tag", "keys", "when"}
 
 
@@ -42,14 +42,14 @@ def sound(raw):
 
 
 def standing(items, known=()):
-    """Those of them that count: not taken back by whoever signed, and not signed with a key that this person knows was replaced by then.
+    """Those of them that count: not taken back by whoever signed, which nobody can do with a mark that something is wrong, and not signed with a key that this person knows was replaced by then.
     `known` are the keys the person has seen for a tag, as (tag, keys)."""
     known = dict(known)
     gone = {(s["tag"], i) for s, _ in items if s["says"] == "back" for i in s["about"]}
     def replaced(s):
         seen, mine = known.get(s["tag"], []), len(s["keys"])
         return any(a["key"] != b["key"] for a, b in zip(seen, s["keys"])) or len(seen) > mine and seen[mine]["since"] <= s["when"]
-    return [s for s, _ in items if s["says"] != "back" and (s["tag"], s["id"]) not in gone and not replaced(s)]
+    return [s for s, _ in items if s["says"] != "back" and (s["says"] == "wrong" or (s["tag"], s["id"]) not in gone) and not replaced(s)]
 
 
 def about(statements, fingerprint, maker, names=None):

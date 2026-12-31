@@ -4,7 +4,7 @@ defaultTargets = ["organum-platform"]
 [[require]]
 name = "organum"
 git = "https://github.com/organum-lean/Organum"
-rev = "be786ca1f20619b691f0d814af9b0f0b407e84af"   # the commit whose Organum/Platform*.lean this tool runs
+rev = "0b7c3e07efca853c18c29655417dc344abbe6499"   # the commit whose Organum/Platform*.lean this tool runs
 
 [[lean_exe]]
 name = "organum-platform"

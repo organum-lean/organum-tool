@@ -1,6 +1,6 @@
 /-! Follows `Behind.lean`. What a kept file holds, read from the kernel's data. Usage: `lake env lean --run Listed.lean Used.X NAMES`, where the file NAMES
 has one name per line. Prints one JSON line per record there, whatever its name, and one per other name in NAMES: its `kind`, what it
-`says`, its `axioms`, `records` and `definitions`, and, for one about definite things, the definition it `states`, such as a challenge it answers; `intake`, for a record. The last line is `certificates`: what every declaration there rests on. -/
+`says`, its `axioms`, `records` and `definitions`, and, for one about definite things, the definition it `states`, such as a challenge it answers; `intake`, for a record, and what it was made `from`. The last line is `certificates`: what every declaration there rests on. -/
 
 /-- a text once computed, or nothing if it doesn't come down to one written out. -/
 def text (e : Expr) : MetaM String := do
@@ -35,6 +35,8 @@ unsafe def main (args : List String) : IO Unit := do
       if kind == "record" then
         let i ← mkAppM `Organum.Record.intake #[← mkConstWithLevelParams n]
         let part (f : Name) := do text (← mkAppM (`Organum.Intake ++ f) #[i])
+        let made := ((ci.value? (allowOpaque := true)).map madeFrom).getD []
+        if !made.isEmpty then more := more ++ [("from", toJson (made.map toString))]
         more := more ++ [("intake", Json.mkObj [("source", ← part `source), ("entered", ← part `entered), ("route", ← part `route), ("submitter", ← part `submitter)])]
       IO.println (Json.mkObj more).compress
     IO.println (Json.mkObj [("certificates", Json.arr (certificates.toList.eraseDups.toArray))]).compress
