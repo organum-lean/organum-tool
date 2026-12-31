@@ -152,7 +152,7 @@ def organum(*a):
 def get(address):
     if not address.startswith("https://"): raise ValueError("only https addresses can be opened. A page or paper that is saved already is shown by `sentences`, with its file name alone, and the form of a saved table by `sample`")
     q = urllib.request.Request(address, headers={"User-Agent": "Mozilla/5.0 (research script)"})
-    with urllib.request.urlopen(q, timeout=60) as r: return r.read(64_000_000)
+    with shut.web(q, 60) as r: return r.read(64_000_000)
 
 
 def shape(b):
