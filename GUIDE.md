@@ -424,6 +424,18 @@ The file is compiled apart from your project. Then Lean's kernel says whether it
 it. An answer that is accepted becomes part of the project, and later work can use it. A refused one leaves
 nothing behind.
 
+**A result that nobody asked for** needs no challenge. `organum prove warm.lean` keeps any theorem that Lean accepts, for example a step that later answers use:
+
+```lean
+/-- Every visit saw at least one frog. -/
+theorem warm : ∀ r ∈ counts.value, 0 < r.frogs := by decide +kernel
+```
+
+It is "proved from its records", and not "accepted", because nobody certified that this Lean says what somebody meant.
+
+**When a correction ends an answer,** it doesn't stand in the way of others. What doesn't rest on the corrected record can still be handed in. A new answer to the same challenge takes the old one's place, and the old one moves
+to the folder `fallen/`, together with whatever was built on it. Until then `organum check` says what no longer holds.
+
 **Let your AI try:** `organum answer LivelyPond`, without a file. It gets the challenge and your project with its data, has three tries, and sees why each was refused. What
 is accepted carries the AI's name. Every try, with the reason it was refused, stays in the folder `ai/`, so that others can see the work. Delete it if you don't want to share it.
 
