@@ -27,9 +27,22 @@ def Refuses (rule : Rule) (bad : List Step) : Prop := ¬ Always rule bad
 /-- no line is missing or out of its place: each has the next number and names the mark of the line before it. -/
 def nothingMissing : Rule := fun before s => s.n == before.length + 1 && s.before == ((before.getLast?.map (·.mark)).getD "start")
 
-/-- the values of a table are shown only after a person certified a challenge about that table. -/
+/-- the values of a table are shown only after a challenge about that table was certified. -/
 def valuesAfterCertifying : Rule := fun before s =>
-  s.did != "values" || before.any (fun e => e.did == "opens" && e.what == s.what && before.any (fun c => c.who == "person" && c.did == "certified" && c.what == e.about))
+  s.did != "values" || before.any (fun e => e.did == "opens" && e.what == s.what && before.any (fun c => c.did == "certified" && c.what == e.about))
+
+/-- only a person certifies, or the AI where the person left that very challenge to it. -/
+def onlyIfLeft : Rule := fun before s =>
+  s.did != "certified" || s.who == "person" || (s.who == "AI" && before.any fun e => e.who == "person" && e.did == "left" && e.what == s.what)
+
+/-- no value is shown until every question of the last list that the AI handed in is certified. -/
+def allFixedFirst : Rule := fun before s =>
+  s.did != "values" || match (before.filter (·.did == "list")).getLast? with
+    | none => true
+    | some l => before.all fun e => !(e.did == "listed" && e.about == l.what) || before.any fun c => c.did == "certified" && c.what == e.what
+
+/-- before the AI lists a question, it wrote down for it which answers the person would and wouldn't want. -/
+def methodFirst : Rule := fun before s => s.did != "listed" || before.any fun e => e.did == "method" && e.what == s.what
 
 /-- a person certified these rules before any value was shown, and they weren't certified anew afterwards. -/
 def rulesComeFirst (rules : String) : Rule := fun before s =>
@@ -51,7 +64,7 @@ def samplesStayOut : Rule := fun before s =>
 /-- each name once. -/
 def once (l : List String) : List String := l.foldl (fun seen x => bif seen.contains x then seen else seen ++ [x]) []
 
-/-- every challenge that a person certified, also those without an answer. -/
+/-- every certified challenge, also those without an answer. -/
 def certifiedIn (log : List Step) : List String := once ((log.filter (·.did == "certified")).map (·.what))
 
 /-- the challenges certified when values of their own table had already been shown. -/
@@ -72,17 +85,20 @@ structure Work where
   steps     : Nat
   questions : List (String × Nat × Nat)
   late      : List String
+  byAI      : List String
   programs  : List (String × Nat × Nat × Nat)
   cannot    : List String
   lastMark  : String
   deriving Repr, DecidableEq
 
-/-- the log keeps the six rules above, and `work` tells the truth about it: the number of steps, each certified challenge with its tries and how many were
-accepted, the challenges certified too late, the AI's programs, what it said can't be done, and the last mark. -/
+/-- the log keeps the nine rules above, and `work` tells the truth about it: the number of steps, each certified challenge with its tries and how many were
+accepted, the challenges certified too late, those that the AI certified, its programs, what it said can't be done, and the last mark. -/
 def KeptRules (rules : String) (log : List Step) (work : Work) : Prop :=
   Always nothingMissing log ∧ Always valuesAfterCertifying log ∧ Always (rulesComeFirst rules) log ∧
+  Always onlyIfLeft log ∧ Always allFixedFirst log ∧ Always methodFirst log ∧
   Always testedBeforeReal log ∧ Always sameAfterReal log ∧ Always samplesStayOut log ∧
-  work = ⟨log.length, (certifiedIn log).map (fun c => (c, triesIn log c)), lateIn log, programsIn log,
+  work = ⟨log.length, (certifiedIn log).map (fun c => (c, triesIn log c)), lateIn log,
+    once ((log.filter fun s => s.did == "certified" && s.who == "AI").map (·.what)), programsIn log,
     (log.filter (·.did == "cannot")).map (·.what), (log.getLast?.map (·.mark)).getD ""⟩
 
 instance (rule : Rule) (log : List Step) : Decidable (Always rule log) := by unfold Always; infer_instance
@@ -94,17 +110,20 @@ instance (rules : String) (log : List Step) (work : Work) : Decidable (KeptRules
 example : Refuses nothingMissing [⟨1, "AI", "read", "a", "", "start", "m1"⟩, ⟨3, "AI", "read", "b", "", "m2", "m3"⟩] := by decide +kernel
 example : Refuses valuesAfterCertifying [⟨1, "AI", "values", "t", "", "start", "m1"⟩, ⟨2, "person", "certified", "Q", "", "m1", "m2"⟩, ⟨3, "person", "opens", "t", "Q", "m2", "m3"⟩] := by
   decide +kernel
-example : Refuses valuesAfterCertifying [⟨1, "AI", "certified", "Q", "", "start", "m1"⟩, ⟨2, "AI", "opens", "t", "Q", "m1", "m2"⟩, ⟨3, "AI", "values", "t", "", "m2", "m3"⟩] := by
+example : Refuses onlyIfLeft [⟨1, "person", "left", "Q1", "", "start", "m1"⟩, ⟨2, "AI", "certified", "Q2", "", "m1", "m2"⟩] := by decide +kernel
+example : Refuses allFixedFirst [⟨1, "AI", "list", "1", "", "", ""⟩, ⟨2, "AI", "listed", "Q1", "1", "", ""⟩, ⟨3, "AI", "listed", "Q2", "1", "", ""⟩, ⟨4, "person", "certified", "Q1", "", "", ""⟩, ⟨5, "AI", "values", "t", "", "", ""⟩] := by
   decide +kernel
+example : Refuses methodFirst [⟨1, "AI", "method", "Q1", "", "", ""⟩, ⟨2, "AI", "listed", "Q2", "1", "", ""⟩] := by decide +kernel
 example : Refuses (rulesComeFirst "R") [⟨1, "AI", "values", "t", "", "start", "m1"⟩, ⟨2, "person", "certified", "R", "", "m1", "m2"⟩] := by decide +kernel
 
 example : Refuses testedBeforeReal [⟨1, "software", "tested", "v1", "p", "", ""⟩, ⟨2, "software", "real run", "v2", "p", "", ""⟩] := by decide +kernel
 example : Refuses sameAfterReal [⟨1, "software", "finished", "v1", "p", "", ""⟩, ⟨2, "AI", "program", "v2", "p", "", ""⟩] := by decide +kernel
 example : Refuses samplesStayOut [⟨1, "AI", "sample", "f", "", "", ""⟩, ⟨2, "software", "used", "f", "p", "", ""⟩] := by decide +kernel
 
-/-- HOW THE WORK WAS DONE. In the log of this project no step is missing, no table's values were shown before a person certified a challenge about it, and a person
-certified these rules before any value was shown. Every program that the AI wrote passed its cases before it ran on real data, and didn't change after a finished run.
-`work` lists every certified challenge with its tries, those certified too late, the programs, and what the AI said can't be done.
+/-- HOW THE WORK WAS DONE. In the log of this project no step is missing, no table's values were shown before a challenge about it was certified, and a person
+certified these rules before any value was shown. If the AI handed in a list of questions, no value was shown before all of them were certified, by a person or, where the person left
+one to it, by the AI, and it had written down for each which answers the person would and wouldn't want. Every program that the AI wrote passed its cases before it ran on real data, and didn't change after a finished run.
+`work` lists every certified challenge with its tries, those certified too late, those the AI certified, the programs, and what the AI said can't be done.
 It rests on the software that wrote the log. It says nothing about what an AI remembers, or about what the pages it opened said. -/
 def HowIWorked (log : List Step) (work : Work) : Prop := KeptRules "HowIWorked" log work
 

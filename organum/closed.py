@@ -42,7 +42,7 @@ def call_of(door, a):
     return f"{door}: " + str(next((a[k] for k in ("address", "words", "file", "module", "challenge") if a.get(k) and (k != "file" or door == "read")), a.get("name", "")))
 
 
-QUIET = ("certified", "opens", "values", "tested", "used", "real run", "finished", "crashed", "gave")      # what the software adds to a step of the AI
+QUIET = ("certified", "opens", "values", "tested", "used", "real run", "finished", "crashed", "gave", "listed", "left", "fetched")      # what the software adds to a step of the AI
 
 
 def note(door, asked, got, who=None, about=""):
@@ -59,16 +59,32 @@ def note(door, asked, got, who=None, about=""):
 
 
 def certified():
-    """The challenges a person certified. The first time each is seen, that is written down too."""
-    out = []
+    """The challenges that count as certified: by a person, or by the AI where a person left that one to it. The first time each is seen, that is written down too."""
+    out, left = [], {s["asked"] for s in steps() if s["door"] == "left"}
     for f in sorted((P / "challenges").glob("*.json")):
         d = json.loads(f.read_text(encoding="utf-8"))
-        if d.get("ai"): continue      # only a person counts
+        if d.get("ai") and (f.stem not in left or first_kind("\n".join(d["lean"]))): continue
         if not any(s["door"] == "certified" and s["got"] == sha(f.read_bytes()) for s in steps()):
-            note("certified", f.stem, f.read_bytes(), "person")
+            note("certified", f.stem, f.read_bytes(), "AI" if d.get("ai") else "person")
             for table in opened_by(d): note("opens", table, b"", "person", f.stem)
         out.append(f.stem)
     return out
+
+
+def first_kind(lean): return "structure Step where" in lean or "def Formalizes" in lean      # what the work has to be, and how it was done: only a person certifies these
+
+
+def listed():
+    """The questions of the last list that the AI handed in."""
+    s = steps()
+    last = next((e["asked"] for e in reversed(s) if e["door"] == "list"), None)
+    return [e["asked"] for e in s if e["door"] == "listed" and e.get("about") == last] if last else []
+
+
+def waiting():
+    """The listed questions that nobody has certified yet. Until there are none, no value is shown."""
+    done = certified()
+    return [q for q in listed() if q not in done]
 
 
 def called(stem): return stem[:1].lower() + stem[1:]
@@ -82,7 +98,7 @@ def opened_by(d):
         [f"saved {m[:16]}" for m in sorted(set(re.findall(r"data/originals/\S+ sha256:([0-9a-f]{64})", text)))]
 
 
-def quoted(stem): return any(e["door"] == "quote" and e["asked"].startswith(f"{called(stem)}: ") for e in steps())      # what a paper prints is open to read
+def quoted(stem): return any(e["door"] in ("quote", "sentences") and e["asked"].startswith(f"{called(stem)}: ") for e in steps())      # what a paper prints is open to read
 
 
 def shown(*tables):
@@ -102,13 +118,14 @@ def print_of(name):
 
 def hidden(mark):
     """A table is hidden until a person has certified a challenge whose Lean names its fingerprint."""
-    return not mark or not any(mark in (P / "challenges" / f"{c}.json").read_text(encoding="utf-8") for c in certified())
+    return not mark or bool(waiting()) or not any(mark in (P / "challenges" / f"{c}.json").read_text(encoding="utf-8") for c in certified())
 
 
 def kept_back(stem):
     """The same for a record: it is also open once a certified challenge is about it. (A fingerprint broken over two lines isn't found.)"""
     if (mark := print_of(stem)) and not hidden(mark): return False
     if quoted(stem): return False
+    if waiting(): return True
     about = [json.loads((P / "challenges" / f"{c}.json").read_text(encoding="utf-8")).get("records", {}) for c in certified()]
     return not any(f"Organum.{NAME}.{stem[:1].lower() + stem[1:]}" in r for r in about)
 
@@ -272,15 +289,17 @@ def program(name, about, text, takes, gives, cases):
 
 
 def fetch(addresses=(), file="", column=""):
-    """Fetch files from the internet for a program: https addresses, or the column of a saved table that holds them (at most 2,000). Gives one list of them, for a program that takes "files". Their content stays hidden. If it says that it isn't finished, ask again: nothing is lost."""
+    """Fetch files from the internet for a program: https addresses, or the column of a saved table that holds them (at most 15,000). Gives one list of them, for a program that takes "files". Their content stays hidden. If it says that it isn't finished, ask again: nothing is lost."""
     if file:
         if not re.fullmatch(r"[0-9a-f]{16}\.\w+", file): raise ValueError("give the saved file's name")
         addresses = [r[column] for r in csv.DictReader(io.StringIO((KEEP / file).read_text(encoding="utf-8")))]
     addresses = list(dict.fromkeys(addresses))
-    if not 0 < len(addresses) <= 2000 or any(not a.startswith("https://") for a in addresses): raise ValueError("give 1 to 2,000 addresses, each beginning with https://")
+    if not 0 < len(addresses) <= 15000 or any(not a.startswith("https://") for a in addresses): raise ValueError("give 1 to 15,000 addresses, each beginning with https://")
+    what = f"{len(addresses)} addresses" + (f" of {file}" if file else f", {addresses[0]}")
+    note("fetch", what, "\n".join(addresses).encode())      # before it begins, so that a cut-off one leaves a line too
     got, bad, late = shut.fetch_all(P, addresses)
     b = manifest([(got[a], a, sha((P / got[a]).read_bytes())) for a in addresses if a in got])
-    note("fetch", f"{len(addresses)} addresses" + (f" of {file}" if file else f", {addresses[0]}"), b, about=sha(b)[:16])
+    note("fetched", f"{len(got)} of {len(addresses)}", b, "software", sha(b)[:16])
     failed = "; ".join((a if not file else f"address {addresses.index(a) + 1}") + f" ({w if not file else w.split(':')[0]})" for a, w in list(bad.items())[:5])
     if late: return f"not finished: {len(got)} of {len(addresses)} are here. Ask again in the same way, and it goes on from there."
     if bad: return f"{len(bad)} of {len(addresses)} couldn't be fetched, so there is no list: {failed}. Leave them out by a rule you can state, or find other addresses."
@@ -414,9 +433,98 @@ def quote(file, name, about, figures):
     return f"entered as `{name}` : Record (List {M}Row), rows with figure : String, value : Rat, found_in : String, words : String. Import {NAME}.Data.{M}"
 
 
+def sentences(file, name, source, first="", last=""):
+    """Cut a saved page or paper into its sentences and enter them as a record: rows with source : String, n : Nat, words : String. For a text that is formalized whole, and for each cited paper that is followed. source: a short label, such as text or ref 3.
+    first and last: the exact words with which the part begins and ends, to leave out menus and lists of references. They are shown to the person."""
+    from . import tree
+    f = P / file if re.fullmatch(r"paper/[\w.-]+", file) else KEEP / file
+    if not re.fullmatch(r"(?:paper/[\w.-]+|[0-9a-f]{16}\.\w+)", file) or not f.exists() or not re.fullmatch(r"[a-z]\w{0,30}", name) or not source.strip(): raise ValueError("give a saved file's name or paper/NAME, a short name in small letters, and a label for the source")
+    if (P / "data" / f"{name}.csv").exists(): raise ValueError(f"{name} exists already")
+    b = f.read_bytes()
+    if looks_like_table(file, b) and b[:4] != b"%PDF": raise ValueError("this is a table, not a text")
+    t = re.sub(r"\[page \d+\]", " ", readable(b)) if b[:4] == b"%PDF" else readable(b)
+    for w in (first, last):
+        if w and t.count(w) < 1: raise ValueError(f"these words don't stand in it: {w}")
+    a = t.index(first) if first else 0
+    z = t.index(last, a) + len(last) if last else len(t)
+    rows = tree.cut(t[a:z])
+    if not rows: raise ValueError("no sentence was found")
+    if len(rows) > 1000: raise ValueError(f"these are {len(rows)} sentences, and at most 1,000 fit. Give first and last")
+    o = io.StringIO(); w = csv.writer(o, lineterminator="\n"); w.writerow(["source", "n", "words"]); w.writerows([source, i, x] for i, x in enumerate(rows, 1))
+    note("sentences", f"{name}: {file}, {len(rows)} sentences, from \"{first or 'the start'}\" to \"{last or 'the end'}\"", o.getvalue().encode())
+    (P / "data" / f"{name}.csv").write_text(o.getvalue(), encoding="utf-8", newline="\n")
+    said = organum("record", f"data/{name}.csv", "--name", name, "--about", f"the sentences of {source}, cut by the software; one row is a sentence", "--from", "paper", "--detail", f"{file}, from \"{first or 'the start'}\" to \"{last or 'the end'}\"", "--originals",
+                   f.relative_to(P).as_posix(), "--ai", "none: cut by organum-mcp", "--unseen", "--despite", "the column n only counts the sentences, and a program of the closed mode cut the text, not an AI", "--type", "source=String", "--type", "n=Nat", "--type", "words=String")
+    if f"✓ {name} is a record" not in said: (P / "data" / f"{name}.csv").unlink(); return "not entered. " + said[-600:]
+    M = name[0].upper() + name[1:]
+    return f"entered as `{name}`, {len(rows)} sentences. In Lean: {name}.value.map fun r => ⟨r.source, r.n, r.words⟩. Import {NAME}.Data.{M}. Left out: {a} characters before and {len(t) - z} after.\n" + "\n".join(f"{i}. {x}" for i, x in enumerate(rows, 1))
+
+
+METHOD = """Now write the question in Lean, and hold it against this list.
+- Put in one condition for each thing that would spoil an answer by itself, also the ones the sentence doesn't say. Each unwanted answer above fails for a reason of its own: does the Lean refuse it, for that reason?
+- Then the other way: for each condition, think of the most reasonable answer that fails only this one. If the person would be content with it, move the condition or drop it. Refusing a good answer is as bad as accepting a useless one.
+- Never refuse an answer because of how the result came out.
+- For each number in the Lean, ask who chose it. If it was you, ask for the value itself in place of a limit.
+- Say what happens to missing, equal, repeated and unexpected values.
+- Compare the words of the sentence with the Lean one by one: the same group, the same measure, the same comparison? What the Lean leaves out goes in the words above it.
+- Change it only for an answer that shows it is wrong, not to be milder or stricter in general.
+In `right` and `wrong` of the question, put the answers above as made-up tables with replies. In `ifTrue` and `ifFalse`, put tables as large as the real one: this shows how wide the answer will be. If it can't tell the two apart, change the question or get more data now."""
+
+
+def method(name, sentence, granted, wanted, unwanted):
+    """Before you write a question in Lean, for each question: write down what the person would and wouldn't want. name: what the challenge will be called. sentence: the words it is about. granted: what the person takes for granted without saying it.
+    wanted: at least three very different answers that they'd be content with, also modest and disappointing ones that a strict reader might refuse. unwanted: at least five that look like serious work and that they'd turn down, each with its own reason, mostly for something the sentence doesn't say."""
+    if not re.fullmatch(r"[A-Z]\w{0,40}", name): raise ValueError("give the name of the challenge, such as Range")
+    if not sentence.strip() or not granted.strip() or len({*wanted}) < 3 or len({*unwanted}) < 5: raise ValueError("give the sentence, what is taken for granted, at least three wanted and five unwanted answers")
+    L = lambda l: "\n".join(f"- {x}" for x in l)
+    text = f"# {name}\n\n> {sentence}\n\nTaken for granted: {granted}\n\nWanted:\n{L(wanted)}\n\nNot wanted:\n{L(unwanted)}\n"
+    note("method", name, text.encode())
+    f = P / "questions" / f"{name}.md"
+    f.parent.mkdir(exist_ok=True); f.write_text(text, encoding="utf-8", newline="\n")
+    return f"saved as questions/{name}.md, for the person. {METHOD}"
+
+
+def ready(questions):
+    """Hand in the list of all your questions, once each is written with `draft`, the most important first. No value is shown until every one is certified, by the person or by you where they leave it to you. A later list takes the place of this one, and a question that is new after values were shown is marked as late."""
+    questions = list(dict.fromkeys(questions))
+    if not questions: raise ValueError("give the names of your challenges")
+    if bad := [q for q in questions if not re.fullmatch(r"[A-Z]\w{0,40}", q) or home_of(q) == f"{NAME}.Claims"]: raise ValueError(f"write them with `draft` first: {', '.join(bad)}")
+    if bad := [q for q in questions if not did("method", q)]: raise ValueError(f"use `method` for each question first: {', '.join(bad)}")
+    k = str(1 + sum(e["door"] == "list" for e in steps()))
+    note("list", k, "\n".join(questions).encode())
+    for q in questions: note("listed", q, b"", about=k)
+    return f"{len(questions)} questions are listed. Now stop, and show the person each one: the sentence, its made-up answers in plain words, and how wide the answer will be. For each they type one of these:\n  /organum:certify NAME              they read and certify it\n  /organum-closed:leave NAME         you certify it, and the answer says that no person did (`leave all` for those still waiting)\nWaiting: {', '.join(waiting()) or 'none'}"
+
+
+def certify(name, asks):
+    """Certify a question that the person left to you. Read its Lean again as a stranger would, and say in asks what it really asks, what it assumes and what it leaves out. If that isn't what the sentence says, don't certify: write it anew, and hand in a new list."""
+    if not any(e["door"] == "left" and e["asked"] == name for e in steps()): return f"the person hasn't left {name} to you. Only they can, with /organum-closed:leave {name}"
+    if len(asks.split()) < 8: raise ValueError("say what it asks, what it assumes and what it leaves out")
+    note("certify", name, asks.encode())
+    said = organum("certify", name, "--ai", os.environ.get("DOOR_AI", "Claude"))
+    if "✓" not in said: return "not certified. " + said[-1500:]
+    with (P / "questions" / f"{name}.md").open("a", encoding="utf-8", newline="\n") as f: f.write(f"\nCertified by the AI, which read it so: {asks.strip()}\n")
+    if name not in certified(): return "it doesn't count: only a person certifies this one"
+    return f"{name} is certified by you, and no person did. Waiting: {', '.join(waiting()) or 'none, so the tables they are about are open'}"
+
+
+def leave(words):
+    """What /organum-closed:leave does. Only the person can type it, and it is written down as theirs."""
+    names, still = words.split(), waiting()
+    if not names: return "Give the name of a question, or `all`. Waiting: " + (", ".join(still) or "none")
+    if names == ["all"]: names = still
+    if bad := [n for n in names if n not in still]: return f"✗ not on the list, or certified already: {', '.join(bad)}. Waiting: {', '.join(still) or 'none'}"
+    for n in names:
+        module = P / (home_of(n).replace(".", "/") + ".lean")
+        body = re.search(rf"(?ms)^def {re.escape(n)}\b.*?(?=^(?:def|theorem|/--|end)\b|\Z)", module.read_text(encoding="utf-8"))
+        if body and re.search(r"\b(Formalizes|KeptRules)\b", body[0]): return f"✗ {n} says what the work has to be, so only you can certify it: /organum:certify {n}"
+    for n in names: note("left", n, b"", "person")
+    return f"✓ left to the AI: {', '.join(names) or 'none'}. The answer will say that no person certified {'them' if len(names) > 1 else 'it'}. Tell Claude to go on once you have decided about the others."
+
+
 def draft(module, text):
     """Save a Lean file with definitions and challenges, and compile it. A table that is still hidden is empty while it compiles."""
-    if not re.fullmatch(r"[A-Z]\w{0,30}", module) or module in ("Data", "Answers", "Process", "Trace", "Claims", "Workflow"): raise ValueError("give a module name such as Challenge")
+    if not re.fullmatch(r"[A-Z]\w{0,30}", module) or module in ("Data", "Answers", "Process", "Trace", "Claims", "Workflow", "Task"): raise ValueError("give a module name such as Challenge")
     note("draft", module, text.encode())
     if bad := rules(text): return "refused: " + "; ".join(bad)
     if not re.search(rf"(?m)^namespace\s+Organum\.{NAME}\b", text): return f"refused: everything here belongs in the namespace Organum.{NAME}, which `organum check` asks for"
@@ -450,6 +558,7 @@ def answer(challenge, text):
     note("answer", challenge, text.encode())
     if bad := rules(text): return "refused: " + "; ".join(bad)
     if about_work(challenge): return f"refused: the log is handed in by the software and not by you. Use `finish` with {challenge}"
+    if about_task(challenge) and (no := tree_of(challenge, text)): return "refused: " + no
     if any(".Data." in m and kept_back(m.rsplit(".", 1)[-1]) for m in behind(text)): return "refused: it imports a table that is still hidden"
     shown(*tables_in(behind(text) | behind(f"import {home_of(challenge)}")))
     with tempfile.TemporaryDirectory() as d:
@@ -457,6 +566,7 @@ def answer(challenge, text):
         f.write_text(text, encoding="utf-8")
         said = organum("answer", challenge, str(f), "--ai", os.environ.get("DOOR_AI", "Claude"))
     note("accepted" if "✓ accepted" in said else "refused", challenge, said.encode())
+    if "✓ accepted" in said and about_task(challenge): said += "\nThe tree is in tree.html and tree.md, for the person."
     return said[-3000:]
 
 
@@ -482,6 +592,39 @@ def about_work(challenge):
     return "structure Step where" in "\n".join(json.loads((P / "challenges" / f"{challenge}.json").read_text(encoding="utf-8"))["lean"])
 
 
+def about_task(challenge):
+    """Whether a challenge says what formalizing a whole text means."""
+    return "def Formalizes" in "\n".join(json.loads((P / "challenges" / f"{challenge}.json").read_text(encoding="utf-8"))["lean"])
+
+
+def tree_of(challenge, text):
+    """Why a tree can't be handed in, or None. Its questions have to be those of certified challenges, and its sentences those of saved texts. Makes the page for the person."""
+    from . import tree
+    bare = re.sub(r"(?s)/-.*?-/|--[^\n]*", " ", text)
+    named = re.findall(r"\b(?:tested|derived)\s+(?:\(\s*)?([A-Za-z_][\w.]*)", bare)
+    asks = lambda q: rf"(?<![\w']){re.escape(q)}\.(?:Answered|Holds)\b"
+    if len(named) != len(re.findall(r"\b(?:tested|derived)\b", bare)): return "after `tested` or `derived`, give the name of a question or argument that a certified challenge asks"
+    if re.search(r"\b(?:Question|Argument)\b", bare): return "a question can't be made in the answer: write it with `draft`, and have it certified"
+    lean = {c: "\n".join(json.loads((P / "challenges" / f"{c}.json").read_text(encoding="utf-8"))["lean"]) for c in certified()}
+    for q in dict.fromkeys(q.rsplit(".", 1)[-1] for q in named):
+        if re.search(rf"\b(?:def|abbrev|let|have|theorem|instance)\s+{re.escape(q)}\b", bare): return f"{q} is made anew in the answer"
+        if not any(re.search(asks(q), t) for t in lean.values()): return f"no certified challenge asks {q}.Answered or {q}.Holds"
+    with tempfile.TemporaryDirectory() as d:
+        f = Path(d) / "Page.lean"
+        last = max((m.end() for m in re.finditer(r"(?m)^import .*$", text)), default=0)
+        f.write_text(text[:last] + f"\nnamespace Organum.{NAME}.Answers.Page\n" + text[last:] + f"\n\n#eval IO.println (\"PAGE\\n\" ++ Organum.{NAME}.pageOf (show Organum.{NAME}.Formalizes _ _ _ _ _ _ from answer))\n", encoding="utf-8")
+        subprocess.run(["lake", "build", *sorted(set(re.findall(r"(?m)^\s*import\s+(\S+)", text)))], cwd=P, capture_output=True, stdin=subprocess.DEVNULL, timeout=1200)
+        r = subprocess.run(["lake", "env", "lean", str(f)], cwd=P, capture_output=True, text=True, encoding="utf-8", stdin=subprocess.DEVNULL, timeout=1200)
+    if r.returncode or "PAGE\n" not in r.stdout: return "Lean doesn't take it:\n" + (r.stdout + r.stderr).replace(d, "")[-2500:]
+    lines = tree.read(r.stdout.split("PAGE\n", 1)[1])
+    there = {(x["source"], x["n"], x["words"]) for e in steps() if e["door"] == "sentences" for x in csv.DictReader(io.StringIO((P / "data" / f"{e['asked'].split(':')[0]}.csv").read_text(encoding="utf-8")))}
+    if odd := [f"{x[0]} {x[1]}" for k, x, *_ in lines if k == "place" and tuple(x[:3]) not in there]: return f"these sentences don't stand in any text that `sentences` saved: {', '.join(odd[:10])}"
+    who = {c: "a person" if not json.loads((P / "challenges" / f"{c}.json").read_text(encoding="utf-8")).get("ai") else "the AI" for c in lean}
+    asked = {q.rsplit(".", 1)[-1]: next((c, who[c]) for c, t in lean.items() if re.search(asks(q.rsplit('.', 1)[-1]), t)) for q in named}
+    md, page = tree.show(NAME, lines, [asked[q.rsplit(".", 1)[-1]] for q in named])
+    (P / "tree.md").write_text(md, encoding="utf-8", newline="\n"); (P / "tree.html").write_text(page, encoding="utf-8", newline="\n")
+
+
 def log_table(upto):
     """The first steps as the table that Lean checks."""
     o = io.StringIO(); w = csv.writer(o, lineterminator="\n"); w.writerow(["n", "who", "did", "what", "about", "before", "mark"])
@@ -495,7 +638,7 @@ def work_of(log):
     tries = lambda c, did: sum(s["did"] == did and s["what"] == c for s in log)
     late = once(s["about"] for i, s in enumerate(log) if s["did"] == "opens" and any(e["did"] == "values" and e["what"] == s["what"] for e in log[:i]))
     count = lambda name, did: sum(s["did"] == did and s["about"] == name for s in log)
-    return len(log), [(s, tries(s, "answer"), tries(s, "accepted")) for s in once(s["what"] for s in log if s["did"] == "certified")], late, \
+    return len(log), [(s, tries(s, "answer"), tries(s, "accepted")) for s in once(s["what"] for s in log if s["did"] == "certified")], late, once(s["what"] for s in log if s["did"] == "certified" and s["who"] == "AI"), \
         [(s, count(s, "program"), count(s, "real run"), count(s, "finished")) for s in once(s["about"] for s in log if s["did"] == "program")], [s["what"] for s in log if s["did"] == "cannot"], log[-1]["mark"]
 
 
@@ -512,9 +655,9 @@ def finish(challenge="HowIWorked"):
                    "--about", "one step of the work, written down by the software", "--unseen",
                    *[x for k in ("who", "did", "what", "about", "before", "mark") for x in ("--type", f"{k}=String")])
     if f"✓ {name} is a record" not in said: return "the log couldn't be entered: " + said[-1500:]
-    count, questions, late, made, stopped, last = work_of(list(csv.DictReader(io.StringIO(log_table(upto)))))
+    count, questions, late, by_ai, made, stopped, last = work_of(list(csv.DictReader(io.StringIO(log_table(upto)))))
     q = lambda s: json.dumps(s, ensure_ascii=False)
-    work = f"⟨{count}, [{', '.join(f'({q(c)}, {a}, {b})' for c, a, b in questions)}], [{', '.join(map(q, late))}], [{', '.join(f'({q(c)}, {a}, {b}, {d})' for c, a, b, d in made)}], [{', '.join(map(q, stopped))}], {q(last)}⟩"
+    work = f"⟨{count}, [{', '.join(f'({q(c)}, {a}, {b})' for c, a, b in questions)}], [{', '.join(map(q, late))}], [{', '.join(map(q, by_ai))}], [{', '.join(f'({q(c)}, {a}, {b}, {d})' for c, a, b, d in made)}], [{', '.join(map(q, stopped))}], {q(last)}⟩"
     text = f"""import {NAME}.Data.{name[0].upper() + name[1:]}
 import {home_of(challenge)}
 
@@ -528,15 +671,16 @@ theorem answer : {challenge} ({name}.value.map fun r => ⟨r.n, r.who, r.did, r.
     ok = "✓ accepted" in said
     note("accepted" if ok else "refused", challenge, said.encode())
     return (f"Lean accepts it: {challenge} holds for the log up to step {upto}.\n" if ok else f"Lean refuses it: the log up to step {upto} breaks a rule of {challenge}, or this check failed.\n{said[-1500:]}\n") + \
-        "".join(f"- {c}: {a} tries, {b} accepted\n" for c, a, b in questions) + (f"Certified after values of its own table were shown: {', '.join(late)}\n" if late else "") + \
+        "".join(f"- {c}: {a} tries, {b} accepted\n" for c, a, b in questions) + (f"Certified after values of its own table were shown: {', '.join(late)}\n" if late else "") + (f"Certified by the AI, because the person left them to it: {', '.join(by_ai)}\n" if by_ai else "") + \
         "".join(f"- program {c}: {a} versions, {b} real runs, {d} finished\n" for c, a, b, d in made) + "".join(f"- can't be done: {s}\n" for s in stopped) + \
         "It rests on this software having written down every step. Someone with access to this computer could rewrite the whole log. What you do from now on isn't in it: use `finish` again."
 
 
 def set_up():
-    """The rules about the work, in Lean, in a project that doesn't have them yet."""
-    f = P / NAME / "Workflow.lean"
-    if f.parent.exists() and not f.exists(): f.write_text((Path(__file__).parent / "Workflow.lean").read_text(encoding="utf-8").replace("PROJECT", NAME), encoding="utf-8", newline="\n")
+    """The rules about the work, and what it means to formalize a whole text, in Lean, in a project that doesn't have them yet."""
+    for m in ("Workflow", "Task"):
+        f = P / NAME / f"{m}.lean"
+        if f.parent.exists() and not f.exists(): f.write_text((Path(__file__).parent / f"{m}.lean").read_text(encoding="utf-8").replace("PROJECT", NAME), encoding="utf-8", newline="\n")
 
 
 def notes(text):
@@ -553,6 +697,8 @@ DOORS = {"search": (search, {"words": "string"}), "open": (open_, {"address": "s
          "draft": (draft, {"module": "string", "text": "string"}), "answer": (answer, {"challenge": "string", "text": "string"}), "finish": (finish, {"challenge": "string"}),
          "program": (program, {"name": "string", "about": "string", "text": "string", "takes": "array", "gives": "string", "cases": "list"}),
          "fetch": (fetch, {"addresses": "array", "file": "string", "column": "string"}), "sample": (sample, {"file": "string", "form": "boolean"}),
+         "sentences": (sentences, {"file": "string", "name": "string", "source": "string", "first": "string", "last": "string"}),
+         "method": (method, {"name": "string", "sentence": "string", "granted": "string", "wanted": "array", "unwanted": "array"}), "ready": (ready, {"questions": "array"}), "certify": (certify, {"name": "string", "asks": "string"}),
          "cannot": (cannot, {"why": "string", "tried": "string"}), "notes": (notes, {"text": "string"})}
 
 
@@ -569,7 +715,7 @@ def serve():
         if q == "initialize": r = {"protocolVersion": m["params"]["protocolVersion"], "capabilities": {"tools": {}}, "serverInfo": {"name": "door", "version": "0.1"}}
         elif q == "tools/list":
             r = {"tools": [{"name": n, "description": f.__doc__.strip(), "inputSchema": {"type": "object", "properties": {k: {"type": "array" if t == "list" else t, **({"items": {"type": "object" if t == "list" else "string"}} if t in ("array", "list") else {})} for k, t in a.items()},
-                 "required": [k for k in a if k not in ("start", "from_row", "to_row", "id") and n not in ("run", "finish", "fetch") and (n, k) not in (("sample", "form"), ("cannot", "tried"))]}} for n, (f, a) in doors().items()]}
+                 "required": [k for k in a if k not in ("start", "from_row", "to_row", "id", "first", "last") and n not in ("run", "finish", "fetch") and (n, k) not in (("sample", "form"), ("cannot", "tried"))]}} for n, (f, a) in doors().items()]}
         elif q == "tools/call":
             n, a = m["params"]["name"], m["params"].get("arguments") or {}
             CALL = call_of(n, a)
@@ -654,6 +800,9 @@ def hook(event):
     from .claude_code import project
     if not (p := project(event["cwd"])): return {"systemMessage": "organum-closed: this isn't an Organum project, and every tool is switched off here"} if kind == "SessionStart" else {}
     at(p.root)
+    if kind == "UserPromptExpansion":
+        if event.get("command_name") != "organum-closed:leave": return {}
+        return {"decision": "block", "reason": leave(event.get("command_args", "")), "hookSpecificOutput": {"hookEventName": kind, "suppressOriginalPrompt": True}}
     if kind == "SessionStart":
         mark = P / ".organum" / "closed"
         mark.parent.mkdir(exist_ok=True); mark.write_text(event["session_id"], encoding="utf-8")

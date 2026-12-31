@@ -731,7 +731,7 @@ with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as d:
         return out.returncode, "\n".join(json.loads(l)["result"]["content"][0]["text"] for l in out.stdout.splitlines()) + out.stderr
     def certify(P, *names):
         for n in names:
-            for args in (n, f"{n} yes"):
+            for args in (n, f"{n} next", f"{n} yes"):
                 out = subprocess.run([sys.executable, "-c", "from organum.claude_code import main; main()", "--connector", "1"], capture_output=True, text=True, encoding="utf-8",
                                      input=json.dumps({"hook_event_name": "UserPromptExpansion", "session_id": "c", "cwd": str(P), "command_name": "organum:certify", "command_args": args}))
             expect(f"{n} is certified in {P.name}", (out.returncode, out.stdout), 0, "certified by tester")
@@ -752,7 +752,7 @@ def Stricter (log : List Step) (work : Work) : Prop := KeptRules "Stricter" log 
 """
     expect("the rules come with the project", doors(P, enter, ask(P, "Total", stricter), ("finish", {})), 0, "Lean accepts the text", "no person has certified HowIWorked yet")
     certify(P, "HowIWorked", "Total", "Stricter")
-    typed_in = ("answer", {"challenge": "HowIWorked", "text": "import Good.Workflow\n\ntheorem answer : HowIWorked [] ⟨0, [], [], [], [], \"\"⟩ := by unfold HowIWorked; decide +kernel\n"})
+    typed_in = ("answer", {"challenge": "HowIWorked", "text": "import Good.Workflow\n\ntheorem answer : HowIWorked [] ⟨0, [], [], [], [], [], \"\"⟩ := by unfold HowIWorked; decide +kernel\n"})
     expect("a session that kept the rules", doors(P, look, reply(P, "Total", 9), reply(P, "Total", 83), ("finish", {})), 0, "Marshwood", "✗ refused", "✓ accepted", "HowIWorked holds for the log up to step", "Total: 2 tries, 1 accepted")
     expect("the AI can't hand in a log", doors(P, typed_in), 0, "refused: the log is handed in by the software")
     expect("nor say who it is", doors(P, ("read", {"file": "notes.md", "who": "person"})), 0, "read takes file, start, and not who")
@@ -813,6 +813,110 @@ def Stricter (log : List Step) (work : Work) : Prop := KeptRules "Stricter" log 
     out = subprocess.run([sys.executable, "-c", look_up, str(P)], capture_output=True, text=True, encoding="utf-8")
     expect("a paper is searched, a table opened without its values, a page read", (out.returncode, out.stdout + out.stderr), 0, "None Frogs", "a table, saved as", "Frogs sing.", never=("Marshwood",))
     expect("only https addresses are fetched", doors(P, ("fetch", {"addresses": ["file:///etc/passwd"]})), 0, "each beginning with https://")
+
+    # a whole text: its sentences, a first challenge, a list of questions that are certified or left, conclusions, and the tree
+    P = closed_project("Whole")
+    (P / "data/originals" / f"{'d' * 16}.html").write_text("<html><body><p>Menu</p><h1>Frogs in ponds</h1>\n<p>Three ponds held 83 frogs in all. They need water to live [1].</p>\n<p>The counts are high because the ponds are kept clean.</p><p>We thank Ann.</p>\n<p>References</p></body></html>", encoding="utf-8")
+    (P / "data/originals" / f"{'e' * 16}.txt").write_text("Frogs were kept dry, e.g. in a box.\nWithout water, all 12 frogs died within a day.\n", encoding="utf-8")
+    first = """import Organum.Core
+import Whole.Task
+import Whole.Data.Entry
+
+/-! The first challenge. -/
+
+namespace Organum.Whole
+
+/-- the whole text is formalized: each of its sentences has a place, cited papers are followed one step, and it is said what is lost if the ponds aren't what keeps the counts high. -/
+def WholeText (tree : List Place) (assumptions : List Assumption) (whatIf : List (Doubt × List Ref)) : Prop :=
+  Formalizes (entry.value.map fun r => ⟨r.source, r.n, r.words⟩) 1 ["no immigration"] tree assumptions whatIf
+
+end Organum.Whole
+"""
+    questions = """import Organum.Core
+import Whole.Task
+import Whole.Data.Visits
+
+/-! The questions. -/
+
+namespace Organum.Whole
+
+/-- how many frogs a table holds in all. -/
+def inAll : Question where
+  Table := List VisitsRow
+  Reply := Nat
+  asks t r := r = (t.map (·.frogs)).sum
+  right := [([⟨"a", 1⟩, ⟨"b", 2⟩], (3 : Nat)), ([], (0 : Nat))]
+  wrong := [([⟨"a", 1⟩, ⟨"b", 2⟩], (2 : Nat)), ([⟨"a", 4⟩], (1 : Nat))]
+  ifTrue := ([⟨"a", 40⟩, ⟨"b", 43⟩, ⟨"c", 0⟩], (83 : Nat))
+  ifFalse := ([⟨"a", 4⟩, ⟨"b", 3⟩, ⟨"c", 0⟩], (7 : Nat))
+  real := visits.value
+
+/-- `answer` is the number of frogs in all recorded ponds together. -/
+def InAll (answer : Nat) : Prop := inAll.Answered answer
+
+/-- counts are high if frogs came (`w.1`) or if clean ponds kept them (`w.2`). -/
+def clean : Argument where
+  World := Bool × Bool
+  found w := w.1 || w.2
+  assumed w := w.1 = false
+  so w := w.2 = true
+  otherwise w := w.1 = true
+  needed := true
+
+/-- the conclusion that clean ponds are the cause follows, if no frogs came from elsewhere. -/
+def Clean : Prop := clean.Holds
+
+end Organum.Whole
+"""
+    whole_tree = """import Whole.First
+import Whole.Ask
+import Whole.Data.Dry
+import Whole.Answers.{A}
+import Whole.Answers.{B}
+
+def words : List Sentence := entry.value.map fun r => ⟨r.source, r.n, r.words⟩
+def tree : List Place := [
+  { sentence := nth words 1, depth := 0, ending := .noClaim "a title" },
+  { sentence := nth words 2, depth := 0, ending := .tested inAll (83 : Nat), says := "83 frogs in 3 ponds" },
+  { sentence := nth words 3, depth := 0, ending := .follows, needs := [("ref 1", 2)], rank := 1 },
+  { sentence := nth words 4, depth := 0, ending := .derived clean, says := "clean ponds are the cause, if no frogs came", needs := [("text", 2)], assumes := ["no immigration"], rank := 1 },
+  { sentence := nth words 5, depth := 0, ending := .noClaim "thanks" },
+  { sentence := nth (dry.value.map fun r => ⟨r.source, r.n, r.words⟩) 2, depth := 1, ending := .printed "no table is given" }]
+
+theorem answer : WholeText tree [⟨"no immigration", "No frogs came from other ponds."⟩] [(.assumption "no immigration", [("text", 4)]), (.sentence ("text", 2), [("text", 2), ("text", 4)])] := by
+  refine ⟨by decide +kernel, ?_⟩; unfold tree
+  repeat (first | exact trivial | refine ⟨trivial, ?_⟩ | refine ⟨Answers.{A}.answer, ?_⟩ | refine ⟨Answers.{B}.answer, ?_⟩)
+"""
+    def leave(P, words):
+        out = subprocess.run([sys.executable, "-c", "from organum.claude_code import main; main()", "--connector", "2"], capture_output=True, text=True, encoding="utf-8",
+                             input=json.dumps({"hook_event_name": "UserPromptExpansion", "session_id": "c", "cwd": str(P), "command_name": "organum-closed:leave", "command_args": words}))
+        return out.returncode, out.stdout + out.stderr
+    def shown_in_parts(P, args):
+        out = subprocess.run([sys.executable, "-c", "from organum.claude_code import main; main()", "--connector", "1"], capture_output=True, text=True, encoding="utf-8",
+                             input=json.dumps({"hook_event_name": "UserPromptExpansion", "session_id": "c", "cwd": str(P), "command_name": "organum:certify", "command_args": args}))
+        return out.returncode, out.stdout + out.stderr
+    def method(name): return "method", {"name": name, "sentence": "a sentence", "granted": "every pond counts", "wanted": ["the number", "a small number", "zero"], "unwanted": ["the mean", "two ponds only", "another year", "newts too", "a guess"]}
+    cut_ = lambda f, name, **k: ("sentences", {"file": f, "name": name, "source": {"entry": "text"}.get(name, "ref 1"), **k})
+    expect("the software cuts a text into sentences", doors(P, cut_(f"{'d' * 16}.html", "entry", first="Frogs in ponds", last="We thank Ann."), ("draft", {"module": "First", "text": first})), 0, "5 sentences", "3. They need water to live [1].", "Lean accepts", never=("Menu",))
+    expect("a long challenge is shown in parts", shown_in_parts(P, "WholeText"), 0, "PART 1 OF 2", "WholeText next", never=("WholeText yes",))
+    expect("and isn't certified before the last one", shown_in_parts(P, "WholeText yes"), 0, "PART 2 OF 2", "WholeText yes", never=("certified by",))
+    expect("but then it is", shown_in_parts(P, "WholeText yes"), 0, "certified by tester"); certify(P, "HowIWorked")
+    expect("a list needs the method for each question", doors(P, cut_(f"{'e' * 16}.txt", "dry"), enter, ("draft", {"module": "Ask", "text": questions}), ("ready", {"questions": ["InAll", "Clean"]})), 0, "2 sentences", "use `method` for each question first: InAll, Clean")
+    expect("no value opens while the list waits", doors(P, method("InAll"), method("Clean"), ("ready", {"questions": ["InAll", "Clean"]}), look), 0, "2 questions are listed", "hidden", never=("Marshwood",))
+    expect("the first challenge can't be left", leave(P, "WholeText"), 0, "not on the list")
+    asks_ = lambda name: ("certify", {"name": name, "asks": "it asks what the sentence says and leaves nothing out at all"})
+    expect("the AI can't certify what wasn't left to it", doors(P, asks_("Clean")), 0, "hasn't left Clean to you")
+    certify(P, "InAll"); expect("one question is certified, the other is waiting", doors(P, look), 0, "hidden", never=("Marshwood",))
+    expect("the person leaves one", leave(P, "all"), 0, "left to the AI: Clean")
+    expect("then the AI certifies it, and the values open", doors(P, asks_("Clean"), look, ("answer", {"challenge": "InAll", "text": "import Whole.Ask\n\ntheorem answer : InAll 83 := by\n  unfold InAll Question.Answered Question.tried inAll; decide +kernel\n"}),
+        ("answer", {"challenge": "Clean", "text": "import Whole.Ask\n\ntheorem answer : Clean := by\n  refine ⟨?_, ?_, ⟨(false, true), by simp [clean]⟩, ⟨(true, false), by simp [clean]⟩⟩ <;> (intro w; rcases w with ⟨a, b⟩; revert a b; simp [clean])\n"})), 0, "certified by you, and no person did", "Marshwood", "accepted: InAll 83", "accepted: Clean")
+    for c, k in (("InAll", "{A}"), ("Clean", "{B}")): whole_tree = whole_tree.replace(k, next(f.stem for f in (P / "Whole/Answers").glob("Try*.lean") if f"An answer to {c}" in f.read_text(encoding="utf-8")))
+    hand = lambda *change: ("answer", {"challenge": "WholeText", "text": whole_tree.replace(*change) if change else whole_tree})
+    expect("a wrong tree is refused", doors(P, hand('"no immigration", [("text", 4)]', '"no immigration", []'), hand("def tree", "def other : Question := inAll\ndef tree"), hand("nth words 5", '⟨"text", 5, "We thank Bob."⟩')), 0, "is false", "a question can't be made in the answer", never=("✓ accepted",))
+    expect("the right one is kept", doors(P, hand(), ("finish", {})), 0, "✓ accepted", "tree.html", "HowIWorked holds", "left them to it: Clean")
+    expect("and shown with who certified what", (0, (P / "tree.md").read_text(encoding="utf-8")), 0, "certified by the AI", "Without water, all 12 frogs died", "2 of 6 sentences lose their support: text 2, text 4")
+    from organum import tree
+    expect("abbreviations don't end a sentence", (0, "|".join(tree.cut("In E. coli, e.g. strain K12, it grew. We saw 3.5 turns [2]. Why? See Fig. 2.\nA heading\nThe next\nline goes on."))), 0, "In E. coli, e.g. strain K12, it grew.|We saw 3.5 turns [2].|Why?|See Fig. 2.|A heading|The next line goes on.")
 
     P = closed_project("Older")
     (P / "trace").mkdir(); first = {"n": 1, "door": "read", "asked": "notes.md", "got": "", "at": "", "before": "start"}
