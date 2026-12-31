@@ -66,6 +66,7 @@ def files_of(root, inputs):
         if f.suffix == ".csv" and f.read_bytes()[:20].startswith(b"file,address,sha256"):
             for r in csv.DictReader(io.StringIO(f.read_text(encoding="utf-8"))):
                 g = root / r["file"]
+                if re.fullmatch(r"files/[0-9a-f]{16}[\w.]*", r["file"]) and not g.exists(): raise ValueError(f"{r['file']} isn't on this computer any more. `fetch` the same addresses again: if they still give the same files, the list keeps its name")
                 if not re.fullmatch(r"files/[0-9a-f]{16}[\w.]*", r["file"]) or sha(g.read_bytes()) != r["sha256"]: raise ValueError(f"{r['file']} isn't what was fetched")
                 out[r["file"]] = g
     return out

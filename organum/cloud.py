@@ -8,7 +8,7 @@ from pathlib import Path
 from . import closed
 
 PAGES = "to-certify"
-BIG = 20_000_000      # a larger file isn't kept on GitHub; the trace holds its fingerprint
+BIG = 20_000_000      # a larger file isn't kept on GitHub, nor is what `fetch` brought (files/), which can be many gigabytes. Their fingerprints are kept, so they can be fetched again
 SAID = re.compile(r"\s*(?:(yes)\s+(\w+)\s+(\d{6})|(leave)\s+(\w[\w ,]*))\s*[.]?\s*", re.I)
 
 
@@ -67,7 +67,7 @@ def keep():
     """Commit and push all of the project, except very large files. Gives what went wrong, or None."""
     info = Path(git("rev-parse", "--absolute-git-dir").stdout.strip()) / "info" / "exclude"
     big = [f"/{f.relative_to(closed.P).as_posix()}" for f in (closed.P / "data").rglob("*") if f.is_file() and f.stat().st_size > BIG]
-    info.parent.mkdir(exist_ok=True); info.write_text("\n".join(big) + "\n", encoding="utf-8")
+    info.parent.mkdir(exist_ok=True); info.write_text("\n".join(["/files/", *big]) + "\n", encoding="utf-8")
     git("add", "-A")
     if git("diff", "--cached", "--quiet").returncode: git("commit", "-q", "-m", "What was done so far, saved by organum")
     if not git("remote").stdout.strip(): return "there is no GitHub repository to save to"
