@@ -12,7 +12,7 @@ import contextlib, io, json, os, re, sys, time
 from pathlib import Path
 
 SPEAKS = (1, 2)       # the versions of what the connector sends that this tool understands; raise it there too when it changes
-LONGEST = 9000      # characters: Claude Code may cut a longer message, and a person must see all they certify
+LONGEST = 9000      # characters: Claude Code may cut a longer message, and a person must see all they certify. A longer one is shown in parts
 LATE = 3600         # seconds after which a challenge is shown again before it is certified
 
 BEFORE = r"(?:^|[\s;&|(/\\\"'`])"
@@ -44,26 +44,36 @@ def note(p, **new):
     write(notes(p), json.dumps({**noted(p), **new}, ensure_ascii=False) + "\n")
 
 
-def confirmed(p, event, command, name, text, yes):
-    """Whether the person typed `yes` to exactly this, shown to them here a moment ago. If not, it is noted as shown now."""
+def confirmed(p, event, command, name, text, word):
+    """Whether the person typed `yes` to exactly this, all of it shown to them here a moment ago. If not, what to show them now, as text: a long one comes in parts, and `next` asks for the next part."""
     before = noted(p).get("shown", {})
     what = {"session": event.get("session_id"), "command": command, "name": name, "text": text}
-    if yes and {k: before.get(k) for k in what} == what and time.time() - before.get("when", 0) < LATE:
+    same = {k: before.get(k) for k in what} == what and time.time() - before.get("when", 0) < LATE
+    parts = [""]
+    for l in text.splitlines(keepends=True):
+        for piece in (l[i:i + LONGEST] for i in range(0, len(l), LONGEST)):
+            if len(parts[-1]) + len(piece) > LONGEST: parts.append("")
+            parts[-1] += piece
+    seen = before.get("parts", 1) if same else 0
+    if word == "yes" and seen == len(parts):
         note(p, shown={})
-        return True
-    note(p, shown={**what, "when": time.time()})
-    return False
+        return True, "", True
+    now = min(seen + 1, len(parts)) if word else 1
+    note(p, shown={**what, "when": time.time(), "parts": max(now, seen)})
+    head = "" if not word or same else CHANGED.format({"certify": "certified", "record": "entered"}[command])
+    if len(parts) > 1: head += f"PART {now} OF {len(parts)}\n"
+    return False, head + parts[now - 1] + (f"\n\nTo read on, type:\n  /organum:{command} {name} next\n" if now < len(parts) else ""), now == len(parts)
 
 
 def typed(event, command):
-    """The name the person typed after a command, whether `yes` follows it, and the project."""
+    """The name the person typed after a command, `yes` or `next` if it follows, and the project."""
     from .project import Problem
     words = event.get("command_args", "").split()
-    if not words or len(words) > 2 or (len(words) == 2 and words[1].lower() != "yes"): raise Problem(f"give one name: /organum:{command} NAME")
+    if not words or len(words) > 2 or (len(words) == 2 and words[1].lower() not in ("yes", "next")): raise Problem(f"give one name: /organum:{command} NAME")
     p = project(event["cwd"])
     if not p: raise Problem("no organum.toml here. Open the project's folder in Claude Code")
     if not p.submitter: raise Problem("organum.toml: say who you are, with `submitter`")
-    return words[0], len(words) == 2, p
+    return words[0], words[1].lower() if len(words) == 2 else "", p
 
 
 CHANGED = "This is not what you were last shown here, so nothing was {0}. Read it as it is now.\n"
@@ -74,15 +84,16 @@ def certify(event):
     from . import challenges as chal
     from .cli import to_certify
     from .project import Problem
-    name, yes, p = typed(event, "certify")
+    name, word, p = typed(event, "certify")
     index, ch, ids, helped = to_certify(p, name)
     text = chal.question(p, index, ch, helped)
     name = chal.brief(ch["name"]).removeprefix(p.name + ".")
-    if len(text) > LONGEST: raise Problem(f"{name} is too long to show here in full. Certify it in a terminal of your own: organum certify {name}")
-    if confirmed(p, event, "certify", name, text, yes):
+    done, show, last = confirmed(p, event, "certify", name, text, word)
+    if done:
         c, f = chal.keep(p, index, ch, ids, helped=helped, through="Claude Code")
         return f"✓ {name}: {chal.certifier(c)}\n  kept in {f.relative_to(p.root).as_posix()}; commit it with the challenge"
-    return (f"{CHANGED.format('certified') if yes else ''}{text}\nDoes the Lean ask for exactly what the words say? If so, type:\n  /organum:certify {name} yes\n"
+    if not last: return show + "Nothing is certified yet."
+    return (f"{show}\nDoes the Lean ask for exactly what the words say? If so, type:\n  /organum:certify {name} yes\n"
             "If not, tell Claude what is wrong with it. Nothing is certified yet.")
 
 
@@ -91,18 +102,19 @@ def enter(event):
     from . import checkup, entering as ent, records as rec
     from .cli import entered, reentered
     from .project import Problem
-    name, yes, p = typed(event, "record")
+    name, word, p = typed(event, "record")
     r = next((r for r in p.records if r.get("name") == name), None)           # a record that changed since somebody looked
     if r and (not r.get("looked_by") or r["looked_at"] == rec.looked_hash(p, r)): raise Problem(f"{name} is a record already, and nothing about it waits for you")
     new = r is None
     if new: r = ent.draft(p, name)
     text = ent.preview(p, checkup.do(p, r))
-    if len(text) > LONGEST: raise Problem(f"{name} is too long to show here in full. Enter it in a terminal of your own: organum record {name}")
-    if checkup.trouble(r): return f"{text}\n\nNothing is entered yet."
-    if confirmed(p, event, "record", name, text + rec.looked_hash(p, r), yes):
+    if checkup.trouble(r): return f"{text[:LONGEST]}\n\nNothing is entered yet."
+    done, show, last = confirmed(p, event, "record", name, f"{text}\n\nThe data's fingerprint: {rec.looked_hash(p, r)}", word)
+    if done:
         with contextlib.redirect_stdout(io.StringIO()): (entered if new else reentered)(p, ent.seen(p, r, p.who))
         return f"✓ {name} is a record"
-    return (f"{CHANGED.format('entered') if yes else ''}{text}\n\n" + (f"An AI read this, and it can be wrong. Compare it with {r['originals'][0]}.\n" if r.get("read_by") else "") +
+    if not last: return show + "Nothing is entered yet."
+    return (f"{show}\n\n" + (f"An AI read this, and it can be wrong. Compare it with {r['originals'][0]}.\n" if r.get("read_by") else "") +
             f"Is this right? If so, type:\n  /organum:record {name} yes\nIf not, tell Claude what to change. Nothing is entered yet.")
 
 

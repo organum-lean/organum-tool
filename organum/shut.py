@@ -49,7 +49,7 @@ def go(code, args, files, seconds):
 
 def crash(code, err):
     """What may be told of a crash on real data: the line and the kind of error. A message can hold a value, so it is left out."""
-    if code == "time": return "it took too long"
+    if code == "time": return "it took more than 25 minutes. Fetch the files in several smaller lists, run it on each, and let another program put the results together"
     kind = re.findall(r"(?m)^(\w+)(?::|$)", err)
     line = re.findall(r'File "/work/program\.py", line (\d+)', err)
     kind = kind[-1] if kind and isinstance(getattr(builtins, kind[-1], None), type) else "an error of its own"
