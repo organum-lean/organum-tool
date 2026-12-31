@@ -7,7 +7,7 @@ each entry carries the fingerprint of the one before. Rows of a table stay hidde
   organum-mcp --closed FOLDER log N   prints its first N steps as the table that `finish` enters and Lean checks (Workflow.lean)
 
 What this can't keep out: what a model remembers, and a person who switches the plugin off. Then Claude Code's own log says so."""
-import csv, datetime, hashlib, io, json, os, re, shutil, subprocess, sys, tempfile, urllib.parse, urllib.request
+import csv, datetime, hashlib, io, json, os, re, shutil, subprocess, sys, tempfile, tomllib, urllib.parse, urllib.request
 from collections import Counter
 from importlib.metadata import version
 from pathlib import Path
@@ -21,7 +21,9 @@ VIEW = "mcp__plugin_organum_view__show_answer"      # shows a finished answer to
 def at(folder):
     global P, NAME, T, KEEP
     P = Path(folder).resolve()
-    NAME, T, KEEP = P.name, P / "trace" / "trace.jsonl", P / "data" / "originals"
+    try: NAME = tomllib.loads((P / "organum.toml").read_text(encoding="utf-8"))["name"]      # the folder can have another name, such as that of a repository
+    except (OSError, KeyError, ValueError): NAME = P.name
+    T, KEEP = P / "trace" / "trace.jsonl", P / "data" / "originals"
 
 
 PYTHON = "python" if os.name == "nt" else "python3"
