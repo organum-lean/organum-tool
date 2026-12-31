@@ -1062,6 +1062,7 @@ It can also hand in a result that answers no challenge (`prove`), such as a step
 
 **Several AIs can work in one project,** each with an `organum-mcp` of its own or all with the same. Two that hand in something at the same time wait for each other, so a reply can take minutes: give your app a
 long limit. In OpenAI's Agents SDK for Python that is `client_session_timeout_seconds=300`, since its own limit is 5 seconds.
+Each takes about ten seconds, one after another. If dozens hand in at once, give each group of them a project of its own.
 Each reply says how to build on what was kept, for example ``to build on it: `import Ponds.Answers.North`, then `Answers.North.answer` ``.
 
 **Only you can** say that a challenge asks for what you mean, say that you looked at the data, take in somebody else's work, sign, and publish. The connection has no tool for these. The AI tells you
