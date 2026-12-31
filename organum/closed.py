@@ -654,6 +654,36 @@ def about_task(challenge):
     return "def Formalizes" in "\n".join(json.loads((P / "challenges" / f"{challenge}.json").read_text(encoding="utf-8"))["lean"])
 
 
+# Lean itself says which questions the certified challenges ask, and which one each place of the tree names, by their whole names and in the tree's order.
+ASKED = """
+open Lean Meta in
+partial def questionsIn (e : Expr) : MetaM (List Name) := do
+  let found ← IO.mkRef ([] : List Name)
+  Meta.forEachExpr e fun x => do
+    if x.isAppOf `Organum.PROJECT.Question.Answered || x.isAppOf `Organum.PROJECT.Argument.Holds then
+      if let some (Expr.const q _) := x.getAppArgs[0]? then found.modify (q :: ·)
+  return (← found.get).eraseDups
+open Lean Meta in
+partial def placesOf (tree : Expr) : MetaM Unit := do
+  let t ← whnf tree
+  if t.isAppOfArity ``List.cons 3 then
+    let e ← whnf (mkApp (mkConst `Organum.PROJECT.Place.ending) (t.getArg! 1))
+    if e.isAppOf `Organum.PROJECT.Ending.tested || e.isAppOf `Organum.PROJECT.Ending.derived then
+      IO.println s!"USES {match e.getAppArgs[0]? with | some (Expr.const q _) => q | _ => `unnamed}"
+    placesOf (t.getArg! 2)
+  else if !t.isAppOf ``List.nil then throwError "the tree has to be a list that can be read through"
+open Lean Meta Elab Term in
+#eval show TermElabM Unit from do
+  for c in ([CHALLENGES] : List Name) do
+    if let some v := ((← getEnv).find? c).bind (·.value?) then for q in ← questionsIn v do IO.println s!"ASKS {q} {c.getString!}"
+  let e ← elabTerm (← `(show Organum.PROJECT.Formalizes _ _ _ _ _ _ from answerWAY)) none
+  synthesizeSyntheticMVarsNoPostponing
+  let t ← whnfR (← instantiateMVars (← inferType e))
+  if !t.isAppOfArity `Organum.PROJECT.Formalizes 6 then throwError "no tree can be read from this answer"
+  placesOf (t.getArg! 3)
+"""
+
+
 def tree_of(challenge, text):
     """Why a tree can't be handed in, or None. Its questions have to be those of certified challenges, and its sentences those of saved texts. Makes the page for the person."""
     from . import tree
@@ -661,29 +691,25 @@ def tree_of(challenge, text):
     for m in sorted(behind(text)):
         if re.fullmatch(rf"{NAME}\.(?:Task|Workflow|(?:Data|Answers)\..*)", m) or not (f := P / (m.replace(".", "/") + ".lean")).exists(): continue
         if line := places_in(f.read_text(encoding="utf-8")): return f"the tree has to stand in the answer itself, and {m} holds a part of it: `{line}`. Copy it into the answer"
-    named = re.findall(r"\b(?:tested|derived)\s+(?:\(\s*)?([A-Za-z_][\w.]*)", bare)
-    asks = lambda q: rf"(?<![\w']){re.escape(q)}\.(?:Answered|Holds)\b"
-    if len(named) != len(re.findall(r"\b(?:tested|derived)\b", bare)): return "after `tested` or `derived`, give the name of a question or argument that a certified challenge asks"
     if re.search(r"\b(?:Question|Argument)\b", bare): return "a question can't be made in the answer: write it with `draft`, and have it certified"
-    lean = {c: "\n".join(json.loads((P / "challenges" / f"{c}.json").read_text(encoding="utf-8"))["lean"]) for c in certified()}
-    for q in dict.fromkeys(q.rsplit(".", 1)[-1] for q in named):
-        if re.search(rf"\b(?:def|abbrev|let|have|theorem|instance)\s+{re.escape(q)}\b", bare): return f"{q} is made anew in the answer"
-        if not any(re.search(asks(q), t) for t in lean.values()): return f"no certified challenge asks {q}.Answered or {q}.Holds"
+    who = {c: "a person" if not json.loads((P / "challenges" / f"{c}.json").read_text(encoding="utf-8")).get("ai") else "the AI" for c in certified()}
     if (way := way_to(P, challenge, home_of(challenge))[0]) is None: return f"no tree can be read from {challenge}: `Formalizes` has to be joined to the rest with `∧` alone. Write it anew with `draft`, and ask the person to certify it"
     with tempfile.TemporaryDirectory() as d:
         f = Path(d) / "Page.lean"
         last = max((m.end() for m in re.finditer(r"(?m)^import .*$", text)), default=0)
-        f.write_text(text[:last] + f"\nnamespace Organum.{NAME}.Answers.Page\n" + text[last:] + f"\n\n#eval IO.println (\"PAGE\\n\" ++ Organum.{NAME}.pageOf (show Organum.{NAME}.Formalizes _ _ _ _ _ _ from answer{way}))\n", encoding="utf-8")
+        f.write_text(text[:last] + f"\nimport Lean\nnamespace Organum.{NAME}.Answers.Page\n" + text[last:] + f"\n\n#eval IO.println (\"PAGE\\n\" ++ Organum.{NAME}.pageOf (show Organum.{NAME}.Formalizes _ _ _ _ _ _ from answer{way}))\n"
+                     + ASKED.replace("PROJECT", NAME).replace("WAY", way).replace("CHALLENGES", ", ".join(f"`Organum.{NAME}.{c}" for c in who)), encoding="utf-8")
         subprocess.run(["lake", "build", *sorted(set(re.findall(r"(?m)^\s*import\s+(\S+)", text)))], cwd=P, capture_output=True, stdin=subprocess.DEVNULL, timeout=1200)
         r = subprocess.run(["lake", "env", "lean", str(f)], cwd=P, capture_output=True, text=True, encoding="utf-8", stdin=subprocess.DEVNULL, timeout=1200)
     if r.returncode or "PAGE\n" not in r.stdout: return "Lean doesn't take it:\n" + (r.stdout + r.stderr).replace(d, "")[-2500:]
-    lines = tree.read(r.stdout.split("PAGE\n", 1)[1])
-    if sum(k == "place" and x[4] in ("tested", "derived") for k, x, *_ in lines) != len(named): return "write each place of the tree once, in the answer itself"
+    lines, found = tree.read(r.stdout.split("PAGE\n", 1)[1]), re.findall(r"(?m)^(ASKS|USES) (\S+)(?: (\S+))?$", r.stdout)
+    by = {q: c for k, q, c in reversed(found) if k == "ASKS"}      # each question by its whole name, with the challenge that asks it
+    used = [q for k, q, _ in found if k == "USES"]
+    if odd := [q for q in dict.fromkeys(used) if q not in by]: return "no certified challenge asks this question or argument: " + ", ".join("one that has no name of its own" if q == "unnamed" else q.removeprefix(f"Organum.{NAME}.") for q in odd)
+    if sum(k == "place" and x[4] in ("tested", "derived") for k, x, *_ in lines) != len(used): return "the places of the tree couldn't be read"
     there = {(x["source"], x["n"], x["words"]) for e in steps() if e["door"] == "sentences" for x in csv.DictReader(io.StringIO((P / "data" / f"{e['asked'].split(':')[0]}.csv").read_text(encoding="utf-8")))}
     if odd := [f"{x[0]} {x[1]}" for k, x, *_ in lines if k == "place" and tuple(x[:3]) not in there]: return f"these sentences don't stand in any text that `sentences` saved: {', '.join(odd[:10])}"
-    who = {c: "a person" if not json.loads((P / "challenges" / f"{c}.json").read_text(encoding="utf-8")).get("ai") else "the AI" for c in lean}
-    asked = {q.rsplit(".", 1)[-1]: next((c, who[c]) for c, t in lean.items() if re.search(asks(q.rsplit('.', 1)[-1]), t)) for q in named}
-    md, page = tree.show(NAME, lines, [asked[q.rsplit(".", 1)[-1]] for q in named])
+    md, page = tree.show(NAME, lines, [(by[q], who[by[q]]) for q in used])
     (P / "tree.md").write_text(md, encoding="utf-8", newline="\n"); (P / "tree.html").write_text(page, encoding="utf-8", newline="\n")
 
 
