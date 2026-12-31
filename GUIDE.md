@@ -417,6 +417,7 @@ organum answer LivelyPond north.lean
 ✓ accepted: LivelyPond "north"
   rests on: counts
   kept as Ponds/Answers/North.lean
+  to build on it: `import Ponds.Answers.North`, then `Answers.North.answer`
 ```
 
 The file is compiled apart from your project. Then Lean's kernel says whether it proves the challenge as you certified
@@ -1045,6 +1046,11 @@ Then name it in your app's settings, with the full path of your project's folder
 If the app doesn't find `organum-mcp`, give its full path, which `which organum-mcp` shows (`where organum-mcp` on Windows). Start one for each project.
 
 **The AI can** search what is known, read a challenge or a record with all it rests on, get the verdict on a result, check the project, bring in data, and hand in an answer, which Lean accepts or refuses.
+It can also hand in a result that answers no challenge (`prove`), such as a step for others to build on.
+
+**Several AIs can work in one project,** each with an `organum-mcp` of its own or all with the same. Two that hand in something at the same time wait for each other, so a reply can take minutes: give your app a
+long limit. In OpenAI's Agents SDK for Python that is `client_session_timeout_seconds=300`, since its own limit is 5 seconds.
+Each reply says how to build on what was kept, for example ``to build on it: `import Ponds.Answers.North`, then `Answers.North.answer` ``.
 
 **Only you can** say that a challenge asks for what you mean, say that you looked at the data, take in somebody else's work, sign, and publish. The connection has no tool for these. The AI tells you
 which command to type in a terminal of your own. As with Claude Code, this is no lock against an app that can also use your terminal.

@@ -309,7 +309,7 @@ def digits(text):
 
 def said(p, statement, most=200):
     """A statement with the project's own names cut short."""
-    s = re.sub(rf"(?<![\w.])Organum\.(?:{re.escape(p.name)}\.)?(?:Answers\.\w+\.)?", "", " ".join(statement.split()))
+    s = re.sub(rf"(?<![\w.])Organum\.(?:{re.escape(p.name)}\.)?(?:(?:Answers|Proved)\.\w+\.)?", "", " ".join(statement.split()))
     return s if len(s) <= most else s[:most] + " ..."
 
 
@@ -347,7 +347,7 @@ def weighed(p, pairs, about_, wrong, statements=None):
         known = {"asked": asked, "exact": read[t, c]["holds"], "answers": read[t, c]["exact"], "wrong": sorted(wrong), "lean": lean, "faulty": faulty(),
                  "certified": [{"id": name_of(x), "ai": x["ai"], "signed": vouched(x, by, statements), "says": {"challenge": c, "fingerprint": x["fingerprint"], "who": x.get("who") or "unknown", "day": x["when"][:10]}} for x in certified],
                  "marks": [{k: m[k] for k in ("record", "reason", "who", "day", "replacement")} for x in certified for m in marked(x, statements)],
-                 "limits": {"people": None, "sources": None, "noAI": False, **{k: v for k, v in (limits or {}).items() if k != "compared_by"}}, "ais": trust.helped(p, found[t].get("module")), "origins": origins,
+                 "limits": {"people": None, "sources": None, "noAI": False, **{k: v for k, v in (limits or {}).items() if k != "compared_by"}}, "ais": trust.helped_behind(p, found[t].get("module")), "origins": origins,
                  "comparedBy": named, "comparisons": trust.comparisons(p, [o["record"] for o in origins]) if named else []}
         x = out[t] = shared(judge={"theorem": t, "behind": read[t, c]["behind"], "known": known})["outcome"]
         if strange and x["verdict"] == "proved": x["why"] = f"the challenge has a limit that this version of the tool doesn't know: {', '.join(strange)}"
@@ -486,10 +486,16 @@ def wrapped(p, text, stem, module, title, ai=None):
     line of the author's file lines were added, and how many."""
     ls = text.splitlines()
     last = max((i for i, l in enumerate(ls, 1) if re.match(r"import\s", l)), default=0)
-    more = [] if any(re.match(rf"import\s+{re.escape(module)}\s*$", l) for l in ls[:last]) else [f"import {module}"]
-    space = None if re.search(r"(?m)^namespace\s+Organum\b", text) else f"Organum.{p.name}.Answers.{stem}"
-    more += ["", f"/-! An answer to {title}." + (f" Made with {' '.join(ai.replace('-/', '').split())}." if ai else "") + " -/"] + (["", f"namespace {space}", ""] if space else [""])
+    there = {m[1] for l in ls[:last] if (m := re.match(r"import\s+(\S+)\s*$", l))}
+    more = [f"import {m}" for m in ([module] if title else open_to(p)) if m not in there]
+    space = None if re.search(r"(?m)^namespace\s+Organum\b", text) else f"Organum.{p.name}.{'Answers' if title else 'Proved'}.{stem}"
+    more += ["", (f"/-! An answer to {title}." if title else "/-! A result.") + (f" Made with {' '.join(ai.replace('-/', '').split())}." if ai else "") + " -/"] + (["", f"namespace {space}", ""] if space else [""])
     return "\n".join([*ls[:last], *more, *ls[last:], *(["", f"end {space}"] if space else [])]) + "\n", last, len(more)
+
+
+def open_to(p):
+    """What a result can use without importing it: the project's records and definitions, and not its answers and other results."""
+    return ["Organum.Core", *(m for m in p.modules() if not {"Answers", "Proved"} & {*m.split(".")})]
 
 
 def spaced(text, space):
@@ -513,7 +519,7 @@ def described(text, answers, title):
         name = re.escape(a["theorem"].rsplit(".", 1)[-1])
         for i, l in enumerate(ls):
             if re.match(rf"theorem\s+(\S+\.)?{name}(?![\w.'])", l) and not next((x for x in reversed(ls[:i]) if x.strip()), "").rstrip().endswith("-/"):
-                ls.insert(i, f"/-- an answer to {title}. -/"); break
+                ls.insert(i, f"/-- an answer to {title}. -/" if title else "/-- a result, without words of its own. -/"); break
     return "\n".join(ls) + "\n"
 
 
@@ -524,8 +530,8 @@ def judge(p, file, text, module, challenge, stem, ai=None):
 
 
 def judged(p, file, text, module, challenge, stem, ai=None):
-    """({"ok", "why" or "answers"}, the file as one of the project, whether it was compiled in a sealed space)."""
-    title = challenge.rsplit(".", 1)[-1]
+    """Without a challenge, for whatever the file proves. ({"ok", "why" or "answers"}, the file as one of the project, whether it was compiled in a sealed space)."""
+    title = challenge and challenge.rsplit(".", 1)[-1]
     full, after, added = wrapped(p, text, stem, module, title, ai)
     no = lambda reason, seal=None: ({"ok": False, "why": reason}, full, seal)
     if bad := text_rules(text, p.all_modules(), p.mathlib): return no("Organum doesn't take such a file: " + "; ".join(bad))
@@ -551,12 +557,12 @@ def judged(p, file, text, module, challenge, stem, ai=None):
             words, everything = why.explain(d, errors, lean)
             here = "(?:" + re.escape(str(src)) + "|" + re.escape(src.name) + ")"
             tidy = lambda t: re.sub(here + r"(?:, line |:)(\d+)(?::\d+)?", place, t)
-            says = next((" ".join(s.split()) for s in reversed(re.findall(r"(?ms)^theorem\s[^:]*:\s*(.*?)\s*:=", text)) if re.search(rf"\b{re.escape(title)}\b", s)), None)
+            says = next((" ".join(s.split()) for s in reversed(re.findall(r"(?ms)^theorem\s[^:]*:\s*(.*?)\s*:=", text)) if title and re.search(rf"\b{re.escape(title)}\b", s)), None)
             if says: words = [f"the answer given is {says}. It isn't proved:", *words]
             return no("\n".join(map(tidy, words)) if everything else "Lean does not accept it:\n" + tidy("\n".join(said.splitlines()[:20])), bool(seal))
         again = program("leanchecker", STEM)
         if again.returncode: return no("Lean's kernel does not accept it when it checks the compiled file again:\n" + (again.stdout + again.stderr).strip()[:400], bool(seal))
-        got = program("lean", "--run", script("Judge"), module, STEM, challenge)
+        got = program("lean", "--run", script("Judge"), module if challenge else ",".join(open_to(p)), STEM, challenge or "")
         line = next((l for l in got.stdout.splitlines() if l.startswith("{")), None)
         if got.returncode or not line: raise Problem("the comparison stopped: " + (got.stderr + got.stdout).strip()[-400:])
         r = json.loads(line)

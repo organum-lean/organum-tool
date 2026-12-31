@@ -1,5 +1,5 @@
 """The local project: its settings (organum.toml), its Lean files, and what Lean says they declare."""
-import atexit, functools, json, os, re, shutil, subprocess, sys, tempfile, time, tomllib
+import atexit, contextlib, functools, json, os, re, shutil, subprocess, sys, tempfile, time, tomllib
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -211,6 +211,32 @@ def build(cwd, explain=None, instead=None):
         if all_of_it: raise Problem("\n".join(said))
         first = next((i for i, l in enumerate(text) if re.search(r"^(✖|error)", l)), 0)
         raise Problem("\n".join([*said, "Lean does not accept the project:"]) + "\n" + "\n".join(text[first:first + 40]))
+
+
+@contextlib.contextmanager
+def alone(root):
+    """One command at a time in this project: the others wait. Whatever this one starts belongs to it. The system frees it if a program dies."""
+    f = Path(root).resolve() / ".organum" / "busy"
+    if os.environ.get("ORGANUM_BUSY") == str(f): yield; return
+    f.parent.mkdir(exist_ok=True)
+    with f.open("a+b") as h:
+        if os.name == "nt":
+            import msvcrt
+            def take(): h.seek(0); msvcrt.locking(h.fileno(), msvcrt.LK_NBLCK, 1)
+            def leave(): h.seek(0); msvcrt.locking(h.fileno(), msvcrt.LK_UNLCK, 1)
+        else:
+            import fcntl
+            def take(): fcntl.flock(h, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            def leave(): fcntl.flock(h, fcntl.LOCK_UN)
+        said = False
+        while True:
+            try: take(); break
+            except OSError:
+                if not said and sys.stderr.isatty(): print("another command is at work in this project, so this one waits", file=sys.stderr)
+                said = True; time.sleep(0.1)
+        os.environ["ORGANUM_BUSY"] = str(f)
+        try: yield
+        finally: os.environ.pop("ORGANUM_BUSY", None); leave()
 
 
 def write(path, text):

@@ -105,8 +105,10 @@ def drawn(p, v, told, asked, claims, records, ids, after, retracted, kept, last)
         lines += [["!" if (bad := l.startswith("! ")) else "", l.removeprefix("! "), bad] for l in chal.of(q)]
         if c and (x := c.get("explained")): lines.append(["", f"Before that, {x['by']} put its Lean in plain words, which can be wrong: {' '.join(x['says'].split())}", False])
     if state: claim(v["full"], state, "") if not state[2] else lines.append(["✓", f"{state[1]}: {says(v['full'])}", False])
+    if state and state[2] and (line := building(p, v["full"])): lines.append(["", line, False])
     for n, i in v.get("answers", []):
         lines.append([mark(told[i]), f"{told[i][1]}: {says(n)}", not told[i][2]])
+        if told[i][2] and (line := building(p, n)): lines.append(["", line, False])
     if v["kind"] == "challenge" and not v["answers"]: lines.append(["!", "No answer yet", True])
     if v["kind"] != "record": lines.append(["#", "Records it rests on" if v["rests"] else "It rests on no record", False])
     for r in v["rests"]:
@@ -127,6 +129,12 @@ def drawn(p, v, told, asked, claims, records, ids, after, retracted, kept, last)
         for n, i in v["also"][:12]: claim(n, told[i], chal.brief(n).removeprefix(p.name + ".") + ": ")
         if len(v["also"]) > 12: lines.append(["", f"and {len(v['also']) - 12} more", False])
     return out
+
+
+def building(p, name):
+    """How something else uses an answer or a result that was kept."""
+    m = re.fullmatch(rf"Organum\.{re.escape(p.name)}\.((Answers|Proved)\.(\w+)\..+)", name)
+    return m and (p.root / p.lean[0] / m[2] / f"{m[3]}.lean").is_file() and f"To build on it: `import {p.lean[0]}.{m[2]}.{m[3]}`, then `{m[1]}`"
 
 
 def text(v):

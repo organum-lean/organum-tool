@@ -70,27 +70,32 @@ def failed_modules(p, output):
 
 
 @contextmanager
-def aside(p, challenge):
-    """Build the project. Kept answers to this challenge that Lean refuses, after a correction say, make room for a new one:
-    they move to the folder `fallen`, and come back if no new answer was accepted (`replaced`)."""
-    def ours(f): return re.search(rf"(?m)^/-! An answer to {re.escape(challenge.rsplit('.', 1)[-1])}\.(?: Made with .+\.)? -/$", f.read_text(encoding="utf-8"))
+def aside(p, challenge=None):
+    """Build the project. Kept answers and results that Lean refuses, after a correction say, don't stand in the way of a new one: they are put aside while
+    it is tried, and come back. If it was kept (`replaced`), those to the same challenge stay in the folder `fallen`, with whatever is built on them."""
+    def ours(f, title=None): return re.search(r"(?m)^/-! (?:An answer to " + (re.escape(title) if title else r"\S+") + ("" if title else "|A result") + r")\.(?: Made with .+\.)? -/$", f.read_text(encoding="utf-8"))
     if p.mathlib: base.ready(p.root)
-    out, mods, told = run(["lake", "build"], p.root), p.modules(), {"moved": [], "replaced": False}
+    out, mods, told = run(["lake", "build"], p.root), p.modules(), {"moved": [], "back": [], "replaced": False}
     todo = failed_modules(p, out.stdout + out.stderr) if out.returncode else []
     moves = []
-    if todo and all("Answers" in mods[m].parts and ours(mods[m]) for m in todo):
-        for f in (mods[m] for m in todo):
+    if todo and all({"Answers", "Proved"} & {*mods[m].parts} and ours(mods[m]) for m in todo):
+        gone = set()
+        for m in todo:      # each after what it imports
+            if challenge and ours(mods[m], challenge.rsplit(".", 1)[-1]) or gone & {*re.findall(r"(?m)^import (\S+)", mods[m].read_text(encoding="utf-8"))}: gone.add(m)
+        for m in todo:
+            f = mods[m]
             to = p.root / "fallen" / f.name
             while to.exists(): to = to.with_stem(to.stem + "_")
-            to.parent.mkdir(exist_ok=True); shutil.move(f, to); moves.append((f, to))
-            told["moved"].append((f.stem, to.relative_to(p.root).as_posix()))
+            to.parent.mkdir(exist_ok=True); shutil.move(f, to); moves.append((f, to, m in gone))
+            if m not in gone: told["back"].append(f)
+            else: told["moved"].append((f.stem, to.relative_to(p.root).as_posix()))
     try:
         if out.returncode: build(p.root, explain)
         yield told
     finally:
-        if not told["replaced"]:
-            for f, to in moves: shutil.move(to, f)
-            if moves and not any((p.root / "fallen").iterdir()): (p.root / "fallen").rmdir()
+        for f, to, stays in moves:
+            if not (told["replaced"] and stays): shutil.move(to, f)
+        if moves and not any((p.root / "fallen").iterdir()): (p.root / "fallen").rmdir()
 
 
 def report(p, output, entries, ids, found_out=None):

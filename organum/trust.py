@@ -13,7 +13,7 @@ from .project import Problem, script
 
 TAG = re.compile(r"[0-9a-f]{32}|[a-z][a-z0-9-]*:[A-Za-z0-9][\w.@-]*", re.ASCII)      # a maker's tag, or a place and an account there
 ENDS = {"people": "_people", "sources": "_sources", "noAI": "_no_ai", "compared_by": "_compared_by"}
-MADE = {"Answers": re.compile(r"(?m)^/-! An answer to .*?\. Made with (.+)\. -/$"), "Asked": re.compile(r"(?m)^Written with (.+)\. -/$")}
+MADE = {"Answers": re.compile(r"(?m)^/-! An answer to .*?\. Made with (.+)\. -/$"), "Proved": re.compile(r"(?m)^/-! A result\. Made with (.+)\. -/$"), "Asked": re.compile(r"(?m)^Written with (.+)\. -/$")}
 WRITTEN = r"(?:(?!-/).)*?\bWritten with ([^\n]+?)\.\s*-/"      # at the end of the words above a definition, or of a note `/-! ... -/` for its whole file
 ABOVE, NOTE = re.compile(r"\A/--" + WRITTEN, re.S), re.compile(r"/-!" + WRITTEN, re.S)
 
@@ -44,6 +44,15 @@ def helped(p, module):
     f = p.modules().get(module)
     m = f and f.parent.name in MADE and MADE[f.parent.name].search(f.read_text(encoding="utf-8"))
     return [m[1]] if m else []
+
+
+def helped_behind(p, module):
+    """The same, with those that helped with the answers and results that it is built on."""
+    mods, seen, todo = p.modules(), set(), [module]
+    while todo:
+        if (m := todo.pop()) in mods and m not in seen:
+            seen.add(m); todo += re.findall(r"(?m)^import (\S+)", mods[m].read_text(encoding="utf-8"))
+    return sorted({x for m in seen if mods[m].parent.name in ("Answers", "Proved") for x in helped(p, m)})
 
 
 def writers(p, index):
@@ -81,7 +90,7 @@ def grouped(by, names):
 
 def by_ai(p):
     """What an AI is said to have made in this project: the names of records, and what the names in its answers start with."""
-    return [f"Organum.{p.name}.{r['name']}" for r in p.records if r.get("read_by")] + [f"Organum.{p.name}.Answers.{m.rsplit('.', 1)[-1]}." for m in tagged(p)]
+    return [f"Organum.{p.name}.{r['name']}" for r in p.records if r.get("read_by")] + [f"Organum.{p.name}.{'.'.join(m.split('.')[-2:])}." for m in tagged(p)]
 
 
 def tagged(p):
