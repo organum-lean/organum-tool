@@ -1,12 +1,12 @@
-/-! Follows `Workflow.lean`. The gate of a closed project: no step of the work happens unless it says yes. Usage:
-`lean --run Gate.lean`, then one request on each line, with tabs between its parts:
+/-! Follows `Workflow.lean`, and `Team.lean` where each paper has an AI of its own. After it comes `AloneGate.lean` or `TeamGate.lean`, which adds further rules, if any, and starts it. The gate of a closed project: no step of the work happens unless it says yes. Usage:
+`lean --run` on all of them in one file, then one request on each line, with tabs between its parts:
 `add` or `ask`, and the step: n, who, did, what, about, before, mark.
 
 `add` puts the step into the log if every rule allows it, and only then the answer is `yes`. `ask` tells whether it would be allowed, and changes nothing.
 If a rule forbids the step, the answer is `no` and the rule's name.
 
 Lean checks the proofs below each time the gate is started, before it answers anything. They say: whatever is requested, in whatever order and for however long,
-the log that the gate holds keeps the nine rules. They don't say that the software around it asks before each step and does only what was allowed. -/
+the log that the gate holds keeps the nine rules, and those that were added. They don't say that the software around it asks before each step and does only what was allowed. -/
 
 namespace Organum.PROJECT
 
@@ -26,27 +26,27 @@ def gateRules : List (String × Rule) := [
   ("onlyIfLeft", onlyIfLeft), ("allFixedFirst", allFixedFirst), ("methodFirst", methodFirst),
   ("testedBeforeReal", testedBeforeReal), ("sameAfterReal", sameAfterReal), ("samplesStayOut", samplesStayOut)]
 
-/-- the first rule that forbids the step, if there is one. -/
-def forbids (log : List Step) (s : Step) : Option String := (gateRules.find? fun r => !r.2 log s).map (·.1)
+/-- the first rule that forbids the step, if there is one. `more` are the rules that a project has beyond the nine. -/
+def forbids (more : List (String × Rule)) (log : List Step) (s : Step) : Option String := ((gateRules ++ more).find? fun r => !r.2 log s).map (·.1)
 
 inductive Request where
   | ask (s : Step)
   | add (s : Step)
 
 /-- what the gate does with one request: the log afterwards, and the rule that forbids the step. The program below runs this function. -/
-def answerTo (log : List Step) : Request → List Step × Option String
-  | .ask s => (log, forbids log s)
-  | .add s => match forbids log s with
+def answerTo (more : List (String × Rule)) (log : List Step) : Request → List Step × Option String
+  | .ask s => (log, forbids more log s)
+  | .add s => match forbids more log s with
     | none => (log ++ [s], none)
     | some r => (log, some r)
 
 /-- the log after any requests, one after the other, by whomever and for whatever reason. -/
-def logAfter (requests : List Request) : List Step := requests.foldl (fun log r => (answerTo log r).1) []
+def logAfter (more : List (String × Rule)) (requests : List Request) : List Step := requests.foldl (fun log r => (answerTo more log r).1) []
 
 /-! ### What is proved -/
 
-theorem allowed_iff (log : List Step) (s : Step) : forbids log s = none ↔ ∀ r ∈ gateRules, r.2 log s = true := by
-  simp [forbids]
+theorem allowed_iff (more : List (String × Rule)) (log : List Step) (s : Step) : forbids more log s = none ↔ ∀ r ∈ gateRules ++ more, r.2 log s = true := by
+  simp only [forbids, Option.map_eq_none_iff, List.find?_eq_none]; simp
 
 theorem always_nil (rule : Rule) : Always rule [] := fun i h => absurd h (Nat.not_lt_zero i)
 
@@ -58,13 +58,13 @@ theorem always_snoc {rule : Rule} {log : List Step} {s : Step} (h : Always rule 
     subst e; simpa using ok
 
 /-- The answer is yes exactly when the step is put into the log. -/
-theorem yes_iff_added (log : List Step) (s : Step) :
-    ((answerTo log (.add s)).2 = none ↔ (answerTo log (.add s)).1 = log ++ [s]) ∧ ((answerTo log (.add s)).2 ≠ none ↔ (answerTo log (.add s)).1 = log) := by
+theorem yes_iff_added (more : List (String × Rule)) (log : List Step) (s : Step) :
+    ((answerTo more log (.add s)).2 = none ↔ (answerTo more log (.add s)).1 = log ++ [s]) ∧ ((answerTo more log (.add s)).2 ≠ none ↔ (answerTo more log (.add s)).1 = log) := by
   simp only [answerTo]; split <;> simp
 
 /-- Whatever is requested, each rule holds at every step in the log. -/
-theorem rules_kept (requests : List Request) : ∀ r ∈ gateRules, Always r.2 (logAfter requests) := by
-  suffices ∀ log, (∀ r ∈ gateRules, Always r.2 log) → ∀ r ∈ gateRules, Always r.2 (requests.foldl (fun log r => (answerTo log r).1) log) from
+theorem rules_kept (more : List (String × Rule)) (requests : List Request) : ∀ r ∈ gateRules ++ more, Always r.2 (logAfter more requests) := by
+  suffices ∀ log, (∀ r ∈ gateRules ++ more, Always r.2 log) → ∀ r ∈ gateRules ++ more, Always r.2 (requests.foldl (fun log r => (answerTo more log r).1) log) from
     this [] fun r _ => always_nil r.2
   induction requests with
   | nil => exact fun _ h => h
@@ -76,7 +76,7 @@ theorem rules_kept (requests : List Request) : ∀ r ∈ gateRules, Always r.2 (
       intro r hr
       simp only [answerTo]
       split
-      · rename_i ok; exact always_snoc (h r hr) ((allowed_iff log s).1 ok r hr)
+      · rename_i ok; exact always_snoc (h r hr) ((allowed_iff more log s).1 ok r hr)
       · exact h r hr
 
 /-- Once a person certified some rules in time, `rulesComeFirst` holds for them by their name. -/
@@ -129,18 +129,18 @@ theorem rulesComeFirst_of {log : List Step} (h : Always someRulesFirst log) {c :
 
 /-- NO SESSION CAN BREAK THE RULES. Whatever is requested, if a challenge about the log was certified, then it holds: all nine rules were kept, and there is a true
 account of the work. So the check at the end can't fail on a log that this gate let through. -/
-theorem kept (requests : List Request) (c : Step) (hc : c ∈ logAfter requests) (isR : isRules c = true) :
-    ∃ work, KeptRules c.what (logAfter requests) work := by
-  have h := rules_kept requests
+theorem kept (more : List (String × Rule)) (requests : List Request) (c : Step) (hc : c ∈ logAfter more requests) (isR : isRules c = true) :
+    ∃ work, KeptRules c.what (logAfter more requests) work := by
+  have h : ∀ r ∈ gateRules, Always r.2 (logAfter more requests) := fun r hr => rules_kept more requests r (List.mem_append_left _ hr)
   simp only [gateRules, List.forall_mem_cons, List.not_mem_nil, false_implies, implies_true, and_true] at h
   obtain ⟨h1, h2, h3, h4, h5, h6, h7, h8, h9⟩ := h
   exact ⟨_, h1, h2, rulesComeFirst_of h3 hc isR, h4, h5, h6, h7, h8, h9, rfl⟩
 
 /-- And before one was certified, no value is shown at all. -/
-theorem no_values_without_rules (requests : List Request) (s : Step) (hs : s ∈ logAfter requests) (v : s.did = "values") :
-    ∃ c ∈ logAfter requests, isRules c = true := by
+theorem no_values_without_rules (more : List (String × Rule)) (requests : List Request) (s : Step) (hs : s ∈ logAfter more requests) (v : s.did = "values") :
+    ∃ c ∈ logAfter more requests, isRules c = true := by
   obtain ⟨i, hi, e⟩ := List.getElem_of_mem hs
-  have := rules_kept requests ("rulesComeFirst", someRulesFirst) (by simp [gateRules]) i hi
+  have := rules_kept more requests ("rulesComeFirst", someRulesFirst) (by simp [gateRules]) i hi
   simp only [someRulesFirst, e, v, bne_self_eq_false, Bool.false_or, Bool.and_eq_true, List.any_eq_true] at this
   obtain ⟨c, hc, r⟩ := this.1.1
   exact ⟨c, List.mem_of_mem_take hc, r⟩
@@ -156,17 +156,15 @@ def readRequest (line : String) : Option Request := do
   | _ => none
 
 /-- reads a request, answers it, and goes on with the log that `answerTo` gave. -/
-partial def serve (log : List Step) : IO Unit := do
+partial def serve (more : List (String × Rule)) (log : List Step) : IO Unit := do
   let line ← (← IO.getStdin).getLine
   if line.isEmpty then return
   let (log, no) := match readRequest (line.dropEndWhile (· == '\n')).toString with
-    | some r => answerTo log r
+    | some r => answerTo more log r
     | none => (log, some "unreadable")
   let out ← IO.getStdout
   out.putStrLn (match no with | none => "yes" | some r => s!"no {r}")
   out.flush
-  serve log
+  serve more log
 
 end Organum.PROJECT
-
-def main : IO Unit := Organum.PROJECT.serve []

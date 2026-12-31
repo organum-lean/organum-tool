@@ -764,6 +764,24 @@ def Stricter (log : List Step) (work : Work) : Prop := KeptRules "Stricter" log 
     edit(P / "trace/trace.jsonl", '"asked": "Total"', '"asked": "Other"')
     expect("a changed log", doors(P, ("finish", {})), 0, "the log is broken at step"); edit(P / "trace/trace.jsonl", '"asked": "Other"', '"asked": "Total"')
 
+    # what is in a record can't be looked at in its source before a person certified, nor the other way round
+    P = closed_project("Hidden")
+    (P / "data/originals" / f"{'f' * 16}.csv").write_text("pond,frogs\nsouth,7\n", encoding="utf-8", newline="\n")
+    expect("the source of a record stays hidden", doors(P, enter, ("sample", {"file": f"{'a' * 16}.csv", "form": False})), 0, "so it can only be shown as form", never=("Marshwood",))
+    expect("and what was looked at can't be a record", doors(P, ("sample", {"file": f"{'f' * 16}.csv", "form": False}), ("record", {**enter[1], "file": f"{'f' * 16}.csv", "name": "seen"})), 0, "south,7", "you have seen this file", never=("Record (List",))
+
+    # a table that a cited paper prints: the software compares each value with the page
+    page = b"BT /F1 12 Tf 20 700 Td (HD360 0.906 -0.014 5.986) Tj ET"
+    pdf = b"%%PDF-1.4\n1 0 obj<</Type/Catalog/Pages 2 0 R>>endobj\n2 0 obj<</Type/Pages/Kids[3 0 R]/Count 1>>endobj\n3 0 obj<</Type/Page/Parent 2 0 R/MediaBox[0 0 600 800]/Resources<</Font<</F1 4 0 R>>>>/Contents 5 0 R>>endobj\n" \
+        b"4 0 obj<</Type/Font/Subtype/Type1/BaseFont/Helvetica>>endobj\n5 0 obj<</Length %d>>stream\n%s\nendstream endobj\ntrailer<</Root 1 0 R/Size 6>>\nstartxref\n0\n%%%%EOF\n" % (len(page), page)
+    (P / "data/originals" / f"{'c' * 16}.pdf").write_bytes(pdf)
+    def printed(name, value, words="HD360 0.906 -0.014 5.986", file=f"{'c' * 16}.pdf"): return doors(P, ("quote", {"file": file, "name": name, "about": "one star", "figures": [{"figure": "HD360", "value": value, "page": 1, "words": words}]}))
+    expect("a table of a cited paper goes in", printed("star", "0.906"), 0, "entered as `star`")
+    expect("also a negative value", printed("below", "-0.014"), 0, "entered as `below`")
+    expect("but not another value", printed("above", "0.02"), 0, "don't hold the number")
+    expect("nor words that aren't on the page", printed("other", "0.907", "HD360 0.907"), 0, "don't stand on page 1")
+    expect("nor from a file that isn't a PDF", printed("table", "41", "Marshwood,41", f"{'a' * 16}.csv"), 0, "isn't a PDF")
+
     # programs that the AI writes itself, shut in
     from organum import shut
     P = closed_project("Own")
@@ -949,9 +967,6 @@ theorem answer : WholeText tree [⟨"no immigration", "No frogs came from other 
     # the gate: whatever the software asks for, no step happens that breaks a rule
     from organum import closed, gate
     P = closed_project("Gate"); doors(P, enter)
-    expect("what is in a record can't be looked at in its source", doors(P, ("sample", {"file": f"{'a' * 16}.csv", "form": False})), 0, "so it can only be shown as form", never=("Marshwood",))
-    (P / "data/originals" / f"{'f' * 16}.csv").write_text("pond,frogs\nsouth,7\n", encoding="utf-8", newline="\n")
-    expect("nor the other way round", doors(P, ("sample", {"file": f"{'f' * 16}.csv", "form": False}), ("record", {**enter[1], "file": f"{'f' * 16}.csv", "name": "seen"})), 0, "south,7", "refused by the gate", never=("entered as",))
     def tried(name, *steps, last):
         """The first steps are taken, and the last one is refused, for the reason of this rule. Asked of `note` itself, as if every check of its own in the software were gone."""
         shutil.rmtree(P / "trace", ignore_errors=True); shutil.rmtree(P / "challenges", ignore_errors=True); closed.at(P)
@@ -972,6 +987,18 @@ theorem answer : WholeText tree [⟨"no immigration", "No frogs came from other 
     tried("sameAfterReal", ("tested", "v1", "software", "p"), ("real run", "v1", "software", "p"), ("finished", "v1", "software", "p"), last=("program", "v2", "AI", "p"))
     tried("samplesStayOut", ("sample", "f"), last=("used", "f", "software", "p"))
     tried("samplesStayOut", ("used", "f", "software", "p"), last=("sample", "f"))
+    subprocess.run([sys.executable, "-c", "from organum.connect_mcp import main; main()", "--closed", str(P), "team"], capture_output=True)
+    N, W = ("paper", "A", "AI", "a.org"), ("begins", "w1", "software", "A")
+    tried("onePaperEach", N, ("paper", "B", "AI", "b.org"), W, last=("begins", "w1", "software", "B"))
+    tried("onePaperEach", last=("open", "a.org", "w1"))
+    tried("leadOnlyDirects", N, last=("open", "a.org", "AI"))
+    tried("ownQuestions", N, W, ("method", "Q", "w1"), last=("answer", "Q", "AI"))
+    tried("treeByPapers", N, W, last=("in tree", "B", "software"))
+    tried("checkerIsFresh", N, W, last=("checks", "w1", "software"))
+    tried("onlyCheckersCertify", N, W, last=("certify", "Q", "w1"))
+    tried("objectionsHold", ("checks", "c1", "software"), ("objects", "Q", "c1"), ("checks", "c2", "software"), last=("certify", "Q", "c2"))
+    tried("allFixedFirst", ("certified", "OneWorkerEach", "person", "rules"), N, W, ("left", closed.ALL, "person"), ("method", "Q", "w1"), ("method", "Q2", "w1"), ("list", "1"), ("listed", "Q", "AI", "1"), ("listed", "Q2", "AI", "1"), ("checks", "c1", "software"), ("certify", "Q", "c1"), ("certified", "Q", "AI"), O, last=("values", "t"))
+    (P / "Gate/Team.lean").unlink(); closed.at(P)
     entry = closed.entry
     closed.entry = lambda s, *a: entry(s[:-1], *a)
     tried("nothingMissing", ("read", "a"), last=("read", "b"))
@@ -980,12 +1007,13 @@ theorem answer : WholeText tree [⟨"no immigration", "No frogs came from other 
     for i in range(20): closed.note("read", str(i), b"")
     expect("several programs write one log", (sum(o.wait() for o in other), f"{len(closed.steps())} {closed.broken()}"), 0, "None"); closed.at(P)
     text = closed.T.read_text(encoding="utf-8")
-    lean = "\n".join((Path(gate.__file__).parent / f"{f}.lean").read_text(encoding="utf-8") for f in ("Workflow", "Gate")); lean = re.sub(r"(?m)^import .*\n", "", lean)
-    (P / "Axioms.lean").write_text(lean.replace("PROJECT", "Gate") + "".join(f"\n#print axioms Organum.Gate.{t}" for t in ("kept", "rules_kept", "yes_iff_added", "no_values_without_rules")), encoding="utf-8")
-    out = subprocess.run(["lean", "Axioms.lean"], cwd=P, capture_output=True, text=True, encoding="utf-8")
-    expect("Lean checks the gate's proofs, and they assume nothing of their own", (out.returncode, out.stdout), 0, "Gate.kept' depends on axioms: [propext, Classical.choice, Quot.sound]", never=("sorry", "warning"))
+    for kind, files, names in (("one AI", ("Workflow", "Gate", "AloneGate"), ("kept", "rules_kept", "yes_iff_added", "no_values_without_rules")), ("a team", ("Workflow", "Team", "Gate", "TeamGate"), ("team_kept",))):
+        lean = re.sub(r"(?m)^import .*\n", "", "\n".join((Path(gate.__file__).parent / f"{f}.lean").read_text(encoding="utf-8") for f in files)).replace("PROJECT", "Gate")
+        (P / "Axioms.lean").write_text(lean + "".join(f"\n#print axioms Organum.Gate.{t}" for t in names), encoding="utf-8")
+        out = subprocess.run(["lean", "Axioms.lean"], cwd=P, capture_output=True, text=True, encoding="utf-8")
+        expect(f"Lean checks the proofs of the gate for {kind}, and they assume nothing of their own", (out.returncode, out.stdout), 0, f"Gate.{names[0]}' depends on axioms: [propext, Classical.choice, Quot.sound]", never=("sorry", "warning"))
     here, gate.HERE = gate.HERE, Path(d) / "broken"; gate.HERE.mkdir()
-    for f in ("Workflow", "Gate"): (gate.HERE / f"{f}.lean").write_text((here / f"{f}.lean").read_text(encoding="utf-8").replace('("samplesStayOut", samplesStayOut)', '("samplesStayOut", fun _ _ => true)'), encoding="utf-8")
+    for f in ("Workflow", "Gate", "AloneGate"): (gate.HERE / f"{f}.lean").write_text((here / f"{f}.lean").read_text(encoding="utf-8").replace('("samplesStayOut", samplesStayOut)', '("samplesStayOut", fun _ _ => true)'), encoding="utf-8")
     try: closed.note("read", "z", b""); said = "it went on"
     except gate.Down as e: said = str(e)
     expect("a gate whose proof fails lets nothing through", (int(closed.T.read_text(encoding="utf-8") != text), said), 0, "the gate gives no answer, so nothing can be done here"); gate.HERE = here; closed.at(P)

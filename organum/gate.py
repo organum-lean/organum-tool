@@ -15,6 +15,13 @@ WHY = {
     "testedBeforeReal": "a program runs on real data only after it passed its cases, exactly as it is",
     "sameAfterReal": "a program isn't changed after a finished run on real data",
     "samplesStayOut": "a file that was looked at as it is can't be real data, nor the other way round",
+    "onePaperEach": "each worker has one paper, which the lead named, and nobody works without one except a checker",
+    "leadOnlyDirects": "the lead does none of the work on a paper",
+    "ownQuestions": "a question is planned and answered by workers of one paper",
+    "treeByPapers": "each paper in the tree had a worker, and its questions were planned by its workers",
+    "checkerIsFresh": "a checker does none of the work",
+    "onlyCheckersCertify": "only a checker certifies for the AI",
+    "objectionsHold": "a checker objected to it, and nothing was written anew since",
 }
 
 
@@ -28,13 +35,13 @@ class Down(Exception):
 
 def line_of(e):
     """One entry of the trace as Lean sees it, here and in the table that `finish` enters."""
-    return [e["n"], e.get("who", "AI"), e["door"], " ".join(e["asked"].split())[:200] or "-", e.get("about") or "-", e["before"][:16], e["mark"][:16]]
+    return [e["n"], e.get("who", "AI"), e["door"], " ".join(e["asked"].split())[:200].strip() or "-", e.get("about") or "-", e["before"][:16], e["mark"][:16]]
 
 
 class Gate:
-    def __init__(self, folder):
-        self.n, self.last = 0, None      # how much of the log it holds
-        text = "\n".join((HERE / f"{f}.lean").read_text(encoding="utf-8") for f in ("Workflow", "Gate"))
+    def __init__(self, folder, team):
+        self.team, self.n, self.last = team, 0, None      # how much of the log it holds
+        text = "\n".join((HERE / f"{f}.lean").read_text(encoding="utf-8") for f in (("Workflow", "Team", "Gate", "TeamGate") if team else ("Workflow", "Gate", "AloneGate")))
         text = re.sub(r"(?m)^import .*\n", "", text).replace("PROJECT", "Gate")
         find_lean()
         with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as d:
@@ -71,13 +78,13 @@ def forget():
     GATE = None
 
 
-def current(folder, steps, unfit):
+def current(folder, steps, unfit, team=False):
     """The gate, holding exactly these steps. Other programs write to the log too, such as the hook, so it may have to catch up."""
     global GATE
-    if GATE and (GATE.it.poll() is not None or GATE.n > len(steps) or GATE.n and steps[GATE.n - 1]["mark"] != GATE.last): forget()
+    if GATE and (GATE.team != team or GATE.it.poll() is not None or GATE.n > len(steps) or GATE.n and steps[GATE.n - 1]["mark"] != GATE.last): forget()
     if not GATE:
         if why := unfit(): raise Down(f"{why}, so nothing more can be done in this project")
-        GATE = Gate(folder)
+        GATE = Gate(folder, team)
     for e in steps[GATE.n:]:
         if no := GATE.ask("add", e):
             forget(); raise Down(f"step {e['n']} of the log broke a rule: {WHY[no]}. So nothing more can be done in this project. If an older version of organum began it, go on with that version, or begin a new project")

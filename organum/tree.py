@@ -46,10 +46,10 @@ def show(name, lines, asked):
     label = lambda p: KINDS[p["kind"]][0] + (", and it fails" if p["fails"] else ", but what it rests on fails" if p["ref"] in down else "")
     count = lambda l: {k: sum(p["kind"] == k for p in l) for k in KINDS}
     c, deep = count(top), count([p for p in places if p["depth"]])
-    ai = sum(1 for p in places if p["asked"] and p["asked"][1] == "the AI")
+    ai = sum(1 for p in places if p["asked"] and p["asked"][1] != "a person")
     lead = f"{len(top)} sentences. " + ", ".join(f"{KINDS[k][0].lower()}: {v}" for k, v in c.items()) + "." + (f" The answer goes against {', '.join(fails)}." if fails else "") + (f" So these lose support: {', '.join(lost)}." if lost else "")
     second = (f"In cited papers {sum(deep.values())} more sentences: " + ", ".join(f"{KINDS[k][0].lower()}: {v}" for k, v in deep.items() if v) + ". " if any(deep.values()) else "No cited paper was followed. ") + \
-        (f"{ai} of the answered or concluded ones were certified by the AI and by no person." if ai else "")
+        (f"{ai} of the answered or concluded ones were certified by an AI and by no person." if ai else "")
     rest = "Lean checked that every sentence has a place, that each answer from data is right for its table, and what is lost without each assumption. It didn't check that a question means what its sentence says, that the plain words match the answer, or that every assumption and every link is listed."
     def told(p): return p["says"] if p["kind"] in ("tested", "derived") else p["why"]
     def more(p): return [*([f"question {p['asked'][0]}, certified by {p['asked'][1]}"] if p["asked"] else []), *([f"assumes: {', '.join(p['assumes'])}"] if p["assumes"] else []), *([f"rests on: {', '.join(p['needs'])}"] if p["needs"] else [])]
