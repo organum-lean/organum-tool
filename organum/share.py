@@ -19,7 +19,7 @@ from .project import HERE, Problem, build, run, script, write
 HUB = "https://github.com/"
 # Organum's own check, by the exact commits of the versions that count. Whatever name one is called by, a commit's content can't change.
 WORKFLOW = HUB + "organum-lean/organum-tool/.github/workflows/check-and-attest.yml"
-CHECKS = [f"{WORKFLOW}@{c}" for c in ("74ab231c39e92388bad64e105c94055c45fd9d8e",)]
+CHECKS = [f"{WORKFLOW}@{c}" for c in ("295beec55019477190967215789584910ae45e8e",)]
 FAULTY = {"called": "the list that comes with this version of the tool", "address": HUB + "organum-lean/organum-tool", "day": "2026-12-31", "versions": []}      # versions of Lean that are known to be faulty, each as {"version", "why", "source"}
 BLOCKLIST = "https://raw.githubusercontent.com/organum-lean/organum-tool/main/blocklist.txt"
 OURS = "organum-lean"      # the account of Organum's own projects
