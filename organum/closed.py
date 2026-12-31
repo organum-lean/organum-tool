@@ -405,7 +405,9 @@ def record(file, name, about, columns, as_names, from_row=None, to_row=None, id=
     prog.write_bytes((Path(__file__).parent / "columns.py").read_bytes())
     pick = P / "prog" / f"{name}.json"
     pick.write_text(json.dumps({"file": f"data/originals/{file}", "columns": columns, "names": as_names, **({"rows": [int(from_row or 1), int(to_row)]} if to_row else {})}, indent=1) + "\n", encoding="utf-8", newline="\n")
+    if did("sample", mark := sha((KEEP / file).read_bytes())[:16]): raise ValueError("you have seen this file as it is, so it can't be entered as unseen data. Figures that a page or paper prints go in with `quote`")
     note("starts", f"record {name}", b"")
+    note("used", mark, b"", "software", f"record {name}")      # real data from now on, so `sample` can't show it as it is
     said = organum("record", "--run", f"{PYTHON} prog/columns.py prog/{name}.json data/originals/{file}", "--name", name, "--about", about, "--unseen", *(["--id", id] if id else []))
     b = (P / "data" / f"{name}.csv").read_bytes() if (P / "data" / f"{name}.csv").exists() else b""
     note("record", f"{name}: {', '.join(columns)} of {file}" + (f", rows {from_row or 1} to {to_row}" if to_row else ""), b)

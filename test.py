@@ -764,6 +764,12 @@ def Stricter (log : List Step) (work : Work) : Prop := KeptRules "Stricter" log 
     edit(P / "trace/trace.jsonl", '"asked": "Total"', '"asked": "Other"')
     expect("a changed log", doors(P, ("finish", {})), 0, "the log is broken at step")
 
+    # what is in a record can't be looked at in its source before a person certified, nor the other way round
+    P = closed_project("Hidden")
+    (P / "data/originals" / f"{'f' * 16}.csv").write_text("pond,frogs\nsouth,7\n", encoding="utf-8", newline="\n")
+    expect("the source of a record stays hidden", doors(P, enter, ("sample", {"file": f"{'a' * 16}.csv", "form": False})), 0, "so it can only be shown as form", never=("Marshwood",))
+    expect("and what was looked at can't be a record", doors(P, ("sample", {"file": f"{'f' * 16}.csv", "form": False}), ("record", {**enter[1], "file": f"{'f' * 16}.csv", "name": "seen"})), 0, "south,7", "you have seen this file", never=("Record (List",))
+
     # a table that a cited paper prints: the software compares each value with the page
     page = b"BT /F1 12 Tf 20 700 Td (HD360 0.906 -0.014 5.986) Tj ET"
     pdf = b"%%PDF-1.4\n1 0 obj<</Type/Catalog/Pages 2 0 R>>endobj\n2 0 obj<</Type/Pages/Kids[3 0 R]/Count 1>>endobj\n3 0 obj<</Type/Page/Parent 2 0 R/MediaBox[0 0 600 800]/Resources<</Font<</F1 4 0 R>>>>/Contents 5 0 R>>endobj\n" \
