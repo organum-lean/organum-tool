@@ -77,6 +77,9 @@ def server(root):
 
 
 def main():
+    if sys.argv[1:2] == ["--closed"]:
+        from .closed import main as closed
+        return closed(*sys.argv[2:])
     try: p = Project(Path(sys.argv[1]).resolve() if sys.argv[1:] else None)
     except Problem as e: sys.exit(f"✗ {e}\nSay which project: organum-mcp FOLDER")
     try: s = server(p.root)
