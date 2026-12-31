@@ -532,14 +532,40 @@ def draft(module, text):
     shown(*tables_in(behind(text)))
     with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as d:
         d = Path(d) / NAME
-        shutil.copytree(P, d, ignore=shutil.ignore_patterns("trace", "originals", "files", "*.csv", "build", "Answers"), symlinks=True)
+        shutil.copytree(P, d, ignore=shutil.ignore_patterns("trace", "originals", "files", "*.csv", "build"), symlinks=True)
         for f in (d / NAME / "Data").glob("*.lean"):
             t = f.read_text(encoding="utf-8")
             if not kept_back(f.stem) or f.stem in ("Counts", "Trace"): continue
             f.write_text(re.sub(r"(?s)\{ value :=.*?,\n    intake :=", "{ value := [],\n    intake :=", t), encoding="utf-8", newline="\n")
         shutil.rmtree(d / ".lake" / "build", ignore_errors=True)
         r = subprocess.run(["lake", "build", f"{NAME}.{module}"], cwd=d, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=600)
-        return "Lean accepts the text." if not r.returncode else (r.stdout + r.stderr)[-3000:]
+        if r.returncode: return (r.stdout + r.stderr)[-3000:]
+        lost = [m[1] for m in re.finditer(r"(?ms)^def (\w+)\b(.*?)(?=^(?:def|theorem|/--|end)\b|\Z)", re.sub(r"(?s)/-(?!-).*?-/|--[^\n]*", " ", text)) if re.search(r"\bFormalizes\b", m[2]) and way_to(d, m[1], f"{NAME}.{module}") is None]
+        return "Lean accepts the text." + (f" But no tree could be shown for {', '.join(lost)}, so its answer would be refused: join `Formalizes` to the rest only with `∧`. Change it before the person certifies it." if lost else "")
+
+
+def way_to(root, challenge, module):
+    """Where `Formalizes` stands in a challenge, as the steps from its proof to that part: `` or `.2.1`. None if it can't be reached through `∧` alone."""
+    with tempfile.TemporaryDirectory() as e:
+        f = Path(e) / "Way.lean"
+        f.write_text(f"""import {module}
+import Lean
+open Lean Meta Elab Command
+partial def way (p : String) (t : Expr) : MetaM (Option String) := do
+  if t.isAppOf `Organum.{NAME}.Formalizes then return some p
+  if t.isAppOfArity ``And 2 then
+    if let some x ← way (p ++ ".1") t.appFn!.appArg! then return some x
+    return ← way (p ++ ".2") t.appArg!
+  match ← unfoldDefinition? t with
+  | some t => way p t.headBeta
+  | none => return none
+run_cmd liftTermElabM do
+  let c := mkConst `Organum.{NAME}.{challenge}
+  forallTelescope (← inferType c) fun xs _ => do
+    if let some x ← way "" (mkAppN c xs) then logInfo ("WAY:" ++ x ++ ";")
+""", encoding="utf-8")
+        r = subprocess.run(["lake", "env", "lean", str(f)], cwd=root, capture_output=True, text=True, encoding="utf-8", errors="replace", stdin=subprocess.DEVNULL, timeout=600)
+    return (m := re.search(r"WAY:([.12]*);", r.stdout)) and m[1]
 
 
 def rules(text):
@@ -554,7 +580,7 @@ def rules(text):
 
 def answer(challenge, text):
     """Hand in a proof for a certified challenge: imports, then `theorem answer : NAME ... := by ...`. Leave out `namespace`: each answer gets one of its own. Every try is written down."""
-    if challenge not in certified(): return "no person has certified this challenge yet"
+    if challenge not in certified(): return f"{challenge} isn't certified yet. " + ("Hand in the list with `ready` first, and the person decides" if challenge not in listed() else f"The person types /organum:certify {challenge}, or leaves it to you") + ". A challenge that says what the whole task means can't be left to you. Trying again changes nothing, so stop and ask"
     note("answer", challenge, text.encode())
     if bad := rules(text): return "refused: " + "; ".join(bad)
     if about_work(challenge): return f"refused: the log is handed in by the software and not by you. Use `finish` with {challenge}"
@@ -600,7 +626,10 @@ def about_task(challenge):
 def tree_of(challenge, text):
     """Why a tree can't be handed in, or None. Its questions have to be those of certified challenges, and its sentences those of saved texts. Makes the page for the person."""
     from . import tree
-    bare = re.sub(r"(?s)/-.*?-/|--[^\n]*", " ", text)
+    bare = re.sub(r'(?s)/-.*?-/|--[^\n]*|"(?:[^"\\]|\\.)*"', " ", text)
+    for m in sorted(behind(text)):
+        if re.fullmatch(rf"{NAME}\.(?:Task|Workflow|(?:Data|Answers)\..*)", m) or not (f := P / (m.replace(".", "/") + ".lean")).exists(): continue
+        if re.search(r"(?<!\w)\.?(?:tested|derived)\s+[\w(]", re.sub(r'(?s)/-.*?-/|--[^\n]*|"(?:[^"\\]|\\.)*"', " ", f.read_text(encoding="utf-8"))): return f"the tree has to stand in the answer itself, and {m} holds a part of it. Copy it into the answer"
     named = re.findall(r"\b(?:tested|derived)\s+(?:\(\s*)?([A-Za-z_][\w.]*)", bare)
     asks = lambda q: rf"(?<![\w']){re.escape(q)}\.(?:Answered|Holds)\b"
     if len(named) != len(re.findall(r"\b(?:tested|derived)\b", bare)): return "after `tested` or `derived`, give the name of a question or argument that a certified challenge asks"
@@ -609,14 +638,16 @@ def tree_of(challenge, text):
     for q in dict.fromkeys(q.rsplit(".", 1)[-1] for q in named):
         if re.search(rf"\b(?:def|abbrev|let|have|theorem|instance)\s+{re.escape(q)}\b", bare): return f"{q} is made anew in the answer"
         if not any(re.search(asks(q), t) for t in lean.values()): return f"no certified challenge asks {q}.Answered or {q}.Holds"
+    if (way := way_to(P, challenge, home_of(challenge))) is None: return f"no tree can be read from {challenge}: `Formalizes` has to be joined to the rest with `∧` alone. Write it anew with `draft`, and ask the person to certify it"
     with tempfile.TemporaryDirectory() as d:
         f = Path(d) / "Page.lean"
         last = max((m.end() for m in re.finditer(r"(?m)^import .*$", text)), default=0)
-        f.write_text(text[:last] + f"\nnamespace Organum.{NAME}.Answers.Page\n" + text[last:] + f"\n\n#eval IO.println (\"PAGE\\n\" ++ Organum.{NAME}.pageOf (show Organum.{NAME}.Formalizes _ _ _ _ _ _ from answer))\n", encoding="utf-8")
+        f.write_text(text[:last] + f"\nnamespace Organum.{NAME}.Answers.Page\n" + text[last:] + f"\n\n#eval IO.println (\"PAGE\\n\" ++ Organum.{NAME}.pageOf (show Organum.{NAME}.Formalizes _ _ _ _ _ _ from answer{way}))\n", encoding="utf-8")
         subprocess.run(["lake", "build", *sorted(set(re.findall(r"(?m)^\s*import\s+(\S+)", text)))], cwd=P, capture_output=True, stdin=subprocess.DEVNULL, timeout=1200)
         r = subprocess.run(["lake", "env", "lean", str(f)], cwd=P, capture_output=True, text=True, encoding="utf-8", stdin=subprocess.DEVNULL, timeout=1200)
     if r.returncode or "PAGE\n" not in r.stdout: return "Lean doesn't take it:\n" + (r.stdout + r.stderr).replace(d, "")[-2500:]
     lines = tree.read(r.stdout.split("PAGE\n", 1)[1])
+    if sum(k == "place" and x[4] in ("tested", "derived") for k, x, *_ in lines) != len(named): return "write each place of the tree once, in the answer itself"
     there = {(x["source"], x["n"], x["words"]) for e in steps() if e["door"] == "sentences" for x in csv.DictReader(io.StringIO((P / "data" / f"{e['asked'].split(':')[0]}.csv").read_text(encoding="utf-8")))}
     if odd := [f"{x[0]} {x[1]}" for k, x, *_ in lines if k == "place" and tuple(x[:3]) not in there]: return f"these sentences don't stand in any text that `sentences` saved: {', '.join(odd[:10])}"
     who = {c: "a person" if not json.loads((P / "challenges" / f"{c}.json").read_text(encoding="utf-8")).get("ai") else "the AI" for c in lean}

@@ -828,7 +828,7 @@ namespace Organum.Whole
 
 /-- the whole text is formalized: each of its sentences has a place, cited papers are followed one step, and it is said what is lost if the ponds aren't what keeps the counts high. -/
 def WholeText (tree : List Place) (assumptions : List Assumption) (whatIf : List (Doubt × List Ref)) : Prop :=
-  Formalizes (entry.value.map fun r => ⟨r.source, r.n, r.words⟩) 1 ["no immigration"] tree assumptions whatIf
+  tree ≠ [] ∧ (Formalizes (entry.value.map fun r => ⟨r.source, r.n, r.words⟩) 1 ["no immigration"] tree assumptions whatIf ∧ 0 < assumptions.length)
 
 end Organum.Whole
 """
@@ -884,7 +884,7 @@ def tree : List Place := [
   { sentence := nth (dry.value.map fun r => ⟨r.source, r.n, r.words⟩) 2, depth := 1, ending := .printed "no table is given" }]
 
 theorem answer : WholeText tree [⟨"no immigration", "No frogs came from other ponds."⟩] [(.assumption "no immigration", [("text", 4)]), (.sentence ("text", 2), [("text", 2), ("text", 4)])] := by
-  refine ⟨by decide +kernel, ?_⟩; unfold tree
+  refine ⟨by simp [tree], ⟨by decide +kernel, ?_⟩, by decide⟩; unfold tree
   repeat (first | exact trivial | refine ⟨trivial, ?_⟩ | refine ⟨Answers.{A}.answer, ?_⟩ | refine ⟨Answers.{B}.answer, ?_⟩)
 """
     def leave(P, words):
@@ -898,6 +898,7 @@ theorem answer : WholeText tree [⟨"no immigration", "No frogs came from other 
     def method(name): return "method", {"name": name, "sentence": "a sentence", "granted": "every pond counts", "wanted": ["the number", "a small number", "zero"], "unwanted": ["the mean", "two ponds only", "another year", "newts too", "a guess"]}
     cut_ = lambda f, name, **k: ("sentences", {"file": f, "name": name, "source": {"entry": "text"}.get(name, "ref 1"), **k})
     expect("the software cuts a text into sentences", doors(P, cut_(f"{'d' * 16}.html", "entry", first="Frogs in ponds", last="We thank Ann."), ("draft", {"module": "First", "text": first})), 0, "5 sentences", "3. They need water to live [1].", "Lean accepts", never=("Menu",))
+    expect("a first challenge whose tree couldn't be shown is told at once", doors(P, ("draft", {"module": "Odd", "text": first.replace("WholeText", "OddText").replace("tree ≠ [] ∧", "tree = [] ∨")})), 0, "no tree could be shown for OddText"); (P / "Whole/Odd.lean").unlink()
     expect("a long challenge is shown in parts", shown_in_parts(P, "WholeText"), 0, "PART 1 OF 2", "WholeText next", never=("WholeText yes",))
     expect("and isn't certified before the last one", shown_in_parts(P, "WholeText yes"), 0, "PART 2 OF 2", "WholeText yes", never=("certified by",))
     expect("but then it is", shown_in_parts(P, "WholeText yes"), 0, "certified by tester"); certify(P, "HowIWorked")
@@ -913,6 +914,10 @@ theorem answer : WholeText tree [⟨"no immigration", "No frogs came from other 
     for c, k in (("InAll", "{A}"), ("Clean", "{B}")): whole_tree = whole_tree.replace(k, next(f.stem for f in (P / "Whole/Answers").glob("Try*.lean") if f"An answer to {c}" in f.read_text(encoding="utf-8")))
     hand = lambda *change: ("answer", {"challenge": "WholeText", "text": whole_tree.replace(*change) if change else whole_tree})
     expect("a wrong tree is refused", doors(P, hand('"no immigration", [("text", 4)]', '"no immigration", []'), hand("def tree", "def other : Question := inAll\ndef tree"), hand("nth words 5", '⟨"text", 5, "We thank Bob."⟩')), 0, "is false", "a question can't be made in the answer", never=("✓ accepted",))
+    apart = whole_tree[:whole_tree.index("theorem answer")]
+    lines_ = apart.split("\n"); cut_at = max(i for i, l in enumerate(lines_) if l.startswith("import")) + 1
+    expect("a tree in a module of its own is refused", doors(P, ("draft", {"module": "Tree", "text": "\n".join([*lines_[:cut_at], "", "/-! The tree. -/", "", "namespace Organum.Whole", *lines_[cut_at:], "end Organum.Whole", ""])}),
+        ("answer", {"challenge": "WholeText", "text": "import Whole.Tree\n\n" + whole_tree[whole_tree.index("theorem answer"):]})), 0, "Lean accepts the text", "has to stand in the answer itself", never=("✓ accepted",)); (P / "Whole/Tree.lean").unlink()
     expect("the right one is kept", doors(P, hand(), ("finish", {})), 0, "✓ accepted", "tree.html", "HowIWorked holds", "left them to it: Clean")
     expect("and shown with who certified what", (0, (P / "tree.md").read_text(encoding="utf-8")), 0, "certified by the AI", "Without water, all 12 frogs died", "2 of 6 sentences lose their support: text 2, text 4")
     from organum import tree
