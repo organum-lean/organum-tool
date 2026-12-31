@@ -6,6 +6,7 @@ certifies it: the hook gets the person's own words before the AI does. `leave NA
 import hashlib, json, os, re, secrets, shutil, subprocess, urllib.parse
 from pathlib import Path
 from . import closed
+from .gate import Down
 
 PAGES = "to-certify"
 BIG = 20_000_000      # a larger file isn't kept on GitHub, nor is what `fetch` brought (files/), which can be many gigabytes. Their fingerprints are kept, so they can be fetched again
@@ -39,7 +40,7 @@ def wanted():
     first = [m[1] for f in sorted((closed.P / closed.NAME).glob("*.lean")) if f.stem not in ("Task", "Workflow")
              for m in re.finditer(r"(?ms)^def (\w+)\b(.*?)(?=^(?:def|theorem|/--|end)\b|\Z)", re.sub(r"(?s)/-(?!-).*?-/|--[^\n]*", " ", f.read_text(encoding="utf-8"))) if re.search(r"\bFormalizes\b", m[2])]
     ours = [n for n in first[-1:] if n not in done]      # the last one written, if there are several
-    if first and "HowIWorked" not in done: ours.append("HowIWorked")
+    if (first or closed.listed()) and "HowIWorked" not in done: ours.append("HowIWorked")
     left = {e["asked"] for e in closed.steps() if e["door"] == "left"}      # the AI certifies those
     return ours + [n for n in closed.waiting() if n not in ours and n not in left]
 
@@ -115,14 +116,17 @@ def hook(event):
     closed.at(p.root)
     say = lambda t: {"hookSpecificOutput": {"hookEventName": kind, "additionalContext": t}}
     if kind == "UserPromptSubmit":
-        if (done := typed(event.get("prompt", ""))) is None: return {}
-        left = wanted()
+        try:
+            if (done := typed(event.get("prompt", ""))) is None: return {}
+            left = wanted()
+        except Down as e: return say(f"The software read this message before you, and could enter nothing: {e}. Tell the person exactly this, and stop.")
         return say("The software read this message before you, and did this:\n" + "\n".join(done) + (f"\nStill waiting for the person: {', '.join(left)}." if left else "\nNothing waits for the person any more, so go on.")
                    + " Tell the person in one line what was entered and what wasn't. If something still waits, stop after that; if not, go on with the work.")
     if kind == "Stop":
         same, said = closed.logs(event["transcript_path"])
         seen = closed.P / ".organum" / "asked"
-        made, bad = pages()
+        try: made, bad = pages()
+        except Down as e: made, bad, said, same = [], [], str(e), False      # what is there is still saved
         now = [hashlib.sha256((closed.P / PAGES / f"{n}.md").read_bytes()).hexdigest() for n in made]
         trouble = keep()
         told = f"organum-closed: {said}" if same is not True and closed.steps() else ""
