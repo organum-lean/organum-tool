@@ -766,8 +766,8 @@ def Stricter (log : List Step) (work : Work) : Prop := KeptRules "Stricter" log 
 
     # a table that a cited paper prints: the software compares each value with the page
     page = b"BT /F1 12 Tf 20 700 Td (HD360 0.906 -0.014 5.986) Tj ET"
-    pdf = b"%PDF-1.4\n1 0 obj<</Type/Catalog/Pages 2 0 R>>endobj\n2 0 obj<</Type/Pages/Kids[3 0 R]/Count 1>>endobj\n3 0 obj<</Type/Page/Parent 2 0 R/MediaBox[0 0 600 800]/Resources<</Font<</F1 4 0 R>>>>/Contents 5 0 R>>endobj\n" \
-        b"4 0 obj<</Type/Font/Subtype/Type1/BaseFont/Helvetica>>endobj\n5 0 obj<</Length %d>>stream\n%s\nendstream endobj\ntrailer<</Root 1 0 R>>\n%%%%EOF\n" % (len(page), page)
+    pdf = b"%%PDF-1.4\n1 0 obj<</Type/Catalog/Pages 2 0 R>>endobj\n2 0 obj<</Type/Pages/Kids[3 0 R]/Count 1>>endobj\n3 0 obj<</Type/Page/Parent 2 0 R/MediaBox[0 0 600 800]/Resources<</Font<</F1 4 0 R>>>>/Contents 5 0 R>>endobj\n" \
+        b"4 0 obj<</Type/Font/Subtype/Type1/BaseFont/Helvetica>>endobj\n5 0 obj<</Length %d>>stream\n%s\nendstream endobj\ntrailer<</Root 1 0 R/Size 6>>\nstartxref\n0\n%%%%EOF\n" % (len(page), page)
     (P / "data/originals" / f"{'c' * 16}.pdf").write_bytes(pdf)
     def printed(name, value, words="HD360 0.906 -0.014 5.986", file=f"{'c' * 16}.pdf"): return doors(P, ("quote", {"file": file, "name": name, "about": "one star", "figures": [{"figure": "HD360", "value": value, "page": 1, "words": words}]}))
     expect("a table of a cited paper goes in", printed("star", "0.906"), 0, "entered as `star`")
