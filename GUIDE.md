@@ -933,9 +933,23 @@ claude plugin install organum-closed@organum --scope project
 * **The rows of a table stay hidden** from Claude until you certify a challenge about it. Before that it sees the columns and the number of rows.
 * **Claude Code's own log is compared** with the trace each time Claude finishes, and you are told if they differ.
 
-Start with `/organum-closed:ask` and the claim. You certify with `/organum:certify`, as always. Programs that Claude may run can be fixed in advance in the project's folder `programs/`.
+* **How the work was done is proved too.** Each closed project has the challenge `HowIWorked` in its file `Workflow.lean`. Certify it before the others. At the end Claude uses `finish`: the software enters the log as a record, and
+  Lean checks that no step is missing, that no table's values were shown before you certified a challenge about it, and that you certified these rules first. It also lists every try, and every challenge you certified after its values were
+  seen. Claude can add stricter rules for a claim, and can't hand in a log of its own.
+* **Claude writes its own programs, shut in.** Each comes with at least three made-up cases and their answers, worked out by Claude, and runs on real data only once all are right. It has no internet and sees nothing but the files it is
+  given: whatever it needs is downloaded by the software, which writes down each file's address and fingerprint. Claude is told the columns, the number of rows, or the line where the program stopped. After a finished run the program stays as it
+  is, and a file that Claude looked into can't be an input. `HowIWorked` covers these rules too, and lists each program with its versions and runs. This needs Linux, or Ubuntu on Windows, with `sudo apt install bubblewrap`.
+* **A whole text** can be the task, with `/organum-closed:whole`. The software cuts it into sentences, and each gets a place: tested on data, concluded from others, followed into a cited paper, only printed there, not
+  testable, or no claim. The first challenge says only what that means, and you certify it before Claude goes on. It names the assumptions, and at the end `tree.html` shows which sentences lose their support if one of them is false.
+* **You choose which questions you read.** Claude hands in a list of all its questions, each with made-up answers that you would and wouldn't want. You certify some, and leave others with `/organum-closed:leave NAME` (or `all`). Claude certifies
+  those itself, and the answer says so. No value is shown until every question on the list is certified.
+* **"It can't be done" is a result.** Claude can say so at any step, with the reason, in `cannot.md` and in the log.
 
-**What it can't do:** you can switch the plugin off, though Claude Code's log then says so. And nobody can see what a model remembers from its training: it may know the data already.
+Start with `/organum-closed:ask` and the claim. You certify with `/organum:certify`, as always. A long challenge is shown in parts: type the same with `next` for the next one. If you'd rather give the programs yourself, fix them in advance in the project's folder `programs/`.
+
+**What it can't do:** you can switch the plugin off, though Claude Code's log then says so. The log is a file on your computer, so the proof shows that this log keeps the rules, not that nobody rewrote all of it. A page or a paper that Claude opens may
+print results, and the log only says that it was opened. And nobody can see what a model remembers from its training: it may know the data already. The cases of a program are Claude's own, so they show
+that it does what Claude expects, not that this is what you meant. The number of rows and the places where a program stops tell Claude a little about hidden data, and every such run is in the log.
 
 ## Use it with any other AI app
 

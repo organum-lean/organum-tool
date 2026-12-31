@@ -703,7 +703,8 @@ with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as d:
     expect("what the check finds is told without values", doors(("record", {"name": "again", **same})), 0, "the same id more than once: rows 2, 3", "only the person can say why", never=("Marshwood",))
     expect("other columns that tell the rows apart", doors(("record", {"name": "again", "id": "id,frogs", **same})), 0, "entered as `again`", never=("Marshwood",))
     expect("nothing outside the project", doors(("read", {"file": "../../../etc/passwd.txt"})), 0, "only the project's own files")
-    expect("a door that isn't there", doors(("run", {"program": "x"})), 0, "there is no tool run")
+    expect("a door that isn't there", doors(("walk", {"program": "x"})), 0, "there is no tool walk")
+    expect("a program that isn't there", doors(("run", {"program": "x"})), 0, "There is no such program here")
     expect("a draft in another namespace", doors(("draft", {"module": "Ask", "text": "namespace Ponds\nend Ponds\n"})), 0, "belongs in the namespace Organum.Ponds")
     expect("an argument it doesn't take", doors(("open", {"url": "x"})), 0, "open takes address, start, and not url")
     expect("only Organum's own tools", hook("PreToolUse", tool_name="Bash"), 0, '"deny"', "is closed")
@@ -715,6 +716,234 @@ with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as d:
     expect("another log than the trace is told", hook("Stop", transcript_path=str(log)), 0, "Other tools were used: Bash", "In the trace but not in")
     edit(trace, "visits", "other")
     expect("and a changed trace", hook("Stop", transcript_path=str(log)), 0, "broken at step")
+
+with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as d:
+    # the proof of how the work was done: the software writes the log, a person certifies the rules, and Lean checks one against the other
+    def closed_project(name):
+        tool("new", name, "--submitter", ANN, "--called", "tester", cwd=d)
+        P = Path(d) / name
+        tool("withdraw", "--example", cwd=P)
+        (P / "data/originals").mkdir(parents=True, exist_ok=True); (P / "data/originals" / f"{'a' * 16}.csv").write_text("pond,frogs\nMarshwood,41\nsouth,42\n", encoding="utf-8", newline="\n")
+        return P
+    def doors(P, *asks):
+        lines = "".join(json.dumps({"id": i, "method": "tools/call", "params": {"name": n, "arguments": a}}) + "\n" for i, (n, a) in enumerate(asks))
+        out = subprocess.run([sys.executable, "-c", "from organum.connect_mcp import main; main()", "--closed", str(P)], input=lines, capture_output=True, text=True, encoding="utf-8")
+        return out.returncode, "\n".join(json.loads(l)["result"]["content"][0]["text"] for l in out.stdout.splitlines()) + out.stderr
+    def certify(P, *names):
+        for n in names:
+            for args in (n, f"{n} next", f"{n} yes"):
+                out = subprocess.run([sys.executable, "-c", "from organum.claude_code import main; main()", "--connector", "1"], capture_output=True, text=True, encoding="utf-8",
+                                     input=json.dumps({"hook_event_name": "UserPromptExpansion", "session_id": "c", "cwd": str(P), "command_name": "organum:certify", "command_args": args}))
+            expect(f"{n} is certified in {P.name}", (out.returncode, out.stdout), 0, "certified by tester")
+    enter = ("record", {"file": f"{'a' * 16}.csv", "name": "visits", "about": "one visit", "columns": ["pond", "frogs"], "as_names": ["pond", "frogs"]})
+    def ask(P, name, plus=""):
+        return "draft", {"module": f"Ask{name}", "text": f"import Organum.Core\nimport {P.name}.Data.Visits\nimport {P.name}.Workflow\n\n/-! A question. -/\n\nnamespace Organum.{P.name}\n\n/-- how many frogs were heard in all. -/\ndef {name} (answer : Nat) : Prop := answer = (visits.value.map (·.frogs)).sum\n{plus}\nend Organum.{P.name}\n"}
+    look = ("read", {"file": "data/visits.csv"})
+    def reply(P, name, n): return "answer", {"challenge": name, "text": f"import {P.name}.Ask{name}\n\ntheorem answer : {name} {n} := by unfold {name}; decide +kernel\n"}
+
+    P = closed_project("Good")
+    stricter = """
+/-- no more than three answers are handed in. -/
+def fewTries : Rule := fun before s => s.did != "answer" || (before.filter (·.did == "answer")).length < 3
+
+/-- the usual rules, and no more than three answers. -/
+def Stricter (log : List Step) (work : Work) : Prop := KeptRules "Stricter" log work ∧ Always fewTries log ∧
+  Refuses fewTries (List.replicate 4 ⟨1, "AI", "answer", "Q", "", "", ""⟩)
+"""
+    expect("the rules come with the project", doors(P, enter, ask(P, "Total", stricter), ("finish", {})), 0, "Lean accepts the text", "no person has certified HowIWorked yet")
+    certify(P, "HowIWorked", "Total", "Stricter")
+    typed_in = ("answer", {"challenge": "HowIWorked", "text": "import Good.Workflow\n\ntheorem answer : HowIWorked [] ⟨0, [], [], [], [], [], \"\"⟩ := by unfold HowIWorked; decide +kernel\n"})
+    expect("a session that kept the rules", doors(P, look, reply(P, "Total", 9), reply(P, "Total", 83), ("finish", {})), 0, "Marshwood", "✗ refused", "✓ accepted", "HowIWorked holds for the log up to step", "Total: 2 tries, 1 accepted")
+    expect("the AI can't hand in a log", doors(P, typed_in), 0, "refused: the log is handed in by the software")
+    expect("nor say who it is", doors(P, ("read", {"file": "notes.md", "who": "person"})), 0, "read takes file, start, and not who")
+    expect("a stricter rule that the AI wrote holds too", doors(P, ("finish", {"challenge": "Stricter"})), 0, "Stricter holds")
+    expect("until it is broken", doors(P, reply(P, "Total", 8), ("finish", {"challenge": "Stricter"})), 0, "Lean refuses it: the log")
+    doors(P, ask(P, "Again")); certify(P, "Again")
+    expect("a question asked after its values were seen is named", doors(P, ("finish", {})), 0, "HowIWorked holds", "values of its own table were shown: Again")
+    expect("and the check still holds", tool("check", cwd=P), 0, "answered by Good.Answers.Work")
+    edit(P / "trace/trace.jsonl", '"asked": "Total"', '"asked": "Other"')
+    expect("a changed log", doors(P, ("finish", {})), 0, "the log is broken at step")
+
+    # programs that the AI writes itself, shut in
+    from organum import shut
+    P = closed_project("Own")
+    (P / "data/originals" / f"{'b' * 16}.csv").write_text("pond,frogs\nMarshwood,many\n", encoding="utf-8", newline="\n"); (P / "data/originals" / f"{'c' * 16}.csv").write_text("pond,frogs\nsouth,7\n", encoding="utf-8", newline="\n")
+    sums = "import csv, sys\nt = {}\nfor r in csv.DictReader(open(sys.argv[1])): t[r['pond']] = t.get(r['pond'], 0) + int(r['frogs'])\nprint('pond,frogs')\nfor p in sorted(t): print(f'{p},{t[p]}')\n"
+    def write(text, name="sums", gives="pond,frogs\na,3\n"): return "program", {"name": name, "about": "the frogs of each pond in all; one row is a pond", "text": text, "takes": ["file"], "gives": "record", "cases": [
+        {"inputs": ["pond,frogs\na,1\na,2\n"], "gives": gives}, {"inputs": ["pond,frogs\n"], "gives": "pond,frogs\n"}, {"inputs": ["pond,frogs\nb,1\na,2\n"], "gives": "pond,frogs\na,2\nb,1\n"}]}
+    def real(x, name="sums", called="total"): return "run", {"program": name, "name": called, "inputs": [f"{x * 16}.csv"]}
+    if not shut.space(P):
+        print("skip the AI's own programs: they can't be shut in on this computer")
+        expect("without a space that shuts them in, nothing runs", doors(P, write(sums), real("a")), 0, "sealed-off space", "hasn't passed its cases", never=("entered as",))
+    else:
+        doors(P); certify(P, "HowIWorked")
+        spy = f"import os, socket, sys\ntry: socket.create_connection(('127.0.0.1', {{port}}), 3); net = True\nexcept OSError: net = False\nprint('what,there')\nfor f in ({str(P)!r}, os.path.expanduser('~'), '/home', '/etc/passwd'): print(f'{{{{f}}}},{{{{os.path.exists(f)}}}}')\nprint(f'net,{{{{net}}}}')\nprint(' '.join(sorted(os.listdir('.'))) + ',' + str(len([k for k in os.environ if k.startswith('ORGANUM')])))\n"
+        import socket
+        with socket.create_server(("127.0.0.1", 0)) as door_: expect("a program sees its inputs, and nothing else", doors(P, write(spy.format(port=door_.getsockname()[1]), "spy")), 0, "/home,False", "/etc/passwd,False", f"{P},False", "net,False", "input1 program.py,0", never=(",True",))
+        expect("a program that fails its cases doesn't run on real data", doors(P, write(sums.replace("+ int", "- int")), real("a")), 0, "and you worked out", "hasn't passed its cases")
+        expect("a crash on real data gives no values", doors(P, write(sums), real("b")), 0, "it stopped with ValueError at line 3", never=("many",))
+        expect("a tested program gives a record, and no values", doors(P, real("a")), 0, "entered as `total`: 2 rows", "organum-mcp --closed . shut prog/own/sums.py", never=("Marshwood", "41"))
+        expect("then it stays as it is", doors(P, write(sums + "# other\n")), 0, "has already run on real data")
+        expect("an input can't be looked at any more", doors(P, ("sample", {"file": f"{'a' * 16}.csv", "form": False}), ("sample", {"file": f"{'a' * 16}.csv"})), 0, "only be shown as form", "aaaaaaaaa,00", never=("Marshwood", "41"))
+        expect("and what was looked at can't be an input", doors(P, ("sample", {"file": f"{'c' * 16}.csv", "form": False}), real("c", called="other")), 0, "south,7", "refused: you have seen")
+        expect("it may say that it can't be done", doors(P, ("cannot", {"why": "no table of newts exists", "tried": "two sites"})), 0, "written down in cannot.md")
+        expect("Lean checks all of it", doors(P, ("finish", {})), 0, "HowIWorked holds", "program sums: 2 versions, 2 real runs, 1 finished", "can't be done: no table of newts exists")
+        expect("the record can be made again", tool("check", cwd=P), 0, "answered by Own.Answers.Work")
+
+    # fetching in pieces, over a bad connection
+    from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+    big, asked_ = bytes(range(256)) * 5000, []
+    class Bad(BaseHTTPRequestHandler):
+        def log_message(self, *a): pass
+        def do_GET(self):
+            asked_.append(self.headers.get("Range"))
+            if self.path == "/no": self.send_response(404); self.end_headers(); return
+            b, m = big if self.path == "/big.bin" else b"small", re.fullmatch(r"bytes=(\d+)-(\d+)", self.headers.get("Range") or "")
+            part = b[int(m[1]):int(m[2]) + 1] if m else b
+            self.send_response(206 if m else 200); self.send_header("Content-Length", str(len(part)))
+            if m: self.send_header("Content-Range", f"bytes {m[1]}-{m[2]}/{len(b)}")
+            self.end_headers(); self.wfile.write(part[:len(part) // 2] if len(part) > 1000 and len(asked_) < 4 else part)      # the first pieces are cut off
+    site = ThreadingHTTPServer(("127.0.0.1", 0), Bad); __import__("threading").Thread(target=site.serve_forever, daemon=True).start()
+    at_ = f"http://127.0.0.1:{site.server_port}"
+    got, bad_, late_ = shut.fetch_all(P, [f"{at_}/big.bin", f"{at_}/small", f"{at_}/no"])
+    expect("a file comes whole over a bad connection", (int((P / got[f"{at_}/big.bin"]).read_bytes() != big), str(got) + str(bad_)), 0, "/small", "HTTPError")
+    before_ = len(asked_); shut.fetch_all(P, [f"{at_}/big.bin"]); expect("and isn't fetched twice", (len(asked_) - before_, ""), 0, "")
+    site.shutdown()
+    look_up = "import sys; from organum import closed; closed.at(sys.argv[1]); closed.get = lambda a: b'{\"results\": [{\"title\": \"Frogs\"}]}' if 'openalex' in a else b'pond,frogs,newts\\nMarshwood,41,2\\n' if a.endswith('csv') else b'<html>Frogs sing.</html>'; print(closed.search('frogs')); print(closed.open_('https://a.b/t.csv')); print(closed.open_('https://a.b/p'))"
+    out = subprocess.run([sys.executable, "-c", look_up, str(P)], capture_output=True, text=True, encoding="utf-8")
+    expect("a paper is searched, a table opened without its values, a page read", (out.returncode, out.stdout + out.stderr), 0, "None Frogs", "a table, saved as", "Frogs sing.", never=("Marshwood",))
+    expect("only https addresses are fetched", doors(P, ("fetch", {"addresses": ["file:///etc/passwd"]})), 0, "each beginning with https://")
+
+    # a whole text: its sentences, a first challenge, a list of questions that are certified or left, conclusions, and the tree
+    P = closed_project("Whole")
+    (P / "data/originals" / f"{'d' * 16}.html").write_text("<html><body><p>Menu</p><h1>Frogs in ponds</h1>\n<p>Three ponds held 83 frogs in all. They need water to live [1].</p>\n<p>The counts are high because the ponds are kept clean.</p><p>We thank Ann.</p>\n<p>References</p></body></html>", encoding="utf-8")
+    (P / "data/originals" / f"{'e' * 16}.txt").write_text("Frogs were kept dry, e.g. in a box.\nWithout water, all 12 frogs died within a day.\n", encoding="utf-8")
+    first = """import Organum.Core
+import Whole.Task
+import Whole.Data.Entry
+
+/-! The first challenge. -/
+
+namespace Organum.Whole
+
+/-- the whole text is formalized: each of its sentences has a place, cited papers are followed one step, and it is said what is lost if the ponds aren't what keeps the counts high. -/
+def WholeText (tree : List Place) (assumptions : List Assumption) (whatIf : List (Doubt × List Ref)) : Prop :=
+  tree ≠ [] ∧ (Formalizes (entry.value.map fun r => ⟨r.source, r.n, r.words⟩) 1 ["no immigration"] tree assumptions whatIf ∧ 0 < assumptions.length)
+
+end Organum.Whole
+"""
+    questions = """import Organum.Core
+import Whole.Task
+import Whole.Data.Visits
+
+/-! The questions. -/
+
+namespace Organum.Whole
+
+/-- how many frogs a table holds in all. -/
+def inAll : Question where
+  Table := List VisitsRow
+  Reply := Nat
+  asks t r := r = (t.map (·.frogs)).sum
+  right := [([⟨"a", 1⟩, ⟨"b", 2⟩], (3 : Nat)), ([], (0 : Nat))]
+  wrong := [([⟨"a", 1⟩, ⟨"b", 2⟩], (2 : Nat)), ([⟨"a", 4⟩], (1 : Nat))]
+  ifTrue := ([⟨"a", 40⟩, ⟨"b", 43⟩, ⟨"c", 0⟩], (83 : Nat))
+  ifFalse := ([⟨"a", 4⟩, ⟨"b", 3⟩, ⟨"c", 0⟩], (7 : Nat))
+  real := visits.value
+
+/-- `answer` is the number of frogs in all recorded ponds together. -/
+def InAll (answer : Nat) : Prop := inAll.Answered answer
+
+/-- counts are high if frogs came (`w.1`) or if clean ponds kept them (`w.2`). -/
+def clean : Argument where
+  World := Bool × Bool
+  found w := w.1 || w.2
+  assumed w := w.1 = false
+  so w := w.2 = true
+  otherwise w := w.1 = true
+  needed := true
+
+/-- the conclusion that clean ponds are the cause follows, if no frogs came from elsewhere. -/
+def Clean : Prop := clean.Holds
+
+end Organum.Whole
+"""
+    whole_tree = """import Whole.First
+import Whole.Ask
+import Whole.Data.Dry
+import Whole.Answers.{A}
+import Whole.Answers.{B}
+
+def words : List Sentence := entry.value.map fun r => ⟨r.source, r.n, r.words⟩
+def tree : List Place := [
+  { sentence := nth words 1, depth := 0, ending := .noClaim "a title" },
+  { sentence := nth words 2, depth := 0, ending := .tested inAll (83 : Nat), says := "83 frogs in 3 ponds" },
+  { sentence := nth words 3, depth := 0, ending := .follows, needs := [("ref 1", 2)], rank := 1 },
+  { sentence := nth words 4, depth := 0, ending := .derived clean, says := "clean ponds are the cause, if no frogs came", needs := [("text", 2)], assumes := ["no immigration"], rank := 1 },
+  { sentence := nth words 5, depth := 0, ending := .noClaim "thanks" },
+  { sentence := nth (dry.value.map fun r => ⟨r.source, r.n, r.words⟩) 2, depth := 1, ending := .printed "no table is given" }]
+
+theorem answer : WholeText tree [⟨"no immigration", "No frogs came from other ponds."⟩] [(.assumption "no immigration", [("text", 4)]), (.sentence ("text", 2), [("text", 2), ("text", 4)])] := by
+  refine ⟨by simp [tree], ⟨by decide +kernel, ?_⟩, by decide⟩; unfold tree
+  repeat (first | exact trivial | refine ⟨trivial, ?_⟩ | refine ⟨Answers.{A}.answer, ?_⟩ | refine ⟨Answers.{B}.answer, ?_⟩)
+"""
+    def leave(P, words):
+        out = subprocess.run([sys.executable, "-c", "from organum.claude_code import main; main()", "--connector", "2"], capture_output=True, text=True, encoding="utf-8",
+                             input=json.dumps({"hook_event_name": "UserPromptExpansion", "session_id": "c", "cwd": str(P), "command_name": "organum-closed:leave", "command_args": words}))
+        return out.returncode, out.stdout + out.stderr
+    def shown_in_parts(P, args):
+        out = subprocess.run([sys.executable, "-c", "from organum.claude_code import main; main()", "--connector", "1"], capture_output=True, text=True, encoding="utf-8",
+                             input=json.dumps({"hook_event_name": "UserPromptExpansion", "session_id": "c", "cwd": str(P), "command_name": "organum:certify", "command_args": args}))
+        return out.returncode, out.stdout + out.stderr
+    def method(name): return "method", {"name": name, "sentence": "a sentence", "granted": "every pond counts", "wanted": ["the number", "a small number", "zero"], "unwanted": ["the mean", "two ponds only", "another year", "newts too", "a guess"]}
+    cut_ = lambda f, name, **k: ("sentences", {"file": f, "name": name, "source": {"entry": "text"}.get(name, "ref 1"), **k})
+    expect("the software cuts a text into sentences", doors(P, cut_(f"{'d' * 16}.html", "entry", first="Frogs in ponds", last="We thank Ann."), ("draft", {"module": "First", "text": first})), 0, "5 sentences", "3. They need water to live [1].", "Lean accepts", never=("Menu",))
+    expect("a first challenge whose tree couldn't be shown is told at once", doors(P, ("draft", {"module": "Odd", "text": first.replace("WholeText", "OddText").replace("tree ≠ [] ∧", "tree = [] ∨")})), 0, "no tree could be shown for OddText", never=("leaves open",)); expect("and one that leaves a table open", doors(P, ("draft", {"module": "Odd", "text": first.replace("WholeText (tree", "OddText (rows : List EntryRow) (tree").replace("0 < assumptions.length", "0 < rows.length")})), 0, "it leaves open rows in OddText", never=("no tree",)); (P / "Whole/Odd.lean").unlink()
+    expect("a long challenge is shown in parts", shown_in_parts(P, "WholeText"), 0, "PART 1 OF 2", "WholeText next", never=("WholeText yes",))
+    expect("and isn't certified before the last one", shown_in_parts(P, "WholeText yes"), 0, "PART 2 OF 2", "WholeText yes", never=("certified by",))
+    expect("but then it is", shown_in_parts(P, "WholeText yes"), 0, "certified by tester"); certify(P, "HowIWorked")
+    expect("a list needs the method for each question", doors(P, cut_(f"{'e' * 16}.txt", "dry"), enter, ("draft", {"module": "Ask", "text": questions}), ("ready", {"questions": ["InAll", "Clean"]})), 0, "2 sentences", "use `method` for each question first: InAll, Clean")
+    expect("a question put together on the spot is told of at once", doors(P, ("draft", {"module": "Spot", "text": questions.replace("inAll.Answered", "(id inAll).Answered")})), 0, "InAll: the tree takes only a question", never=("InAll, Clean:",)); (P / "Whole/Spot.lean").unlink()
+    expect("no value opens while the list waits", doors(P, method("InAll"), method("Clean"), ("ready", {"questions": ["InAll", "Clean"]}), look), 0, "2 questions are listed", "hidden", never=("Marshwood",))
+    expect("the first challenge can't be left", leave(P, "WholeText"), 0, "not on the list")
+    asks_ = lambda name: ("certify", {"name": name, "asks": "it asks what the sentence says and leaves nothing out at all"})
+    expect("the AI can't certify what wasn't left to it", doors(P, asks_("Clean")), 0, "hasn't left Clean to you")
+    certify(P, "InAll"); expect("one question is certified, the other is waiting", doors(P, look), 0, "hidden", never=("Marshwood",))
+    expect("the person leaves one", leave(P, "all"), 0, "left to the AI: Clean")
+    expect("then the AI certifies it, and the values open", doors(P, asks_("Clean"), look, ("answer", {"challenge": "InAll", "text": "import Whole.Ask\n\ntheorem answer : InAll 83 := by\n  unfold InAll Question.Answered Question.tried inAll; decide +kernel\n"}),
+        ("answer", {"challenge": "Clean", "text": "import Whole.Ask\n\ntheorem answer : Clean := by\n  refine ⟨?_, ?_, ⟨(false, true), by simp [clean]⟩, ⟨(true, false), by simp [clean]⟩⟩ <;> (intro w; rcases w with ⟨a, b⟩; revert a b; simp [clean])\n"})), 0, "certified by you, and no person did", "Marshwood", "accepted: InAll 83", "accepted: Clean")
+    for c, k in (("InAll", "{A}"), ("Clean", "{B}")): whole_tree = whole_tree.replace(k, next(f.stem for f in (P / "Whole/Answers").glob("Try*.lean") if f"An answer to {c}" in f.read_text(encoding="utf-8")))
+    hand = lambda *change: ("answer", {"challenge": "WholeText", "text": whole_tree.replace(*change) if change else whole_tree})
+    expect("a wrong tree is refused", doors(P, hand('"no immigration", [("text", 4)]', '"no immigration", []'), hand("def tree", "def other : Question := inAll\ndef tree"), hand("nth words 5", '⟨"text", 5, "We thank Bob."⟩')), 0, "is false", "a question can't be made in the answer", never=("✓ accepted",))
+    apart = whole_tree[:whole_tree.index("theorem answer")]
+    lines_ = apart.split("\n"); cut_at = max(i for i, l in enumerate(lines_) if l.startswith("import")) + 1
+    expect("a tree in a module of its own is refused", doors(P, ("draft", {"module": "Tree", "text": "\n".join([*lines_[:cut_at], "", "/-! The tree. -/", "", "namespace Organum.Whole", *lines_[cut_at:], "end Organum.Whole", ""])}),
+        ("answer", {"challenge": "WholeText", "text": "import Whole.Tree\n\n" + whole_tree[whole_tree.index("theorem answer"):]})), 0, "Lean accepts the text", "has to stand in the answer itself", never=("✓ accepted",)); (P / "Whole/Tree.lean").unlink()
+    expect("finishing before that says so", doors(P, ("finish", {})), 0, "NOT FINISHED: no answer to WholeText")
+    expect("a word that only asks how a place ends isn't a part of the tree", doors(P, ("draft", {"module": "Shape", "text": "import Whole.Task\n\n/-! A form. -/\n\nnamespace Organum.Whole\n\n/-- whether it is a conclusion. -/\ndef concluded (p : Place) : Bool := match p.ending with\n  | .derived _ => true\n  | _ => false\n\nend Organum.Whole\n"})), 0, "Lean accepts the text")
+    whole_tree = "import Whole.Shape\n" + whole_tree
+    (P / "Whole/Twin.lean").write_text("import Whole.Ask\n\nnamespace Organum.Whole\ndef Twin.inAll : Question := Organum.Whole.inAll\nend Organum.Whole\n", encoding="utf-8")
+    expect("a question that only has the name of a certified one is refused", doors(P, ("answer", {"challenge": "WholeText", "text": "import Whole.Twin\n" + whole_tree.replace(".tested inAll", ".tested Twin.inAll")})), 0, "no certified challenge asks", "Twin.inAll", never=("✓ accepted",)); (P / "Whole/Twin.lean").unlink()
+    expect("the right one is kept", doors(P, hand(), ("finish", {})), 0, "✓ accepted", "tree.html", "HowIWorked holds", "left them to it: Clean")
+    expect("and shown with who certified what", (0, (P / "tree.md").read_text(encoding="utf-8")), 0, "certified by the AI", "Without water, all 12 frogs died", "1 of the other 5 sentences lose their support: text 4", "1 of 6 sentences lose their support: text 4")
+    rows_ = [l.strip().rstrip("],").strip() if l.endswith("}]") else l.strip().rstrip(",") for l in whole_tree.split("\n") if l.startswith("  { sentence")]
+    back = whole_tree[:whole_tree.index("def tree")] + "".join(f"def p{i} : Place := {rows_[i]}\n" for i in reversed(range(len(rows_)))) + "def tree : List Place := [" + ", ".join(f"p{i}" for i in range(len(rows_))) + "]\n\n" + whole_tree[whole_tree.index("theorem answer"):]
+    expect("places written in another order keep their own questions", doors(P, ("answer", {"challenge": "WholeText", "text": back})), 0, "✓ accepted")
+    expect("on the page too", (0, "\n".join(l for l in (P / "tree.md").read_text(encoding="utf-8").split("\n") if "question " in l)), 0, "question InAll, certified by a person", "question Clean, certified by the AI", never=("83 frogs in 3 ponds* (question Clean",))
+    place = lambda n, says, needs: ["place", ["text", str(n), "words", "0", "derived" if needs else "tested", "", says], [], needs]
+    expect("a sentence that its own answer goes against isn't shown as fine", (0, __import__("organum.tree", fromlist=["show"]).show("X", [place(1, "NO: 5", []), place(2, "so", ["text 1"]), place(3, "7", [])], [("Q", "a person")] * 3)[0]), 0, "goes against text 1. So these lose support: text 2.", "text 3, answered from data.**")
+    from organum import tree
+    expect("abbreviations don't end a sentence", (0, "|".join(tree.cut("In E. coli, e.g. strain K12, it grew. We saw 3.5 turns [2]. Why? See Fig. 2.\nA heading\nThe next\nline goes on."))), 0, "In E. coli, e.g. strain K12, it grew.|We saw 3.5 turns [2].|Why?|See Fig. 2.|A heading|The next line goes on.")
+
+    P = closed_project("Older")
+    (P / "trace").mkdir(); first = {"n": 1, "door": "read", "asked": "notes.md", "got": "", "at": "", "before": "start"}
+    (P / "trace/trace.jsonl").write_text(json.dumps({**first, "mark": hashlib.sha256(json.dumps(first, sort_keys=True).encode()).hexdigest()}, sort_keys=True) + "\n", encoding="utf-8")
+    doors(P); certify(P, "HowIWorked")
+    expect("a log that an older version began", doors(P, ("finish", {})), 0, "begun by an older version", never=("HowIWorked holds",))
+
+    P = closed_project("Late")
+    doors(P, enter, ask(P, "Total")); certify(P, "Total"); doors(P, look); certify(P, "HowIWorked")
+    expect("rules certified after the values were seen", doors(P, ("finish", {})), 0, "Lean refuses it: the log", never=("HowIWorked holds",))
 
 with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as d:
     # an answer put to use
