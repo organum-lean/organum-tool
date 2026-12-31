@@ -544,8 +544,19 @@ def draft(module, text):
         if r.returncode: return (r.stdout + r.stderr)[-3000:]
         firsts = {m[1]: way_to(d, m[1], f"{NAME}.{module}") for m in re.finditer(r"(?ms)^def (\w+)\b(.*?)(?=^(?:def|theorem|/--|end)\b|\Z)", re.sub(r"(?s)/-(?!-).*?-/|--[^\n]*", " ", text)) if re.search(r"\bFormalizes\b", m[2])}
         lost, loose = [c for c, (w, _) in firsts.items() if w is None], [f"{b} in {c}" for c, (_, bs) in firsts.items() for b in bs]
+        there = places_in(text) if firsts else None
         return "Lean accepts the text." + (f" But no tree could be shown for {', '.join(lost)}, so its answer would be refused: join `Formalizes` to the rest only with `∧`. Change it before the person certifies it." if lost else "") + \
-            (f" But it leaves open {', '.join(loose)}, so an answer could fill in anything that fits. If it is a table or something from it, name the record itself, such as `counts.value`. Change it before the person certifies it, or tell them why it is open." if loose else "")
+            (f" But it leaves open {', '.join(loose)}, so an answer could fill in anything that fits. If it is a table or something from it, name the record itself, such as `counts.value`. Change it before the person certifies it, or tell them why it is open." if loose else "") + \
+            (f" But it makes a place of the tree itself: `{there}`. The tree stands only in the answer, so that answer would be refused. Change it before the person certifies it." if there else "")
+
+
+def places_in(text):
+    """The first line that makes a tested or derived place, or None. A pattern that only asks how a place ends makes none."""
+    bare = re.sub(r'(?s)/-.*?-/|--[^\n]*|"(?:[^"\\]|\\.)*"', lambda m: re.sub(r"[^\n]", " ", m[0]), text)
+    blank = lambda m: re.sub(r"[^\n]", " ", m[0])
+    for asks in (r"(?<![<|])\|(?!\|)(?:(?!\b(?:fun|do|by|let|have|show|from|if|then|else|at|with)\b)[\w.\s,⟨⟩()|])*=>", r"\blet\s+\.(?:tested|derived)\b[\w\s.]*:=", r"\bmatches\s+\.(?:tested|derived)\b(?:\s+(?:_|\.\.))*"): bare = re.sub(asks, blank, bare)
+    m = re.search(r"\b(?:tested|derived)\b", bare)
+    return " ".join(text.splitlines()[bare[:m.start()].count("\n")].split())[:160] if m else None
 
 
 def way_to(root, challenge, module):
@@ -636,7 +647,7 @@ def tree_of(challenge, text):
     bare = re.sub(r'(?s)/-.*?-/|--[^\n]*|"(?:[^"\\]|\\.)*"', " ", text)
     for m in sorted(behind(text)):
         if re.fullmatch(rf"{NAME}\.(?:Task|Workflow|(?:Data|Answers)\..*)", m) or not (f := P / (m.replace(".", "/") + ".lean")).exists(): continue
-        if re.search(r"(?<!\w)\.?(?:tested|derived)\s+[\w(]", re.sub(r'(?s)/-.*?-/|--[^\n]*|"(?:[^"\\]|\\.)*"', " ", f.read_text(encoding="utf-8"))): return f"the tree has to stand in the answer itself, and {m} holds a part of it. Copy it into the answer"
+        if line := places_in(f.read_text(encoding="utf-8")): return f"the tree has to stand in the answer itself, and {m} holds a part of it: `{line}`. Copy it into the answer"
     named = re.findall(r"\b(?:tested|derived)\s+(?:\(\s*)?([A-Za-z_][\w.]*)", bare)
     asks = lambda q: rf"(?<![\w']){re.escape(q)}\.(?:Answered|Holds)\b"
     if len(named) != len(re.findall(r"\b(?:tested|derived)\b", bare)): return "after `tested` or `derived`, give the name of a question or argument that a certified challenge asks"
@@ -708,9 +719,11 @@ theorem answer : {challenge} ({name}.value.map fun r => ⟨r.n, r.who, r.did, r.
         said = organum("answer", challenge, str(f), "--ai", "none: put together by organum-mcp")
     ok = "✓ accepted" in said
     note("accepted" if ok else "refused", challenge, said.encode())
+    open_ = [c for c, a, b in questions if not b and c != challenge]
     return (f"Lean accepts it: {challenge} holds for the log up to step {upto}.\n" if ok else f"Lean refuses it: the log up to step {upto} breaks a rule of {challenge}, or this check failed.\n{said[-1500:]}\n") + \
         "".join(f"- {c}: {a} tries, {b} accepted\n" for c, a, b in questions) + (f"Certified after values of its own table were shown: {', '.join(late)}\n" if late else "") + (f"Certified by the AI, because the person left them to it: {', '.join(by_ai)}\n" if by_ai else "") + \
         "".join(f"- program {c}: {a} versions, {b} real runs, {d} finished\n" for c, a, b, d in made) + "".join(f"- can't be done: {s}\n" for s in stopped) + \
+        (f"NOT FINISHED: no answer to {', '.join(open_)} was accepted. This shows only that the rules were kept so far. Tell the person so first.\n" if open_ else "") + \
         "It rests on this software having written down every step. Someone with access to this computer could rewrite the whole log. What you do from now on isn't in it: use `finish` again."
 
 

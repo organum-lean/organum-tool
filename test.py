@@ -918,6 +918,9 @@ theorem answer : WholeText tree [⟨"no immigration", "No frogs came from other 
     lines_ = apart.split("\n"); cut_at = max(i for i, l in enumerate(lines_) if l.startswith("import")) + 1
     expect("a tree in a module of its own is refused", doors(P, ("draft", {"module": "Tree", "text": "\n".join([*lines_[:cut_at], "", "/-! The tree. -/", "", "namespace Organum.Whole", *lines_[cut_at:], "end Organum.Whole", ""])}),
         ("answer", {"challenge": "WholeText", "text": "import Whole.Tree\n\n" + whole_tree[whole_tree.index("theorem answer"):]})), 0, "Lean accepts the text", "has to stand in the answer itself", never=("✓ accepted",)); (P / "Whole/Tree.lean").unlink()
+    expect("finishing before that says so", doors(P, ("finish", {})), 0, "NOT FINISHED: no answer to WholeText")
+    expect("a word that only asks how a place ends isn't a part of the tree", doors(P, ("draft", {"module": "Shape", "text": "import Whole.Task\n\n/-! A form. -/\n\nnamespace Organum.Whole\n\n/-- whether it is a conclusion. -/\ndef concluded (p : Place) : Bool := match p.ending with\n  | .derived _ => true\n  | _ => false\n\nend Organum.Whole\n"})), 0, "Lean accepts the text")
+    whole_tree = "import Whole.Shape\n" + whole_tree
     expect("the right one is kept", doors(P, hand(), ("finish", {})), 0, "✓ accepted", "tree.html", "HowIWorked holds", "left them to it: Clean")
     expect("and shown with who certified what", (0, (P / "tree.md").read_text(encoding="utf-8")), 0, "certified by the AI", "Without water, all 12 frogs died", "2 of 6 sentences lose their support: text 2, text 4")
     from organum import tree
