@@ -1064,6 +1064,8 @@ with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as d:
     (D / "long.csv").write_text("a,b\n" + "".join(f"{i % 977}.5,{i % 13}\n" for i in range(3000)), encoding="utf-8")
     expect("a table too long for Lean", tool("record", str(D / "long.csv"), "--about", "One number", "--from", "person", "--detail", "me", "--unseen", cwd=P), 1, "can't take 3000 rows like these in one piece", "at most 1500 rows")
     expect("of which nothing stays", (int((P / "data/long.csv").exists()), ""), 0)
+    (D / "dense.csv").write_text("a,b\n" + "".join(f"{1000 + i * 7919 % 9000},{1000 + i * 3571 % 9000}\n" for i in range(1300)), encoding="utf-8")      # under 30 kB as Lean
+    expect("a shorter one that Lean can't take either", tool("record", str(D / "dense.csv"), "--about", "Two numbers", "--from", "person", "--detail", "me", "--unseen", cwd=P), 1, "can't take 1300 rows like these in one piece", "at most 650 rows")
     expect("a paper that isn't here", tool("record", str(outside), "--name", "paperless", "--type", "flow=String", "--about", "One visit", "--from", "paper", "--unseen", cwd=P), 0, "not said which", "whether a person or an AI read it")
     expect("taken out again", tool("withdraw", "paperless", cwd=P), 0, "took paperless out")
     expect("so the record says it", lean("Quick"), 0, "Nobody looked at it before it was entered.")

@@ -14,7 +14,7 @@ inductive instance let macro match mut mutual namespace notation of open prefix 
 structure syntax then theorem universe variable where while with Type Prop Sort true false""".split())
 FORMATS = (".csv", ".tsv", ".json", ".jsonl")
 RUN = ("command", "language", "version", "code", "inputs", "output", "who", "day")      # the details of a program's run, as Organum/Standard.lean wants them
-TRIED = 30_000          # from this length on, Lean tries a table before it is entered
+TRIED = 15_000          # from this length on, Lean tries a table before it is entered. The shortest we saw it refuse had about 24,000
 MAX_BYTES = 90_000      # Organum takes files under 100 KB
 
 
