@@ -369,7 +369,7 @@ def cannot(why, tried=""):
 
 
 def run(program="", name="", inputs=(), about=""):
-    """Run a program on real data: one that you wrote with `program` and that passed its cases, or a fixed one. `name` is the name for the record it gives, `inputs` are what it takes, in order: names of saved files, or numbers. You are told only the columns, the number of rows or how it stopped. Without a program: the list of them."""
+    """Run a program on real data: one that you wrote with `program` and that passed its cases, or a fixed one. `name` is the name for the record it gives, `inputs` are what it takes, in order: names of saved files, or numbers. You are told only the columns, the number of rows or how it stopped. Without a program: the list of them. One run may take 25 minutes, use 8 GB of memory and four processes. For more, let the program take a number for the part and run it part by part."""
     if own(program): return real_run(program, name, inputs)
     if not (P / "programs" / "programs.json").exists(): return "There is no such program here. Those you wrote: " + (", ".join(sorted(f.stem for f in (P / OWN).glob("*.py"))) or "none")
     known = programs()
