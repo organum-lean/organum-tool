@@ -762,7 +762,7 @@ def Stricter (log : List Step) (work : Work) : Prop := KeptRules "Stricter" log 
     expect("a question asked after its values were seen is named", doors(P, ("finish", {})), 0, "HowIWorked holds", "values of its own table were shown: Again")
     expect("and the check still holds", tool("check", cwd=P), 0, "answered by Good.Answers.Work")
     edit(P / "trace/trace.jsonl", '"asked": "Total"', '"asked": "Other"')
-    expect("a changed log", doors(P, ("finish", {})), 0, "the log is broken at step")
+    expect("a changed log", doors(P, ("finish", {})), 0, "the log is broken at step"); edit(P / "trace/trace.jsonl", '"asked": "Other"', '"asked": "Total"')
 
     # programs that the AI writes itself, shut in
     from organum import shut
