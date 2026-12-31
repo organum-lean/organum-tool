@@ -101,7 +101,63 @@ def KeptRules (rules : String) (log : List Step) (work : Work) : Prop :=
     once ((log.filter fun s => s.did == "certified" && s.who == "AI").map (·.what)), programsIn log,
     (log.filter (·.did == "cannot")).map (·.what), (log.getLast?.map (·.mark)).getD ""⟩
 
-instance (rule : Rule) (log : List Step) : Decidable (Always rule log) := by unfold Always; infer_instance
+/-! How Lean works a rule out: step by step, and it looks at the steps before only where the rule asks for them. The proofs say that this comes to the same. Without it a log of
+some hundred steps takes more memory than most computers have. -/
+
+/-- the rule at every step from number `i` on, where `rest` is what is left of the log. -/
+def alwaysFrom (rule : Rule) (log : List Step) : Nat → List Step → Bool
+  | _, [] => true
+  | i, s :: rest => rule (log.take i) s && alwaysFrom rule log (i + 1) rest
+
+theorem alwaysFrom_iff (rule : Rule) (log : List Step) : ∀ (rest : List Step) (i : Nat), log.drop i = rest →
+    (alwaysFrom rule log i rest = true ↔ ∀ j, (h : j < log.length) → i ≤ j → rule (log.take j) log[j] = true)
+  | [], i, e => by
+    have : log.length ≤ i := List.drop_eq_nil_iff.mp e
+    exact ⟨fun _ j h hij => by omega, fun _ => rfl⟩
+  | s :: rest, i, e => by
+    have hi : i < log.length := by
+      rcases Nat.lt_or_ge i log.length with h | h
+      · exact h
+      · rw [List.drop_eq_nil_of_le h] at e; cases e
+    rw [List.drop_eq_getElem_cons hi] at e
+    injection e with e1 e2
+    simp only [alwaysFrom, Bool.and_eq_true, alwaysFrom_iff rule log rest (i + 1) e2, ← e1]
+    constructor
+    · intro ⟨a, b⟩ j h hij
+      rcases Nat.eq_or_lt_of_le hij with x | x
+      · subst x; exact a
+      · exact b j h x
+    · exact fun a => ⟨a i hi (Nat.le_refl i), fun j h hij => a j h (by omega)⟩
+
+instance (rule : Rule) (log : List Step) : Decidable (Always rule log) :=
+  decidable_of_iff (alwaysFrom rule log 0 log = true) ((alwaysFrom_iff rule log log 0 rfl).trans ⟨fun h i hi => h i hi (Nat.zero_le i), fun h i hi _ => h i hi⟩)
+
+/-- the first rule in one pass, with the number and the mark that the next line must name. -/
+def chained : Nat → String → List Step → Bool
+  | _, _, [] => true
+  | n, mark, s :: rest => s.n == n && s.before == mark && chained (n + 1) s.mark rest
+
+theorem chained_iff (log : List Step) : ∀ (rest : List Step) (i : Nat), log.drop i = rest →
+    chained ((log.take i).length + 1) (((log.take i).getLast?.map (·.mark)).getD "start") rest = alwaysFrom nothingMissing log i rest
+  | [], _, _ => rfl
+  | s :: rest, i, e => by
+    have hi : i < log.length := by
+      rcases Nat.lt_or_ge i log.length with h | h
+      · exact h
+      · rw [List.drop_eq_nil_of_le h] at e; cases e
+    rw [List.drop_eq_getElem_cons hi] at e
+    injection e with e1 e2
+    have t : log.take (i + 1) = log.take i ++ [s] := by rw [← e1]; exact (List.take_append_getElem hi).symm
+    have := chained_iff log rest (i + 1) e2
+    rw [t] at this
+    simp only [List.length_append, List.length_singleton, List.getLast?_append, List.getLast?_singleton, Option.some_or, Option.map_some, Option.getD_some] at this
+    simp only [chained, alwaysFrom, this, nothingMissing]
+
+instance (priority := high) (log : List Step) : Decidable (Always nothingMissing log) :=
+  decidable_of_iff (chained 1 "start" log = true)
+    (by have h := chained_iff log log 0 rfl; simp only [List.take_zero, List.length_nil, List.getLast?_nil, Option.map_none, Option.getD_none, Nat.zero_add] at h; rw [h]
+        exact (alwaysFrom_iff nothingMissing log log 0 rfl).trans ⟨fun h i hi => h i hi (Nat.zero_le i), fun h i hi _ => h i hi⟩)
+
 instance (rule : Rule) (log : List Step) : Decidable (Refuses rule log) := by unfold Refuses; infer_instance
 instance (rules : String) (log : List Step) (work : Work) : Decidable (KeptRules rules log work) := by unfold KeptRules; infer_instance
 

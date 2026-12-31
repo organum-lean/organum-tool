@@ -11,7 +11,7 @@ import csv, datetime, hashlib, io, json, os, re, shutil, subprocess, sys, tempfi
 from collections import Counter
 from importlib.metadata import version
 from pathlib import Path
-from . import shut
+from . import shut, team
 
 P = NAME = T = KEEP = None      # the project, set by `at`
 TOOLS = os.environ.get("ORGANUM_DOOR", "mcp__plugin_organum-closed_door__")      # what Claude Code calls the doors, in full, so that nobody else's tool can pass for one
@@ -34,7 +34,7 @@ TABLES = (".csv", ".tsv", ".json", ".jsonl", ".xlsx", ".xls", ".zip", ".gz", ".r
 def steps(): return [json.loads(l) for l in T.read_text(encoding="utf-8").splitlines()] if T.exists() else []
 
 
-WHO = os.environ.get("DOOR_WHO", "AI")      # who sits at this door: set by whoever starts it, never by a request
+WHO = LEAD = os.environ.get("DOOR_WHO", "AI")      # who sits at this door: set by whoever starts it, never by a request
 
 CALL = None      # the request that is being answered, until an entry carries it
 
@@ -342,6 +342,7 @@ def real_run(name, called_, inputs):
     note("run", f"{name} {' '.join(map(str, inputs))}", code)
     note("real run", mark, b"", "software", name)
     for m in dict.fromkeys(marks): note("used", m, b"", "software", name)
+    if known["gives"] == "record": team.keep_name(called_)
     command = f"organum-mcp --closed . shut {OWN}/{name}.py {' '.join(args)}"
     if known["gives"] == "file":
         d = subprocess.run([sys.executable, "-c", "from organum.connect_mcp import main; main()", *command.split()[1:]], cwd=P, capture_output=True, stdin=subprocess.DEVNULL)
@@ -456,6 +457,7 @@ def sentences(file, name, source, first="", last=""):
     z = t.index(last, a) + len(last) if last else len(t)
     rows = tree.cut(t[a:z])
     if not rows: raise ValueError("no sentence was found")
+    if team.on(): source = team.me()      # so that each source in the tree is a paper with workers of its own
     if len(rows) > 1000: raise ValueError(f"these are {len(rows)} sentences, and at most 1,000 fit. Give first and last")
     o = io.StringIO(); w = csv.writer(o, lineterminator="\n"); w.writerow(["source", "n", "words"]); w.writerows([source, i, x] for i, x in enumerate(rows, 1))
     note("sentences", f"{name}: {file}, {len(rows)} sentences, from \"{first or 'the start'}\" to \"{last or 'the end'}\"", o.getvalue().encode())
@@ -532,7 +534,7 @@ def leave(words):
 
 def draft(module, text):
     """Save a Lean file with definitions and challenges, and compile it. A table that is still hidden is empty while it compiles."""
-    if not re.fullmatch(r"[A-Z]\w{0,30}", module) or module in ("Data", "Answers", "Process", "Trace", "Claims", "Workflow", "Task"): raise ValueError("give a module name such as Challenge")
+    if not re.fullmatch(r"[A-Z]\w{0,30}", module) or module in ("Data", "Answers", "Process", "Trace", "Claims", "Workflow", "Task", "Team"): raise ValueError("give a module name such as Challenge")
     note("draft", module, text.encode())
     if bad := rules(text): return "refused: " + "; ".join(bad)
     if not re.search(rf"(?m)^namespace\s+Organum\.{NAME}\b", text): return f"refused: everything here belongs in the namespace Organum.{NAME}, which `organum check` asks for"
@@ -628,6 +630,9 @@ def answer(challenge, text):
         f.write_text(text, encoding="utf-8")
         said = organum("answer", challenge, str(f), "--ai", os.environ.get("DOOR_AI", "Claude"))
     note("accepted" if "✓ accepted" in said else "refused", challenge, said.encode())
+    if "✓ accepted" in said and about_task(challenge) and team.on():
+        for x in dict.fromkeys(HANGS[0]): note("in tree", x, b"", "software")
+        for q, x in dict.fromkeys(HANGS[1]): note("hangs", q, b"", "software", x)
     if "✓ accepted" in said and about_task(challenge): said += "\nThe tree is in tree.html and tree.md, for the person."
     return said[-3000:]
 
@@ -652,6 +657,9 @@ def home_of(challenge):
 def about_work(challenge):
     """Whether a challenge is about the log of the work. Its log may only come from here."""
     return "structure Step where" in "\n".join(json.loads((P / "challenges" / f"{challenge}.json").read_text(encoding="utf-8"))["lean"])
+
+
+HANGS = [], []      # the papers of the tree that was read last, and each of its questions with the paper from which it hangs
 
 
 def about_task(challenge):
@@ -694,7 +702,7 @@ def tree_of(challenge, text):
     from . import tree
     bare = re.sub(r'(?s)/-.*?-/|--[^\n]*|"(?:[^"\\]|\\.)*"', " ", text)
     for m in sorted(behind(text)):
-        if re.fullmatch(rf"{NAME}\.(?:Task|Workflow|(?:Data|Answers)\..*)", m) or not (f := P / (m.replace(".", "/") + ".lean")).exists(): continue
+        if re.fullmatch(rf"{NAME}\.(?:Task|Workflow|Team|(?:Data|Answers)\..*)", m) or not (f := P / (m.replace(".", "/") + ".lean")).exists(): continue
         if line := places_in(f.read_text(encoding="utf-8")): return f"the tree has to stand in the answer itself, and {m} holds a part of it: `{line}`. Copy it into the answer"
     if re.search(r"\b(?:Question|Argument)\b", bare): return "a question can't be made in the answer: write it with `draft`, and have it certified"
     who = {c: "a person" if not json.loads((P / "challenges" / f"{c}.json").read_text(encoding="utf-8")).get("ai") else "the AI" for c in certified()}
@@ -714,6 +722,9 @@ def tree_of(challenge, text):
     if sum(k == "place" and x[4] in ("tested", "derived") for k, x, *_ in lines) != len(used): return "the places of the tree couldn't be read"
     there = {(x["source"], x["n"], x["words"]) for e in steps() if e["door"] == "sentences" for x in csv.DictReader(io.StringIO((P / "data" / f"{e['asked'].split(':')[0]}.csv").read_text(encoding="utf-8")))}
     if odd := [f"{x[0]} {x[1]}" for k, x, *_ in lines if k == "place" and tuple(x[:3]) not in there]: return f"these sentences don't stand in any text that `sentences` saved: {', '.join(odd[:10])}"
+    global HANGS
+    HANGS = [x[0] for k, x, *_ in lines if k == "place"], [(by[q].removeprefix(f"Organum.{NAME}."), x[0]) for q, x in zip(used, [x for k, x, *_ in lines if k == "place" and x[4] in ("tested", "derived")])]
+    if team.on() and (no := team.tree(HANGS[1])): return no
     md, page = tree.show(NAME, lines, [(by[q], who[by[q]]) for q in used])
     (P / "tree.md").write_text(md, encoding="utf-8", newline="\n"); (P / "tree.html").write_text(page, encoding="utf-8", newline="\n")
 
@@ -735,8 +746,9 @@ def work_of(log):
         [(s, count(s, "program"), count(s, "real run"), count(s, "finished")) for s in once(s["about"] for s in log if s["did"] == "program")], [s["what"] for s in log if s["did"] == "cannot"], log[-1]["mark"]
 
 
-def finish(challenge="HowIWorked"):
+def finish(challenge=""):
     """Prove how the work was done, once everything else is answered. Give the name of the certified challenge about the log, `HowIWorked` unless you wrote a stricter one. The software enters the log and hands it in; you can't."""
+    challenge = challenge or (team.CHALLENGE if team.on() else "HowIWorked")
     if challenge not in certified(): return f"no person has certified {challenge} yet. It has to be certified before any value is shown"
     if not about_work(challenge): return f"{challenge} isn't about the log. Use `answer`"
     if n := broken(): return f"the log is broken at step {n}, so nothing can be proved about it"
@@ -751,6 +763,10 @@ def finish(challenge="HowIWorked"):
     count, questions, late, by_ai, made, stopped, last = work_of(list(csv.DictReader(io.StringIO(log_table(upto)))))
     q = lambda s: json.dumps(s, ensure_ascii=False)
     work = f"⟨{count}, [{', '.join(f'({q(c)}, {a}, {b})' for c, a, b in questions)}], [{', '.join(map(q, late))}], [{', '.join(map(q, by_ai))}], [{', '.join(f'({q(c)}, {a}, {b}, {d})' for c, a, b, d in made)}], [{', '.join(map(q, stopped))}], {q(last)}⟩"
+    if challenge == team.CHALLENGE:
+        began, there = [s for s in steps()[:upto] if s["door"] == "begins"], list(dict.fromkeys(s["asked"] for s in steps()[:upto] if s["door"] == "in tree"))
+        if not there: return "no tree was accepted yet, and this is about the papers in it. Hand in the tree first"
+        work += f" [{', '.join(f'({q(p)}, [{', '.join(q(s['asked']) for s in began if s['about'] == p)}])' for p in dict.fromkeys(s['about'] for s in began))}] [{', '.join(map(q, there))}]"
     text = f"""import {NAME}.Data.{name[0].upper() + name[1:]}
 import {home_of(challenge)}
 
@@ -766,6 +782,7 @@ theorem answer : {challenge} ({name}.value.map fun r => ⟨r.n, r.who, r.did, r.
     open_ = [c for c, a, b in questions if not b and c != challenge]
     return (f"Lean accepts it: {challenge} holds for the log up to step {upto}.\n" if ok else f"Lean refuses it: the log up to step {upto} breaks a rule of {challenge}, or this check failed.\n{said[-1500:]}\n") + \
         "".join(f"- {c}: {a} tries, {b} accepted\n" for c, a, b in questions) + (f"Certified after values of its own table were shown: {', '.join(late)}\n" if late else "") + (f"Certified by the AI, because the person left them to it: {', '.join(by_ai)}\n" if by_ai else "") + \
+        ("".join(f"- {p}: {sum(s['about'] == p for s in began)} worker(s) of its own\n" for p in there) if challenge == team.CHALLENGE else "") + \
         "".join(f"- program {c}: {a} versions, {b} real runs, {d} finished\n" for c, a, b, d in made) + "".join(f"- can't be done: {s}\n" for s in stopped) + \
         (f"NOT FINISHED: no answer to {', '.join(open_)} was accepted. This shows only that the rules were kept so far. Tell the person so first.\n" if open_ else "") + \
         "It rests on this software having written down every step. Someone with access to this computer could rewrite the whole log. What you do from now on isn't in it: use `finish` again."
@@ -804,11 +821,11 @@ DOORS = {"search": (search, {"words": "string"}), "open": (open_, {"address": "s
          "cannot": (cannot, {"why": "string", "tried": "string"}), "wrong": (wrong, {"name": "string", "why": "string", "instead": "string"}), "notes": (notes, {"text": "string"})}
 
 
-def doors(): return DOORS
+def doors(): return {**DOORS, "paper": (team.paper, {"name": "string", "address": "string", "why": "string"}), "begin": (team.begin, {"paper": "string"})} if P and team.on() else DOORS
 
 
 def serve():
-    global CALL
+    global CALL, WHO
     sys.stdin.reconfigure(encoding="utf-8"); sys.stdout.reconfigure(encoding="utf-8", newline="\n")
     for l in sys.stdin:
         m = json.loads(l)
@@ -820,15 +837,22 @@ def serve():
                  "required": [k for k in a if k not in ("start", "from_row", "to_row", "id", "first", "last") and n not in ("run", "finish", "fetch") and (n, k) not in (("sample", "form"), ("cannot", "tried"), ("wrong", "instead"))]}} for n, (f, a) in doors().items()]}
         elif q == "tools/call":
             n, a = m["params"]["name"], m["params"].get("arguments") or {}
-            CALL = call_of(n, a)
+            CALL, WHO, no = call_of(n, a), LEAD, None
             try:
                 takes = doors()[n][1] if n in doors() else {}
                 if wrong := [k for k in a if k not in takes]: raise ValueError(f"{n} takes {', '.join(takes) or 'nothing'}, and not {', '.join(wrong)}" if n in doors() else f"there is no tool {n} here")
                 if TOOLS == "mcp__door__" and n in doors():
                     from .cloud import passed
-                    if not passed(n): raise ValueError("the hook that refuses Claude's other tools isn't at work in this session, so nothing can be done here. Stop, and tell the person exactly this")
+                    who = passed(n, (m["params"].get("_meta") or {}).get("claudecode/toolUseId"))
+                    if who is None: raise ValueError("the hook that refuses Claude's other tools isn't at work in this session, so nothing can be done here. Stop, and tell the person exactly this")
+                    if team.on():
+                        WHO = who or LEAD
+                        no = team.refused(n, a)
+                    if no: raise ValueError(no)
                 said, bad = doors()[n][0](**a), False
-            except Exception as e: note("failed", n, repr(e).encode()); said, bad = f"{type(e).__name__}: {e}", True
+            except Exception as e:
+                if TOOLS == "mcp__door__" and team.on() and WHO != LEAD and not team.me(): WHO = "software"      # a worker that has no paper yet stands in the log as nobody
+                note("failed", n, repr(e).encode()); said, bad = f"{type(e).__name__}: {e}", True
             if TOOLS == "mcp__door__":      # in the cloud the person writes to the session instead (cloud.py)
                 said = re.sub(r"/organum-closed:leave ", "leave ", re.sub(r"/organum:certify (\w+)", r"yes \1 NUMBER (the number stands at the end of its page, which the software writes when you stop)", said))
             if CALL: note("nothing", CALL, said.encode())      # refused before anything was looked at
@@ -859,7 +883,7 @@ def close():
 CLOSED = "This project is closed: only Organum's own tools can be used here, so that everything looked at is written down"
 
 
-def gate(tool): return None if tool == VIEW or tool == "ToolSearch" or (tool.startswith(TOOLS) and tool[len(TOOLS):] in DOORS) else CLOSED
+def gate(tool): return None if tool == VIEW or tool == "ToolSearch" or (tool.startswith(TOOLS) and tool[len(TOOLS):] in doors()) or (tool in ("Agent", "SubagentHandback") and P and team.on()) else CLOSED      # with a team: a worker starts, and hands back its report
 
 
 def logs(transcript):
@@ -925,7 +949,10 @@ def main(folder, what="serve", *more):
     from .project import Project, find_lean
     find_lean(); at(Project(Path(folder)).root)
     if what == "serve": set_up(); serve()
+    elif what == "team":
+        set_up()
+        (P / NAME / "Team.lean").write_text((Path(__file__).parent / "Team.lean").read_text(encoding="utf-8").replace("PROJECT", NAME), encoding="utf-8", newline="\n")
     elif what == "close": print(close())
     elif what == "shut": shut.main(P, *more)
     elif what == "log": print(log_table(more[0]), end="")
-    else: sys.exit("organum-mcp --closed FOLDER [close | log N]")
+    else: sys.exit("organum-mcp --closed FOLDER [close | log N | team]")
