@@ -3,7 +3,7 @@
   organum-mcp --closed FOLDER shut PROGRAM INPUT ...    runs it so and prints what it gives. Of a crash it says the line and the kind of error, never more
 
 It needs Linux, or Ubuntu in Windows, and bubblewrap."""
-import builtins, concurrent.futures as cf, csv, hashlib, io, os, platform, re, shutil, subprocess, sys, tempfile, threading, time, urllib.error, urllib.parse, urllib.request
+import builtins, concurrent.futures as cf, csv, hashlib, io, os, platform, re, shutil, subprocess, sys, tempfile, threading, time, unicodedata, urllib.error, urllib.parse, urllib.request
 from pathlib import Path
 
 HOW = "programs of your own need a sealed-off space, which this computer doesn't offer. The person can install it in a terminal: sudo apt install bubblewrap. It works on Linux, and in Ubuntu on Windows"
@@ -87,10 +87,36 @@ EIGHT = threading.Semaphore(8)      # never more than eight connections at once
 class Later(Exception): pass
 
 
+def own(url):
+    """Why this address can't be opened, or None. In the cloud the machine signs requests to GitHub in, and the project's own repository there holds the
+    hidden values and the numbers that only the person may read. So its addresses are refused, and the API as a whole, which names repositories by number too."""
+    if os.environ.get("ORGANUM_DOOR") != "mcp__door__": return None
+    u = urllib.parse.urlsplit(unicodedata.normalize("NFKC", url))
+    host, path = (u.hostname or "").rstrip(".").lower(), url
+    while (plain := urllib.parse.unquote(path)) != path: path = plain
+    if not re.search(r"(^|\.)(github\.com|githubusercontent\.com|github\.dev|github\.io)$", host): return None
+    r = subprocess.run(["git", "remote", "get-url", "origin"], cwd=os.environ.get("CLAUDE_PROJECT_DIR") or None, capture_output=True, text=True)
+    name = r.stdout.strip().rstrip("/").removesuffix(".git").rsplit("/", 1)[-1].lower()
+    if host.startswith("api.") or not name or name in re.split(r"[^\w.-]+", path.lower().replace(".git", " ")): return "the project's own repository can't be opened from here, nor GitHub's API, since hidden values and the person's pages are kept there"
+    return None
+
+
+class _Hops(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        if why := own(newurl): raise ValueError(why)
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+
+def web(request, timeout):
+    """Every address that the AI asks for is opened here."""
+    if why := own(request.full_url): raise ValueError(why)
+    return urllib.request.build_opener(_Hops).open(request, timeout=timeout)
+
+
 def fetch_all(root, addresses):
     """Fetch files in pieces and keep every piece, so that a slow connection only takes more time. Gives ({address: its place}, {address: why not}, whether time ran out)."""
     start, wait = time.monotonic(), root / ".organum" / "fetching"
-    def ask(url, **h): return urllib.request.urlopen(urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0 (research script)", **h}), timeout=20)
+    def ask(url, **h): return web(urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0 (research script)", **h}), timeout=20)
     def again(do):
         for i in range(8):
             if time.monotonic() - start > LIMIT: raise Later
