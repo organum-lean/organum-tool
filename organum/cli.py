@@ -27,6 +27,7 @@ https://github.com/organum-lean/organum-tool/blob/main/GUIDE.md
 Everything stays on your machine until you type `organum publish`.
 """
 import argparse, contextlib, datetime, difflib, io, json, re, shlex, subprocess, sys, tempfile
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 from . import again, ai, base, keys, prints, before as bef, challenges as chal, checkup, claims as cl, drafting, entering as ent, explain as exp, me, page as pg, plugins, records as rec, sentences, share, software, trust, why
@@ -562,13 +563,15 @@ def to_certify(p, name):
     """A challenge as it is now, and what to read before certifying it."""
     if p.mathlib: base.ready(p.root)
     build(p.root, why.explain)
-    index = p.index(organum() / "scripts" / "Entries.lean")
-    full = chal.find(index, name)["name"]
-    kept = [n for n in chal.saved(p) if any(e["name"] == n for e in index)] if p.before else []
-    told = cl.tell(p, {full, *kept})
+    with ThreadPoolExecutor(1) as beside:       # each of these starts Lean, so they run side by side: a person is waiting
+        data = beside.submit(prints.project, p)
+        index = p.index(organum() / "scripts" / "Entries.lean")
+        full = chal.find(index, name)["name"]
+        kept = [n for n in chal.saved(p) if any(e["name"] == n for e in index)] if p.before else []
+        told = cl.tell(p, {full, *kept})
+        data = data.result()
     by_name = record_ids(p, index)[0]
     helped = list(bef.lines(bef.run(p, "certify", chal.state(p, told, by_name, index, all_here=False)))) if p.before else []
-    data = prints.project(p)
     ch = chal.about(told, full, trust.limits(p, index, [full]).get(full), data)
     ch["borrowed"] = prints.borrowed(p, data, full)
     if no := trust.refusals(p, [(full, ch["limits"])]): raise Problem(f"no answer could ever count: {no[full].replace('it rests', f'{chal.brief(full)} itself rests', 1)}")
