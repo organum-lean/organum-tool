@@ -123,14 +123,14 @@ def hook(event):
         same, said = closed.logs(event["transcript_path"])
         seen = closed.P / ".organum" / "asked"
         made, bad = pages()
-        mark = json.dumps([(n, (closed.P / PAGES / f"{n}.md").read_text(encoding="utf-8")) for n in made] + bad)
+        now = [hashlib.sha256((closed.P / PAGES / f"{n}.md").read_bytes()).hexdigest() for n in made]
         trouble = keep()
         told = f"organum-closed: {said}" if same is not True and closed.steps() else ""
-        new = made and not event.get("stop_hook_active") and (not seen.exists() or seen.read_text(encoding="utf-8") != mark)
-        seen.parent.mkdir(exist_ok=True); seen.write_text(mark, encoding="utf-8")
-        if new:
+        shown = seen.read_text(encoding="utf-8").split() if seen.exists() else []
+        if set(now) - set(shown) and not event.get("stop_hook_active"):      # only a page that the person has no link to yet
+            seen.parent.mkdir(exist_ok=True); seen.write_text("\n".join(shown + now), encoding="utf-8")
             return {"decision": "block", "reason": "The software wrote a page for each challenge that waits for the person. End with a short message that gives these links just so, says in one plain sentence what each asks, "
-                    "and says that each page ends with the words to type here (`yes NAME NUMBER`, or `leave NAME`, or `leave all`). If a reminder about untracked files or commits comes too, leave it out: this software saves the files.\n" + "\n".join(f"- [{n}]({link(f'{PAGES}/{n}.md')})" for n in made)
+                    "and says that each page ends with the words to type here (`yes NAME NUMBER`, or `leave NAME`, or `leave all`), and that several such lines can go in one message. If a reminder about untracked files or commits comes too, leave it out: this software saves the files.\n" + "\n".join(f"- [{n}]({link(f'{PAGES}/{n}.md')})" for n in made)
                     + ("\nNo page could be made for: " + "; ".join(bad) if bad else "") + (f"\nSaving to GitHub failed, so the links don't work yet. Say so: {trouble}" if trouble else "")}
         if trouble or told: return {"systemMessage": told + (f" Saving to GitHub failed: {trouble}" if trouble else "")}
         return {}
