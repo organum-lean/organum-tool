@@ -924,6 +924,8 @@ theorem answer : WholeText tree [⟨"no immigration", "No frogs came from other 
     whole_tree = "import Whole.Shape\n" + whole_tree
     expect("the right one is kept", doors(P, hand(), ("finish", {})), 0, "✓ accepted", "tree.html", "HowIWorked holds", "left them to it: Clean")
     expect("and shown with who certified what", (0, (P / "tree.md").read_text(encoding="utf-8")), 0, "certified by the AI", "Without water, all 12 frogs died", "2 of 6 sentences lose their support: text 2, text 4")
+    place = lambda n, says, needs: ["place", ["text", str(n), "words", "0", "derived" if needs else "tested", "", says], [], needs]
+    expect("a sentence that its own answer goes against isn't shown as fine", (0, __import__("organum.tree", fromlist=["show"]).show("X", [place(1, "NO: 5", []), place(2, "so", ["text 1"]), place(3, "7", [])], [("Q", "a person")] * 3)[0]), 0, "goes against text 1. So these lose support: text 2.", "text 3, answered from data.**")
     from organum import tree
     expect("abbreviations don't end a sentence", (0, "|".join(tree.cut("In E. coli, e.g. strain K12, it grew. We saw 3.5 turns [2]. Why? See Fig. 2.\nA heading\nThe next\nline goes on."))), 0, "In E. coli, e.g. strain K12, it grew.|We saw 3.5 turns [2].|Why?|See Fig. 2.|A heading|The next line goes on.")
 
