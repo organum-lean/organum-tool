@@ -2,6 +2,7 @@
 If the gate can't be asked, or gives anything but its two answers, nothing happens."""
 import contextlib, os, re, subprocess, tempfile, time
 from pathlib import Path
+from .project import find_lean
 
 HERE = Path(__file__).parent
 WHY = {
@@ -35,6 +36,7 @@ class Gate:
         self.n, self.last = 0, None      # how much of the log it holds
         text = "\n".join((HERE / f"{f}.lean").read_text(encoding="utf-8") for f in ("Workflow", "Gate"))
         text = re.sub(r"(?m)^import .*\n", "", text).replace("PROJECT", "Gate")
+        find_lean()
         with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as d:
             f = Path(d) / "Gate.lean"
             f.write_text(text, encoding="utf-8", newline="\n")

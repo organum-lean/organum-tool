@@ -954,8 +954,6 @@ def hook(event):
     at(p.root)
     if kind == "UserPromptExpansion":
         if event.get("command_name") != "organum-closed:leave": return {}
-        from .project import find_lean
-        find_lean()      # for the gate
         try: said = leave(event.get("command_args", ""))
         except (guard.Down, guard.Refused) as e: said = f"✗ Nothing was left to the AI: {e}"
         return {"decision": "block", "reason": said, "hookSpecificOutput": {"hookEventName": kind, "suppressOriginalPrompt": True}}
