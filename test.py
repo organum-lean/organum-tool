@@ -903,6 +903,7 @@ theorem answer : WholeText tree [⟨"no immigration", "No frogs came from other 
     expect("and isn't certified before the last one", shown_in_parts(P, "WholeText yes"), 0, "PART 2 OF 2", "WholeText yes", never=("certified by",))
     expect("but then it is", shown_in_parts(P, "WholeText yes"), 0, "certified by tester"); certify(P, "HowIWorked")
     expect("a list needs the method for each question", doors(P, cut_(f"{'e' * 16}.txt", "dry"), enter, ("draft", {"module": "Ask", "text": questions}), ("ready", {"questions": ["InAll", "Clean"]})), 0, "2 sentences", "use `method` for each question first: InAll, Clean")
+    expect("a question put together on the spot is told of at once", doors(P, ("draft", {"module": "Spot", "text": questions.replace("inAll.Answered", "(id inAll).Answered")})), 0, "InAll: the tree takes only a question", never=("InAll, Clean:",)); (P / "Whole/Spot.lean").unlink()
     expect("no value opens while the list waits", doors(P, method("InAll"), method("Clean"), ("ready", {"questions": ["InAll", "Clean"]}), look), 0, "2 questions are listed", "hidden", never=("Marshwood",))
     expect("the first challenge can't be left", leave(P, "WholeText"), 0, "not on the list")
     asks_ = lambda name: ("certify", {"name": name, "asks": "it asks what the sentence says and leaves nothing out at all"})

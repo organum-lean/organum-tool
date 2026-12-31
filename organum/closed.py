@@ -492,6 +492,7 @@ def ready(questions):
     if not questions: raise ValueError("give the names of your challenges")
     if bad := [q for q in questions if not re.fullmatch(r"[A-Z]\w{0,40}", q) or home_of(q) == f"{NAME}.Claims"]: raise ValueError(f"write them with `draft` first: {', '.join(bad)}")
     if bad := [q for q in questions if not did("method", q)]: raise ValueError(f"use `method` for each question first: {', '.join(bad)}")
+    if bad := [q for q in questions if q in nameless((P / (home_of(q).replace(".", "/") + ".lean")).read_text(encoding="utf-8"))]: raise ValueError(f"{', '.join(bad)}: {NAMELESS}")
     k = str(1 + sum(e["door"] == "list" for e in steps()))
     note("list", k, "\n".join(questions).encode())
     for q in questions: note("listed", q, b"", about=k)
@@ -542,12 +543,24 @@ def draft(module, text):
         shutil.rmtree(d / ".lake" / "build", ignore_errors=True)
         r = subprocess.run(["lake", "build", f"{NAME}.{module}"], cwd=d, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=600)
         if r.returncode: return (r.stdout + r.stderr)[-3000:]
-        firsts = {m[1]: way_to(d, m[1], f"{NAME}.{module}") for m in re.finditer(r"(?ms)^def (\w+)\b(.*?)(?=^(?:def|theorem|/--|end)\b|\Z)", re.sub(r"(?s)/-(?!-).*?-/|--[^\n]*", " ", text)) if re.search(r"\bFormalizes\b", m[2])}
+        firsts = {n: way_to(d, n, f"{NAME}.{module}") for n, body in defs(text) if re.search(r"\bFormalizes\b", body)}
         lost, loose = [c for c, (w, _) in firsts.items() if w is None], [f"{b} in {c}" for c, (_, bs) in firsts.items() for b in bs]
         there = places_in(text) if firsts else None
         return "Lean accepts the text." + (f" But no tree could be shown for {', '.join(lost)}, so its answer would be refused: join `Formalizes` to the rest only with `∧`. Change it before the person certifies it." if lost else "") + \
             (f" But it leaves open {', '.join(loose)}, so an answer could fill in anything that fits. If it is a table or something from it, name the record itself, such as `counts.value`. Change it before the person certifies it, or tell them why it is open." if loose else "") + \
-            (f" But it makes a place of the tree itself: `{there}`. The tree stands only in the answer, so that answer would be refused. Change it before the person certifies it." if there else "")
+            (f" But it makes a place of the tree itself: `{there}`. The tree stands only in the answer, so that answer would be refused. Change it before the person certifies it." if there else "") + \
+            (f" But {', '.join(odd)}: {NAMELESS}." if (odd := nameless(text)) else "")
+
+
+NAMELESS = "the tree takes only a question or argument with a name of its own. Write `def lamps : Question := howMany counts.value` first, and then `lamps.Answered answer` instead of `(howMany counts.value).Answered answer`"
+
+
+def nameless(text):
+    """The challenges that ask a question put together on the spot, which no tree could name."""
+    return [n for n, body in defs(text) if re.search(r"\)\s*\.(?:Answered|Holds)\b|\|>\s*\.(?:Answered|Holds)\b|\b(?:Question\.Answered|Argument\.Holds)\s*(?:\(|<\|)", body)]
+
+
+def defs(text): return [(m[1], m[2]) for m in re.finditer(r"(?ms)^def (\w+)\b(.*?)(?=^(?:def|theorem|/--|end)\b|\Z)", re.sub(r"(?s)/-(?!-).*?-/|--[^\n]*", " ", text))]
 
 
 def places_in(text):
