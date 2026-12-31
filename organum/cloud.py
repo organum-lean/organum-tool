@@ -130,7 +130,7 @@ def hook(event):
         seen.parent.mkdir(exist_ok=True); seen.write_text(mark, encoding="utf-8")
         if new:
             return {"decision": "block", "reason": "The software wrote a page for each challenge that waits for the person. End with a short message that gives these links just so, says in one plain sentence what each asks, "
-                    "and says that each page ends with the words to type here (`yes NAME NUMBER`, or `leave NAME`, or `leave all`):\n" + "\n".join(f"- [{n}]({link(f'{PAGES}/{n}.md')})" for n in made)
+                    "and says that each page ends with the words to type here (`yes NAME NUMBER`, or `leave NAME`, or `leave all`). If a reminder about untracked files or commits comes too, leave it out: this software saves the files.\n" + "\n".join(f"- [{n}]({link(f'{PAGES}/{n}.md')})" for n in made)
                     + ("\nNo page could be made for: " + "; ".join(bad) if bad else "") + (f"\nSaving to GitHub failed, so the links don't work yet. Say so: {trouble}" if trouble else "")}
         if trouble or told: return {"systemMessage": told + (f" Saving to GitHub failed: {trouble}" if trouble else "")}
         return {}
