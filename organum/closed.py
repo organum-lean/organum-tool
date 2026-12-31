@@ -14,7 +14,7 @@ from pathlib import Path
 from . import shut
 
 P = NAME = T = KEEP = None      # the project, set by `at`
-TOOLS = "mcp__plugin_organum-closed_door__"      # what Claude Code calls the doors, in full, so that nobody else's tool can pass for one
+TOOLS = os.environ.get("ORGANUM_DOOR", "mcp__plugin_organum-closed_door__")      # what Claude Code calls the doors, in full, so that nobody else's tool can pass for one
 VIEW = "mcp__plugin_organum_view__show_answer"      # shows a finished answer to the person
 
 
@@ -604,7 +604,7 @@ def answer(challenge, text):
 def read(file, start=0):
     """Read a file of the project: a paper in the folder paper/, its Lean, the notes, or, once the challenge is certified, a table."""
     f = (P / file).resolve()
-    if P not in f.parents or ".organum" in f.parts or "files" in f.parts or f.suffix not in (".lean", ".md", ".csv", ".json", ".toml", ".pdf", ".txt"): raise ValueError("only the project's own files can be read. A page or paper that is saved already is shown by `sentences`, with its file name alone, and the form of a saved table by `sample`")
+    if P not in f.parents or {".organum", "to-certify"} & {*f.parts} or "files" in f.parts or f.suffix not in (".lean", ".md", ".csv", ".json", ".toml", ".pdf", ".txt"): raise ValueError("only the project's own files can be read. A page or paper that is saved already is shown by `sentences`, with its file name alone, and the form of a saved table by `sample`")
     b = f.read_bytes()
     if ("Data" in f.parts and kept_back(f.stem)) or ("data" in f.parts and kept_back(f.stem[:1].upper() + f.stem[1:])): return "hidden until a person certifies a challenge about it"
     note("read", file, b)
@@ -719,6 +719,13 @@ def set_up():
         if f.parent.exists() and not f.exists(): f.write_text((Path(__file__).parent / f"{m}.lean").read_text(encoding="utf-8").replace("PROJECT", NAME), encoding="utf-8", newline="\n")
 
 
+def wrong(name, why, instead=""):
+    """Mark a record as wrong. It stays, readers see why, and answers that rest on it no longer stand. First enter the right data as a record of its own, and give its name in `instead`, if there is any."""
+    if not any((P / "data" / f"{name}{x}").exists() for x in TABLES): raise ValueError(f"there is no record {name} here")
+    note("wrong", name, why.encode())
+    return organum("withdraw", name, "--wrong", why, *(["--replaced-by", instead] if instead else []))[-3000:]
+
+
 def notes(text):
     """Write notes.md, for the person who certifies: the statements, what each needs, and what is missing."""
     note("notes", "notes.md", text.encode())
@@ -735,7 +742,7 @@ DOORS = {"search": (search, {"words": "string"}), "open": (open_, {"address": "s
          "fetch": (fetch, {"addresses": "array", "file": "string", "column": "string"}), "sample": (sample, {"file": "string", "form": "boolean"}),
          "sentences": (sentences, {"file": "string", "name": "string", "source": "string", "first": "string", "last": "string"}),
          "method": (method, {"name": "string", "sentence": "string", "granted": "string", "wanted": "array", "unwanted": "array"}), "ready": (ready, {"questions": "array"}), "certify": (certify, {"name": "string", "asks": "string"}),
-         "cannot": (cannot, {"why": "string", "tried": "string"}), "notes": (notes, {"text": "string"})}
+         "cannot": (cannot, {"why": "string", "tried": "string"}), "wrong": (wrong, {"name": "string", "why": "string", "instead": "string"}), "notes": (notes, {"text": "string"})}
 
 
 def doors(): return DOORS
@@ -751,15 +758,20 @@ def serve():
         if q == "initialize": r = {"protocolVersion": m["params"]["protocolVersion"], "capabilities": {"tools": {}}, "serverInfo": {"name": "door", "version": "0.1"}}
         elif q == "tools/list":
             r = {"tools": [{"name": n, "description": f.__doc__.strip(), "inputSchema": {"type": "object", "properties": {k: {"type": "array" if t == "list" else t, **({"items": {"type": "object" if t == "list" else "string"}} if t in ("array", "list") else {})} for k, t in a.items()},
-                 "required": [k for k in a if k not in ("start", "from_row", "to_row", "id", "first", "last") and n not in ("run", "finish", "fetch") and (n, k) not in (("sample", "form"), ("cannot", "tried"))]}} for n, (f, a) in doors().items()]}
+                 "required": [k for k in a if k not in ("start", "from_row", "to_row", "id", "first", "last") and n not in ("run", "finish", "fetch") and (n, k) not in (("sample", "form"), ("cannot", "tried"), ("wrong", "instead"))]}} for n, (f, a) in doors().items()]}
         elif q == "tools/call":
             n, a = m["params"]["name"], m["params"].get("arguments") or {}
             CALL = call_of(n, a)
             try:
                 takes = doors()[n][1] if n in doors() else {}
                 if wrong := [k for k in a if k not in takes]: raise ValueError(f"{n} takes {', '.join(takes) or 'nothing'}, and not {', '.join(wrong)}" if n in doors() else f"there is no tool {n} here")
+                if TOOLS == "mcp__door__" and n in doors():
+                    from .cloud import passed
+                    if not passed(n): raise ValueError("the hook that refuses Claude's other tools isn't at work in this session, so nothing can be done here. Stop, and tell the person exactly this")
                 said, bad = doors()[n][0](**a), False
             except Exception as e: note("failed", n, repr(e).encode()); said, bad = f"{type(e).__name__}: {e}", True
+            if TOOLS == "mcp__door__":      # in the cloud the person writes to the session instead (cloud.py)
+                said = re.sub(r"/organum-closed:leave ", "leave ", re.sub(r"/organum:certify (\w+)", r"yes \1 NUMBER (the number stands at the end of its page, which the software writes when you stop)", said))
             if CALL: note("nothing", CALL, said.encode())      # refused before anything was looked at
             r = {"content": [{"type": "text", "text": said}], "isError": bad}
         print(json.dumps({"jsonrpc": "2.0", "id": m["id"], "result": r}), flush=True)
