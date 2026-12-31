@@ -45,8 +45,8 @@ def wanted():
     ours = [n for n in first[-1:] if n not in done]      # the last one written, if there are several
     rules = team.CHALLENGE if team.on() else "HowIWorked"
     if first and rules not in done: ours.append(rules)
-    left = {e["asked"] for e in closed.steps() if e["door"] == "left"}      # the AI certifies those
-    return ours + [n for n in closed.waiting() if n not in ours and n not in left]
+    left = closed.left_to_ai()      # the AI certifies those
+    return ours + [n for n in closed.waiting() if n not in ours and not left(n)]
 
 
 def pages():
@@ -124,7 +124,11 @@ def hook(event):
     closed.at(p.root)
     say = lambda t: {"hookSpecificOutput": {"hookEventName": kind, "additionalContext": t}}
     if kind == "UserPromptSubmit":
-        if (done := typed(event.get("prompt", ""))) is None: return {}
+        if (done := typed(event.get("prompt", ""))) is None:
+            f = closed.P / "trace" / "said.md"      # for a checker, which gets the person's words from here and not from the lead
+            f.parent.mkdir(exist_ok=True)
+            with f.open("a", encoding="utf-8", newline="\n") as o: o.write(event.get("prompt", "").strip() + "\n\n")
+            return {}
         left = wanted()
         return say("The software read this message before you, and did this:\n" + "\n".join(done) + (f"\nStill waiting for the person: {', '.join(left)}." if left else "\nNothing waits for the person any more, so go on.")
                    + " Tell the person in one line what was entered and what wasn't. If something still waits, stop after that; if not, go on with the work.")
@@ -145,6 +149,7 @@ def hook(event):
                     "and says that each page ends with the words to type here (`yes NAME NUMBER`, or `leave NAME`, or `leave all`), and that several such lines can go in one message. If a reminder about untracked files or commits comes too, leave it out: this software saves the files.\n" + "\n".join(f"- [{n}]({link(f'{PAGES}/{n}.md')})" for n in made)
                     + ("\nNo page could be made for: " + "; ".join(bad) if bad else "") + (f"\nSaving to GitHub failed, so the links don't work yet. Say so: {trouble}" if trouble else "")}
         if bad and not event.get("stop_hook_active"): return {"decision": "block", "reason": "No page could be made for some of what waits for the person, so they can't certify it. Repair it if you can, and otherwise tell them exactly this: " + "; ".join(bad)}
+        if team.on() and not made and (w := closed.waiting()) and not event.get("stop_hook_active"): return {"decision": "block", "reason": f"These questions wait for a checker, and the person doesn't read them: {', '.join(w)}. Start one with the tool Agent, subagent_type \"checker\", prompt CHECK, and go on. If its objections can't be met, say so with `cannot`, hand in the list without that question, and go on"}
         if trouble or told: return {"systemMessage": told + (f" Saving to GitHub failed: {trouble}" if trouble else "")}
         return {}
     return closed.hook(event)

@@ -31,9 +31,9 @@ def nothingMissing : Rule := fun before s => s.n == before.length + 1 && s.befor
 def valuesAfterCertifying : Rule := fun before s =>
   s.did != "values" || before.any (fun e => e.did == "opens" && e.what == s.what && before.any (fun c => c.did == "certified" && c.what == e.about))
 
-/-- only a person certifies, or the AI where the person left that very challenge to it. -/
+/-- only a person certifies, or the AI where the person left that very challenge to it, or every question. -/
 def onlyIfLeft : Rule := fun before s =>
-  s.did != "certified" || s.who == "person" || (s.who == "AI" && before.any fun e => e.who == "person" && e.did == "left" && e.what == s.what)
+  s.did != "certified" || s.who == "person" || (s.who == "AI" && before.any fun e => e.who == "person" && e.did == "left" && (e.what == s.what || e.what == "every question"))
 
 /-- no value is shown until every question of the last list that the AI handed in is certified. -/
 def allFixedFirst : Rule := fun before s =>
@@ -178,7 +178,7 @@ example : Refuses samplesStayOut [⟨1, "AI", "sample", "f", "", "", ""⟩, ⟨2
 
 /-- HOW THE WORK WAS DONE. In the log of this project no step is missing, no table's values were shown before a challenge about it was certified, and a person
 certified these rules before any value was shown. If the AI handed in a list of questions, no value was shown before all of them were certified, by a person or, where the person left
-one to it, by the AI, and it had written down for each which answers the person would and wouldn't want. Every program that the AI wrote passed its cases before it ran on real data, and didn't change after a finished run.
+one or all of them to it, by the AI, and it had written down for each which answers the person would and wouldn't want. Every program that the AI wrote passed its cases before it ran on real data, and didn't change after a finished run.
 `work` lists every certified challenge with its tries, those certified too late, those the AI certified, the programs, and what the AI said can't be done.
 It rests on the software that wrote the log. It says nothing about what an AI remembers, or about what the pages it opened said. -/
 def HowIWorked (log : List Step) (work : Work) : Prop := KeptRules "HowIWorked" log work

@@ -13,10 +13,13 @@ def paperOf (before : List Step) (worker : String) : String :=
 /-- the one who did this step is a worker: not the lead, who stands in the log as "AI", nor the person, nor the software. -/
 def Step.byWorker (s : Step) : Bool := s.who != "AI" && s.who != "person" && s.who != "software"
 
-/-- a worker is given a paper only once, so it never has a second one. The lead named that paper before. Nobody works without a paper. -/
+/-- this one was started as a checker. -/
+def isChecker (before : List Step) (who : String) : Bool := before.any fun e => e.did == "checks" && e.who == "software" && e.what == who
+
+/-- a worker is given a paper only once, so it never has a second one. The lead named that paper before. Nobody works without a paper, except a checker. -/
 def onePaperEach : Rule := fun before s =>
   (s.did != "begins" || (paperOf before s.what == "" && s.about != "" && before.any fun e => e.who == "AI" && e.did == "paper" && e.what == s.about)) &&
-  (!s.byWorker || paperOf before s.who != "")
+  (!s.byWorker || paperOf before s.who != "" || isChecker before s.who)
 
 /-- the lead does none of the work on a paper: it searches, opens, cuts and enters nothing, runs no program and plans no question. -/
 def leadOnlyDirects : Rule := fun _ s =>
@@ -33,6 +36,21 @@ def treeByPapers : Rule := fun before s =>
   (s.did != "in tree" || before.any fun e => e.did == "begins" && e.about == s.what) &&
   (s.did != "hangs" || before.any fun e => e.did == "method" && e.what == s.what && paperOf before e.who == s.about)
 
+/-- a checker is an AI that did none of the work: it starts with an empty memory, never has a paper, and makes and answers nothing. -/
+def checkerIsFresh : Rule := fun before s =>
+  (s.did != "checks" || paperOf before s.what == "") && (s.did != "begins" || !isChecker before s.what) &&
+  (!["draft", "method", "answer", "record", "quote", "sentences", "program", "run", "starts", "sample", "fetch", "search", "paper", "list"].contains s.did || !isChecker before s.who)
+
+/-- a question that an AI certifies was read and certified by a checker, never by the lead or a worker. -/
+def onlyCheckersCertify : Rule := fun before s =>
+  (!["certify", "objects"].contains s.did || isChecker before s.who) &&
+  (s.did != "certified" || s.who == "person" || before.any fun e => e.did == "certify" && e.what == s.what)
+
+/-- once a checker has said what is wrong with a question, no checker certifies it before something was written anew. So nobody can ask one checker after another until one agrees. -/
+def objectionsHold : Rule := fun before s =>
+  s.did != "certify" || let objection := fun (e : Step) => e.did == "objects" && e.what == s.what
+    !before.any objection || (before.reverse.takeWhile fun e => !objection e).any (·.did == "draft")
+
 /-- every paper that was worked on, with its workers. -/
 def teamIn (log : List Step) : List (String × List String) :=
   (once ((log.filter (·.did == "begins")).map (·.about))).map fun p => (p, (log.filter fun s => s.did == "begins" && s.about == p).map (·.what))
@@ -41,11 +59,14 @@ def teamIn (log : List Step) : List (String × List String) :=
 def papersIn (log : List Step) : List String := once ((log.filter (·.did == "in tree")).map (·.what))
 
 /-- ONE WORKER FOR EACH PAPER. The log keeps all the rules of `HowIWorked`. A tree was accepted, and every paper in it had at least one AI of its own, which worked on no other paper. The lead did
-none of the work on the papers. Each question was planned and answered by workers of the paper it belongs to. `team` lists every paper with its workers, and `papers` those in the tree.
+none of the work on the papers. Each question was planned and answered by workers of the paper it belongs to.
+WHO CHECKS THE QUESTIONS. Whoever certifies this leaves every later question to another AI, a checker. It starts with an empty memory, did none of the work, sees no value of a hidden table, and
+certifies each question or says what is wrong with it. Then it isn't certified before something was written anew. A question stands as certified by an AI and never by a person. `team` lists every paper with its workers, and `papers` those in the tree.
 It rests on the software that wrote the log, and on Claude Code, which says who asks for each step. It doesn't say that the workers are different models, that what one paper hands to the next is
-right, or that nothing was said between them: the software keeps what the lead told each worker and what it reported back, in trace/workers. -/
+right, that a checker overlooked nothing, or that nothing was said between them: the software keeps what the lead told each worker and what it reported back, in trace/workers. -/
 def OneWorkerEach (log : List Step) (work : Work) (team : List (String × List String)) (papers : List String) : Prop :=
   KeptRules "OneWorkerEach" log work ∧ Always onePaperEach log ∧ Always leadOnlyDirects log ∧ Always ownQuestions log ∧ Always treeByPapers log ∧
+  Always checkerIsFresh log ∧ Always onlyCheckersCertify log ∧ Always objectionsHold log ∧
   papers ≠ [] ∧ papers = papersIn log ∧ team = teamIn log
 
 instance (log : List Step) (work : Work) (team papers) : Decidable (OneWorkerEach log work team papers) := by unfold OneWorkerEach; infer_instance
@@ -64,6 +85,14 @@ example : Refuses ownQuestions [step_ "software" "begins" "w1" "P", step_ "softw
 example : Refuses ownQuestions [step_ "software" "begins" "w1" "P", step_ "w1" "method" "Q1", step_ "AI" "answer" "Q1"] := by decide +kernel
 example : Refuses treeByPapers [step_ "software" "begins" "w1" "P", step_ "software" "in tree" "Q"] := by decide +kernel
 example : Refuses treeByPapers [step_ "software" "begins" "w1" "P", step_ "w1" "method" "Q1", step_ "software" "hangs" "Q1" "Q"] := by decide +kernel
+
+example : Refuses checkerIsFresh [step_ "software" "begins" "w1" "P", step_ "software" "checks" "w1"] := by decide +kernel
+example : Refuses checkerIsFresh [step_ "software" "checks" "c1", step_ "software" "begins" "c1" "P"] := by decide +kernel
+example : Refuses checkerIsFresh [step_ "software" "checks" "c1", step_ "c1" "draft" "Ask"] := by decide +kernel
+example : Refuses onlyCheckersCertify [step_ "AI" "certify" "Q1"] := by decide +kernel
+example : Refuses onlyCheckersCertify [step_ "AI" "certified" "Q1"] := by decide +kernel
+example : Refuses objectionsHold [step_ "software" "checks" "c1", step_ "w1" "draft" "Ask", step_ "c1" "objects" "Q1", step_ "software" "checks" "c2", step_ "c2" "certify" "Q1"] := by decide +kernel
+example : Always objectionsHold [step_ "software" "checks" "c1", step_ "c1" "objects" "Q1", step_ "w1" "draft" "Ask", step_ "software" "checks" "c2", step_ "c2" "certify" "Q1"] := by decide +kernel
 
 /-- What it means, for any log: no worker was ever given two papers. -/
 theorem never_two_papers {log : List Step} (h : Always onePaperEach log) (i j : Nat) (hi : i < j) (hj : j < log.length)

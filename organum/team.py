@@ -5,7 +5,9 @@ import json, re
 from . import closed
 
 CHALLENGE = "OneWorkerEach"
-LEAD, WORKER = {"paper", "ready", "certify", "finish", "notes"}, {"search", "open", "fetch", "sentences", "quote", "record", "program", "run", "sample", "method", "begin"}      # the rest is for both
+CHECKER = "which did none of the work"
+CHECKS = {"check", "read", "open", "certify", "object"}
+LEAD, WORKER = {"paper", "ready", "finish", "notes"}, {"search", "open", "fetch", "sentences", "quote", "record", "program", "run", "sample", "method", "begin"}      # the rest is for both
 NAME = r"[A-Z]\w{0,30}"
 
 
@@ -13,6 +15,7 @@ def on(): return (closed.P / closed.NAME / "Team.lean").exists()
 def papers(): return {e["asked"]: e["about"] for e in closed.steps() if e["door"] == "paper"}
 def paper_of(who): return next((e["about"] for e in closed.steps() if e["door"] == "begins" and e["asked"] == who), "")
 def me(): return paper_of(closed.WHO)
+def checker(): return any(e["door"] == "checks" and e["asked"] == closed.WHO for e in closed.steps())
 
 
 def same(address):
@@ -30,6 +33,7 @@ def makers():
         if e["door"] in ("record", "quote", "sentences"): out.setdefault(("record", e["asked"].split(":")[0]), p)
         elif e["door"] == "draft": out.setdefault(("module", e["asked"]), p)
         elif e["door"] == "method": out.setdefault(("question", e["asked"]), p)
+        elif e["door"] == "program": out.setdefault(("program", e["about"]), p)
         elif e["door"] == "open": out.setdefault(("file", f"{e['got'][:16]} {p}"), p)
     for f in (closed.P / "trace" / "made").glob("*"): out.setdefault(("record", f.name), f.read_text(encoding="utf-8").strip())
     return out
@@ -38,9 +42,16 @@ def makers():
 def refused(door, a):
     """Why this one may not do this, or None."""
     p, lead = me(), closed.WHO == "AI"
+    if checker():
+        if door not in CHECKS - {"check"}: return "a checker only reads, and then uses `certify` or `object` for each question"
+        if door == "certify" and (o := objection(a.get("name"))) and o["about"] == written(a.get("name")): return f"a checker objected to {a['name']}, and nothing of it was written anew since"
+        if door in ("certify", "object") and a.get("name") not in closed.waiting(): return f"{a.get('name')} doesn't wait for you. Waiting: {', '.join(closed.waiting()) or 'none'}"
+        return None
+    if door == "check" and not lead and not p: return None
+    if door in ("check", "certify", "object"): return "that is for a checker, an AI that did none of the work. The lead starts one with the tool Agent: subagent_type \"checker\", and a prompt that is only the word CHECK"
     if lead and door in WORKER: return f"the lead does none of the work on a paper. Name the paper with `paper`, and start a worker for it with the tool Agent: subagent_type \"paper\", and a prompt whose first line is PAPER and its name"
     if not lead and door in LEAD: return "that is for the lead. Say in your report what it should do"
-    if not lead and door != "begin" and not p: return "begin with `begin`, and the name of your paper"
+    if not lead and door != "begin" and not p: return "begin with `begin`, and the name of your paper (a checker begins with `check`)"
     if not lead and door == "begin" and p: return f"you work on {p}, and a worker has one paper only"
     made = makers()
     of = lambda kind, n: made.get((kind, n))
@@ -61,6 +72,7 @@ def refused(door, a):
         stem = f.rsplit("/", 1)[-1].split(".")[0]
         if re.match(r"(?:\./)*(?:data|prog)/", f) or "/Data/" in f:
             if (o := of("record", closed.called(stem))) and o != p: return f"{closed.called(stem)} is a record of {o}. Read what that paper hands on: its Lean modules and accepted answers"
+        if f.endswith(".py") and of("program", stem) != p: return "that program belongs to another paper"
         if re.match(r"(?:\./)*(?:trace|tree)", f): return "that is for the lead"
     if door == "open" and (o := next((n for n, x in papers().items() if same(x) == same(str(a.get("address", "")))), p)) != p: return f"that is the paper {o}, which has workers of its own. If you need something from it, say so in your report"
     if door in ("sentences", "quote") and not of("file", f"{str(a.get('file', ''))[:16]} {p}"): return "open the paper yourself first, with `open` and its address"
@@ -97,6 +109,39 @@ def begin(paper):
         "\nWhat other papers hand on, which you can read and import: " + ("; ".join(f"{o}: {', '.join(x)}" for o, x in others.items()) or "nothing yet")
 
 
+def written(name):
+    """A fingerprint of all the Lean that a question rests on, apart from the tables."""
+    if not re.fullmatch(r"[A-Z]\w{0,40}", str(name)): return ""
+    home = closed.home_of(name)
+    return closed.sha("".join((closed.P / (m.replace(".", "/") + ".lean")).read_text(encoding="utf-8") for m in sorted({home, *closed.behind(f"import {home}")}) if m.startswith(closed.NAME + ".") and ".Data." not in m and (closed.P / (m.replace(".", "/") + ".lean")).exists()).encode())[:16]
+
+
+def objection(name): return next((e for e in reversed(closed.steps()) if e["door"] == "objects" and e["asked"] == name), None)
+
+
+def check():
+    """For a checker, first of all: get the person's words, the questions that wait for you, and where everything stands. You can't work on a paper afterwards."""
+    w = closed.waiting()
+    closed.note("checks", closed.WHO, b"", "software")
+    made, P = makers(), closed.P
+    said = (P / "trace" / "said.md").read_text(encoding="utf-8") if (P / "trace" / "said.md").exists() else "not kept"
+    before = [(e["asked"], (P / "trace" / "objections" / f"{e['n']}.md").read_text(encoding="utf-8").strip()) for e in closed.steps() if e["door"] == "objects" and e["asked"] in w]
+    of = lambda kind, p: ", ".join(n for (k, n), o in made.items() if k == kind and o == p) or "none"
+    return f"THE PERSON'S WORDS\n{said.strip()}\n\nWAITING FOR YOU: {', '.join(w) or 'none'}\n" + \
+        "".join(f"- {q}, of the paper {made.get(('question', q), 'none')}: {closed.home_of(q).replace('.', '/')}.lean, and its plan questions/{q}.md\n" for q in w) + \
+        "\nTHE PAPERS\n" + "".join(f"- {n}: {x}. Lean modules: {of('module', n)}. Records (data/NAME.csv; its sentences too): {of('record', n)}. Programs ({closed.OWN}/NAME.py): {of('program', n)}\n" for n, x in papers().items()) + \
+        (f"\nWHAT EARLIER CHECKERS OBJECTED, before something was written anew. See whether it is met now:\n" + "".join(f"- {q}: {t}\n" for q, t in before) if before else "")
+
+
+def object_(name, why):
+    """For a checker: say what is wrong with a question, so that it isn't certified. why: what it says and what it should say, and where, so that someone who doesn't know your thoughts can repair it."""
+    if len(why.split()) < 8: raise ValueError("say what is wrong, and what it should say")
+    e = closed.note("objects", name, why.encode(), about=written(name))
+    f = closed.P / "trace" / "objections" / f"{e['n']}.md"
+    f.parent.mkdir(parents=True, exist_ok=True); f.write_text(why.strip() + "\n", encoding="utf-8", newline="\n")
+    return f"written down. {name} isn't certified until it is written anew and a new checker agrees. Still waiting: {', '.join(closed.waiting())}"
+
+
 def keep_name(name):
     """A record that a program gave belongs to the paper of the worker that ran it."""
     if on() and (p := me()):
@@ -115,7 +160,10 @@ def start(event):
     a = event.get("tool_input") or {}
     if event.get("agent_id"): return "a worker can't start others. Say in your report which paper needs one"
     if odd := [k for k in a if k not in ("description", "prompt", "subagent_type", "run_in_background")]: return f"start a worker without {', '.join(odd)}"
-    if a.get("subagent_type") != "paper": return "only workers for a paper can be started: subagent_type \"paper\""
+    if a.get("subagent_type") == "checker":
+        if str(a.get("prompt", "")).strip() != "CHECK": return "the prompt of a checker has to be the word CHECK and nothing else. The software tells it all it needs, so that it begins without your view"
+        return None if closed.waiting() else "nothing waits for a checker. Hand in the list with `ready` first"
+    if a.get("subagent_type") != "paper": return "only workers for a paper can be started, subagent_type \"paper\", and a checker, subagent_type \"checker\""
     m = re.match(rf"\s*PAPER ({NAME})\s*(?:\n|$)", str(a.get("prompt", "")))
     if not m or m[1] not in papers(): return "the first line of the prompt has to be PAPER and a name that you gave with `paper`, and nothing else"
 
@@ -130,4 +178,4 @@ def stopped(event):
     except (OSError, KeyError, ValueError, TypeError): first = "couldn't be read"
     f = closed.P / "trace" / "workers" / f"{re.sub(r'\W', '', event['agent_id'])}.json"
     f.parent.mkdir(parents=True, exist_ok=True)
-    f.write_text(json.dumps({"worker": event["agent_id"], "paper": paper_of(event["agent_id"]), "told": first, "reported": event.get("last_assistant_message", "")}, indent=1, ensure_ascii=False) + "\n", encoding="utf-8", newline="\n")
+    f.write_text(json.dumps({"worker": event["agent_id"], "paper": paper_of(event["agent_id"]) or "none, a checker", "told": first, "reported": event.get("last_assistant_message", "")}, indent=1, ensure_ascii=False) + "\n", encoding="utf-8", newline="\n")

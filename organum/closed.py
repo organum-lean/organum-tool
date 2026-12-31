@@ -60,15 +60,25 @@ def note(door, asked, got, who=None, about=""):
     return e
 
 
+ALL = "every question"      # what a person leaves by certifying the rules of a team (Team.lean)
+
+
+def left_to_ai():
+    """The questions that a person left to the AI, as a test for a name."""
+    l = {s["asked"] for s in steps() if s["door"] == "left"}
+    return lambda name: name in l or ALL in l
+
+
 def certified():
     """The challenges that count as certified: by a person, or by the AI where a person left that one to it. The first time each is seen, that is written down too."""
-    out, left = [], {s["asked"] for s in steps() if s["door"] == "left"}
+    out, left = [], left_to_ai()
     for f in sorted((P / "challenges").glob("*.json")):
         d = json.loads(f.read_text(encoding="utf-8"))
-        if d.get("ai") and (f.stem not in left or first_kind("\n".join(d["lean"]))): continue
+        if d.get("ai") and (not left(f.stem) or first_kind("\n".join(d["lean"]))): continue
         if not any(s["door"] == "certified" and s["got"] == sha(f.read_bytes()) for s in steps()):
             note("certified", f.stem, f.read_bytes(), "AI" if d.get("ai") else "person")
             for table in opened_by(d): note("opens", table, b"", "person", f.stem)
+            if team.on() and f.stem == team.CHALLENGE and not d.get("ai"): note("left", ALL, b"", "person")      # its words say so
         out.append(f.stem)
     return out
 
@@ -504,15 +514,16 @@ def ready(questions):
     k = str(1 + sum(e["door"] == "list" for e in steps()))
     note("list", k, "\n".join(questions).encode())
     for q in questions: note("listed", q, b"", about=k)
+    if team.on(): return f"{len(questions)} questions are listed. Another AI certifies them, and not the person: start a checker with the tool Agent, subagent_type \"checker\", and a prompt that is only the word CHECK. Waiting: {', '.join(waiting()) or 'none'}"
     return f"{len(questions)} questions are listed. Now stop, and show the person each one: the sentence, its made-up answers in plain words, and how wide the answer will be. For each they type one of these:\n  /organum:certify NAME              they read and certify it\n  /organum-closed:leave NAME         you certify it, and the answer says that no person did (`leave all` for those still waiting)\nWaiting: {', '.join(waiting()) or 'none'}"
 
 
 def certify(name, asks):
     """Certify a question that the person left to you. Read its Lean again as a stranger would, and say in asks what it really asks, what it assumes and what it leaves out. If that isn't what the sentence says, don't certify: write it anew, and hand in a new list."""
-    if not any(e["door"] == "left" and e["asked"] == name for e in steps()): return f"the person hasn't left {name} to you. Only they can, with /organum-closed:leave {name}"
+    if not left_to_ai()(name): return f"the person hasn't left {name} to you. Only they can, with /organum-closed:leave {name}"
     if len(asks.split()) < 8: raise ValueError("say what it asks, what it assumes and what it leaves out")
     note("certify", name, asks.encode())
-    said = organum("certify", name, "--ai", os.environ.get("DOOR_AI", "Claude"))
+    said = organum("certify", name, "--ai", os.environ.get("DOOR_AI", "Claude") + (", a checker that did none of the work" if team.on() else ""))
     if "✓" not in said: return "not certified. " + said[-1500:]
     with (P / "questions" / f"{name}.md").open("a", encoding="utf-8", newline="\n") as f: f.write(f"\nCertified by the AI, which read it so: {asks.strip()}\n")
     if name not in certified(): return "it doesn't count: only a person certifies this one"
@@ -641,7 +652,7 @@ def answer(challenge, text):
 def read(file, start=0):
     """Read a file of the project: a paper in the folder paper/, its Lean, the notes, or, once the challenge is certified, a table."""
     f = (P / file).resolve()
-    if P not in f.parents or {".organum", "to-certify"} & {*f.parts} or "files" in f.parts or f.suffix not in (".lean", ".md", ".csv", ".json", ".toml", ".pdf", ".txt"): raise ValueError("only the project's own files can be read. A page or paper that is saved already is shown by `sentences`, with its file name alone, and the form of a saved table by `sample`")
+    if P not in f.parents or {".organum", "to-certify"} & {*f.parts} or "files" in f.parts or f.suffix not in (".lean", ".md", ".csv", ".json", ".toml", ".pdf", ".txt", *([".py"] if f.parent == P / OWN else [])): raise ValueError("only the project's own files can be read. A page or paper that is saved already is shown by `sentences`, with its file name alone, and the form of a saved table by `sample`")
     b = f.read_bytes()
     if ("Data" in f.parts and kept_back(f.stem)) or ("data" in f.parts and kept_back(f.stem[:1].upper() + f.stem[1:])): return "hidden until a person certifies a challenge about it"
     note("read", file, b)
@@ -706,7 +717,7 @@ def tree_of(challenge, text):
         if re.fullmatch(rf"{NAME}\.(?:Task|Workflow|Team|(?:Data|Answers)\..*)", m) or not (f := P / (m.replace(".", "/") + ".lean")).exists(): continue
         if line := places_in(f.read_text(encoding="utf-8")): return f"the tree has to stand in the answer itself, and {m} holds a part of it: `{line}`. Copy it into the answer"
     if re.search(r"\b(?:Question|Argument)\b", bare): return "a question can't be made in the answer: write it with `draft`, and have it certified"
-    who = {c: "a person" if not json.loads((P / "challenges" / f"{c}.json").read_text(encoding="utf-8")).get("ai") else "the AI" for c in certified()}
+    who = {c: "a person" if not json.loads((P / "challenges" / f"{c}.json").read_text(encoding="utf-8")).get("ai") else f"another AI, {team.CHECKER}" if team.on() else "the AI" for c in certified()}
     if (way := way_to(P, challenge, home_of(challenge))[0]) is None: return f"no tree can be read from {challenge}: `Formalizes` has to be joined to the rest with `∧` alone. Write it anew with `draft`, and ask the person to certify it"
     with tempfile.TemporaryDirectory() as d:
         f = Path(d) / "Page.lean"
@@ -782,7 +793,7 @@ theorem answer : {challenge} ({name}.value.map fun r => ⟨r.n, r.who, r.did, r.
     note("accepted" if ok else "refused", challenge, said.encode())
     open_ = [c for c, a, b in questions if not b and c != challenge]
     return (f"Lean accepts it: {challenge} holds for the log up to step {upto}.\n" if ok else f"Lean refuses it: the log up to step {upto} breaks a rule of {challenge}, or this check failed.\n{said[-1500:]}\n") + \
-        "".join(f"- {c}: {a} tries, {b} accepted\n" for c, a, b in questions) + (f"Certified after values of its own table were shown: {', '.join(late)}\n" if late else "") + (f"Certified by the AI, because the person left them to it: {', '.join(by_ai)}\n" if by_ai else "") + \
+        "".join(f"- {c}: {a} tries, {b} accepted\n" for c, a, b in questions) + (f"Certified after values of its own table were shown: {', '.join(late)}\n" if late else "") + (f"Certified by {'checkers, AIs that did none of the work' if team.on() else 'the AI'}, because the person left them to it: {', '.join(by_ai)}\n" if by_ai else "") + \
         ("".join(f"- {p}: {sum(s['about'] == p for s in began)} worker(s) of its own\n" for p in there) if challenge == team.CHALLENGE else "") + \
         "".join(f"- program {c}: {a} versions, {b} real runs, {d} finished\n" for c, a, b, d in made) + "".join(f"- can't be done: {s}\n" for s in stopped) + \
         (f"NOT FINISHED: no answer to {', '.join(open_)} was accepted. This shows only that the rules were kept so far. Tell the person so first.\n" if open_ else "") + \
@@ -822,7 +833,7 @@ DOORS = {"search": (search, {"words": "string"}), "open": (open_, {"address": "s
          "cannot": (cannot, {"why": "string", "tried": "string"}), "wrong": (wrong, {"name": "string", "why": "string", "instead": "string"}), "notes": (notes, {"text": "string"})}
 
 
-def doors(): return {**DOORS, "paper": (team.paper, {"name": "string", "address": "string", "why": "string"}), "begin": (team.begin, {"paper": "string"})} if P and team.on() else DOORS
+def doors(): return {**DOORS, "paper": (team.paper, {"name": "string", "address": "string", "why": "string"}), "begin": (team.begin, {"paper": "string"}), "check": (team.check, {}), "object": (team.object_, {"name": "string", "why": "string"})} if P and team.on() else DOORS
 
 
 def serve():
@@ -852,7 +863,7 @@ def serve():
                     if no: raise ValueError(no)
                 said, bad = doors()[n][0](**a), False
             except Exception as e:
-                if TOOLS == "mcp__door__" and team.on() and WHO != LEAD and not team.me(): WHO = "software"      # a worker that has no paper yet stands in the log as nobody
+                if TOOLS == "mcp__door__" and team.on() and WHO != LEAD and not team.me() and not team.checker(): WHO = "software"      # a worker that has no paper yet stands in the log as nobody
                 note("failed", n, repr(e).encode()); said, bad = f"{type(e).__name__}: {e}", True
             if TOOLS == "mcp__door__":      # in the cloud the person writes to the session instead (cloud.py)
                 said = re.sub(r"/organum-closed:leave ", "leave ", re.sub(r"/organum:certify (\w+)", r"yes \1 NUMBER (the number stands at the end of its page, which the software writes when you stop)", said))
