@@ -922,8 +922,14 @@ theorem answer : WholeText tree [⟨"no immigration", "No frogs came from other 
     expect("finishing before that says so", doors(P, ("finish", {})), 0, "NOT FINISHED: no answer to WholeText")
     expect("a word that only asks how a place ends isn't a part of the tree", doors(P, ("draft", {"module": "Shape", "text": "import Whole.Task\n\n/-! A form. -/\n\nnamespace Organum.Whole\n\n/-- whether it is a conclusion. -/\ndef concluded (p : Place) : Bool := match p.ending with\n  | .derived _ => true\n  | _ => false\n\nend Organum.Whole\n"})), 0, "Lean accepts the text")
     whole_tree = "import Whole.Shape\n" + whole_tree
+    (P / "Whole/Twin.lean").write_text("import Whole.Ask\n\nnamespace Organum.Whole\ndef Twin.inAll : Question := Organum.Whole.inAll\nend Organum.Whole\n", encoding="utf-8")
+    expect("a question that only has the name of a certified one is refused", doors(P, ("answer", {"challenge": "WholeText", "text": "import Whole.Twin\n" + whole_tree.replace(".tested inAll", ".tested Twin.inAll")})), 0, "no certified challenge asks", "Twin.inAll", never=("✓ accepted",)); (P / "Whole/Twin.lean").unlink()
     expect("the right one is kept", doors(P, hand(), ("finish", {})), 0, "✓ accepted", "tree.html", "HowIWorked holds", "left them to it: Clean")
     expect("and shown with who certified what", (0, (P / "tree.md").read_text(encoding="utf-8")), 0, "certified by the AI", "Without water, all 12 frogs died", "2 of 6 sentences lose their support: text 2, text 4")
+    rows_ = [l.strip().rstrip("],").strip() if l.endswith("}]") else l.strip().rstrip(",") for l in whole_tree.split("\n") if l.startswith("  { sentence")]
+    back = whole_tree[:whole_tree.index("def tree")] + "".join(f"def p{i} : Place := {rows_[i]}\n" for i in reversed(range(len(rows_)))) + "def tree : List Place := [" + ", ".join(f"p{i}" for i in range(len(rows_))) + "]\n\n" + whole_tree[whole_tree.index("theorem answer"):]
+    expect("places written in another order keep their own questions", doors(P, ("answer", {"challenge": "WholeText", "text": back})), 0, "✓ accepted")
+    expect("on the page too", (0, "\n".join(l for l in (P / "tree.md").read_text(encoding="utf-8").split("\n") if "question " in l)), 0, "question InAll, certified by a person", "question Clean, certified by the AI", never=("83 frogs in 3 ponds* (question Clean",))
     place = lambda n, says, needs: ["place", ["text", str(n), "words", "0", "derived" if needs else "tested", "", says], [], needs]
     expect("a sentence that its own answer goes against isn't shown as fine", (0, __import__("organum.tree", fromlist=["show"]).show("X", [place(1, "NO: 5", []), place(2, "so", ["text 1"]), place(3, "7", [])], [("Q", "a person")] * 3)[0]), 0, "goes against text 1. So these lose support: text 2.", "text 3, answered from data.**")
     from organum import tree
