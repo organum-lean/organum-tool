@@ -193,6 +193,7 @@ def run(program="", name="", inputs=(), about=""):
         if not re.fullmatch(r"[0-9a-f]{16}\.csv" if t == "list" else r"\d{1,5}", str(x)): raise ValueError(f"{t} can't be {x}")
     f = P / "prog" / v["file"]
     f.parent.mkdir(exist_ok=True); f.write_bytes(code.replace(b"\r\n", b"\n"))
+    note("starts", f"{program} {' '.join(map(str, inputs))}", code)      # before it runs, so that one that is cut off is written down too
     if v["gives"] == "list":
         d = subprocess.run([sys.executable, str(f), *map(str, inputs), str(P / "files")], capture_output=True, timeout=1500)
         note("run", f"{program} {' '.join(map(str, inputs))}", d.stdout)
@@ -216,6 +217,7 @@ def record(file, name, about, columns, as_names, from_row=None, to_row=None, id=
     prog.write_bytes((Path(__file__).parent / "columns.py").read_bytes())
     pick = P / "prog" / f"{name}.json"
     pick.write_text(json.dumps({"file": f"data/originals/{file}", "columns": columns, "names": as_names, **({"rows": [int(from_row or 1), int(to_row)]} if to_row else {})}, indent=1) + "\n", encoding="utf-8", newline="\n")
+    note("starts", f"record {name}", b"")
     said = organum("record", "--run", f"{PYTHON} prog/columns.py prog/{name}.json data/originals/{file}", "--name", name, "--about", about, "--unseen", *(["--id", id] if id else []))
     b = (P / "data" / f"{name}.csv").read_bytes() if (P / "data" / f"{name}.csv").exists() else b""
     note("record", f"{name}: {', '.join(columns)} of {file}" + (f", rows {from_row or 1} to {to_row}" if to_row else ""), b)
@@ -250,6 +252,7 @@ def draft(module, text):
     if not re.fullmatch(r"[A-Z]\w{0,30}", module) or module in ("Data", "Answers", "Process", "Trace", "Claims"): raise ValueError("give a module name such as Challenge")
     note("draft", module, text.encode())
     if bad := rules(text): return "refused: " + "; ".join(bad)
+    if not re.search(rf"(?m)^namespace\s+Organum\.{NAME}\b", text): return f"refused: everything here belongs in the namespace Organum.{NAME}, which `organum check` asks for"
     (P / NAME / f"{module}.lean").write_text(text, encoding="utf-8", newline="\n")
     with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as d:
         d = Path(d) / NAME
