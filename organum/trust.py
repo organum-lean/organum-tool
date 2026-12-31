@@ -12,7 +12,7 @@ from .platform import allowed
 from .project import Problem, script
 
 TAG = re.compile(r"[0-9a-f]{32}|[a-z][a-z0-9-]*:[A-Za-z0-9][\w.@-]*", re.ASCII)      # a maker's tag, or a place and an account there
-ENDS = {"people": "_people", "sources": "_sources", "noAI": "_no_ai", "comparedBy": "_compared_by"}
+ENDS = {"people": "_people", "sources": "_sources", "noAI": "_no_ai", "compared_by": "_compared_by"}
 MADE = {"Answers": re.compile(r"(?m)^/-! An answer to .*?\. Made with (.+)\. -/$"), "Asked": re.compile(r"(?m)^Written with (.+)\. -/$")}
 WRITTEN = r"(?:(?!-/).)*?\bWritten with ([^\n]+?)\.\s*-/"      # at the end of the words above a definition, or of a note `/-! ... -/` for its whole file
 ABOVE, NOTE = re.compile(r"\A/--" + WRITTEN, re.S), re.compile(r"/-!" + WRITTEN, re.S)
@@ -33,8 +33,8 @@ def limits(p, index, challenges):
             continue
         given = read.get(n, {}).get("lists")
         if given is None: raise Problem(f"{n} must be a list of texts, such as [\"8c1f0b…\"]")
-        bad = [x for x in given if not (TAG.fullmatch(x) if k in ("people", "comparedBy") else re.fullmatch(r"[a-z0-9][a-z0-9.-]*\.[a-z]+", x))]
-        if bad: raise Problem(f"{n}: {bad[0]!r} is not " + ("somebody's tag of 32 letters and digits. It stands in each of their records, and `organum show me` shows yours" if k in ("people", "comparedBy") else "a source's address without https://, such as clinicaltrials.gov"))
+        bad = [x for x in given if not (TAG.fullmatch(x) if k in ("people", "compared_by") else re.fullmatch(r"[a-z0-9][a-z0-9.-]*\.[a-z]+", x))]
+        if bad: raise Problem(f"{n}: {bad[0]!r} is not " + ("somebody's tag of 32 letters and digits. It stands in each of their records, and `organum show me` shows yours" if k in ("people", "compared_by") else "a source's address without https://, such as clinicaltrials.gov"))
         out.setdefault(c, {"people": None, "sources": None})[k] = given
     return out
 
@@ -132,7 +132,7 @@ def comparisons(p, records):
     index, prints_, theirs = p.index(organum() / "scripts" / "Entries.lean"), {}, share.used(p)
     ids, kept = record_ids(p, index)[0], rec.notes(p, "compared")
     out = [{"record": r, "who": n["who"], "source": n["source"], "day": n["when"][:10]} for r in records if (n := kept.get(ids.get(r))) and not n["ai"] and n.get("who")]
-    signed = [s for s in chal.objected(p) if s["says"] in ("compared", "source")]
+    signed = [s for s in chal.objected(p) if s["says"] in ("compared", "source") and not s["ai"]]
     if signed:
         data, words = prints.project(p), {e["name"]: e.get("doc", "") for e in index}
         prints_ = {n: data.record(n, words[n]) for n in records if n in ids and n in words} | {n: r["fingerprint"] for k in theirs.values() for n, r in k.bundle["records"].items()}
@@ -185,6 +185,6 @@ def lines(p, l):
     if l["people"] is None and l["sources"] is None: out.append("It may rest on anybody's records, from any source.")
     if l["people"] is not None: out.append("It may rest only on records entered by: " + (", ".join(named(p, t) for t in l["people"]) or "nobody"))
     if l["sources"] is not None: out.append("It may rest only on records fetched from: " + (", ".join(l["sources"]) or "nowhere"))
-    if l.get("comparedBy") is not None: out.append("Each record behind it must have been compared with its source by one of: " + (", ".join(named(p, t) for t in l["comparedBy"]) or "nobody"))
+    if l.get("compared_by") is not None: out.append("Each record behind it must have been compared with its source by one of: " + (", ".join(named(p, t) for t in l["compared_by"]) or "nobody"))
     if l.get("noAI"): out.append("It asks for work without an AI: what somebody says an AI helped to make doesn't count. Whoever used one and doesn't say so isn't found out")
     return out

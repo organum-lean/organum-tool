@@ -23,17 +23,18 @@ def exported(p, modules=None):
     return out.stdout
 
 
-def of(texts, project):
-    """The declarations in these texts, read as work of this project, under its short or its published name."""
-    return rules().Data(texts, {project, *([m[1]] if (m := LONG.fullmatch(project)) else [])})
+def of(texts, project, tag):
+    """The declarations in these texts, read as work of this project, under its short or its published name. `tag` is its maker's."""
+    return rules().Data(texts, {project, *([m[1]] if (m := LONG.fullmatch(project)) else [])}, tag)
 
 
 def project(p):
     """The same for a project on this computer, with what it uses of other people. `library` is that together with Organum's own words, as this
     project has them. A shared fingerprint has those by name only, so this is what tells that the meaning of one changed."""
     texts = [exported(p), *(f.read_text(encoding="utf-8") for f in sorted((p.root / "used").glob("*.data")))]
-    data, there = of(texts, p.name), library(p)
-    data.library = of([*texts, exported(p, there)], p.name) if there else data
+    tag, there = p.opened or p.submitter, library(p)
+    data = of(texts, p.name, tag)
+    data.library = of([*texts, exported(p, there)], p.name, tag) if there else data
     return data
 
 
@@ -67,4 +68,9 @@ def borrowed(p, data, name):
 
 def package(bundle, on, key):
     """The same for a published file, with the files it is built on. Each of those has its own long name in it."""
-    return of([bundle["data"], *(u.bundle["data"] for u in on)], key)
+    return of([bundle["data"], *(u.bundle["data"] for u in on)], key, key.rpartition("_")[2])
+
+
+def stated(data, name, theorem):
+    """The fingerprint by which a notice names this definition, or this proved statement."""
+    return data.statement(name) if theorem else data.definition(name)

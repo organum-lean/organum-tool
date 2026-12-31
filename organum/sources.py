@@ -18,7 +18,7 @@ KEPT = {"name", "file", "about", "from", "detail", "types", "originals", "made_b
 def told(p, r):
     """What a published file says about how the tool made a record, so that the check can make it again; None if it didn't make it."""
     f = rec.lean_file(p, r)
-    if not r.get("checkup") or r.get("run") or not f.is_file(): return None
+    if not r.get("checkup") or r.get("run") or r.get("made_from") or not f.is_file(): return None
     alone = not (r.get("originals") or r.get("fetched_from")) and not rec.reader(p, p.root / r["file"])      # the table is all there is
     return {"entry": {k: v for k, v in r.items() if k in KEPT}, "day": rec.day_of(f), "types": rec.before(p, r), **({"table": (p.root / r["file"]).read_bytes().decode()} if alone else {})}
 
@@ -35,7 +35,7 @@ def sound(m):
 
 def why_not(m):
     """Why a record can't be made again here, or None."""
-    if not m: return "the tool didn't make it from a file, or it is what a program gave, and the check runs no program"
+    if not m: return "the tool didn't make it from a file alone, or it is what a program gave, and the check runs no program"
     if not sound(m): return "what its file says about how it was made can't be read"
     e = m["entry"]
     if not e.get("checkup", "").startswith(f"{checkup.FORM}-"): return "another version of the tool checked it when it was made"
@@ -97,6 +97,6 @@ def remade(name, tag, wanted, folder):
         write(rec.lean_file(p, r), text)
         words[n] = (r["name"], re.findall(r"(?s)/--((?:(?!-/).)*)-/\s*def ", text)[-1])
     if not words: return dict.fromkeys(wanted)
-    try: build(folder); data = prints.of([prints.exported(p)], name)
+    try: build(folder); data = prints.of([prints.exported(p)], name, tag)
     except Problem: return dict.fromkeys(wanted)
     return {n: data.record(f"Organum.{name}.{words[n][0]}", words[n][1]) if n in words else None for n in wanted}

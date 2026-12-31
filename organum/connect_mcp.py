@@ -61,8 +61,8 @@ def server(root):
 
     @s.tool()
     def record(name: str, source: str, about: str, came_from: str, detail: str, ai: str = "", original: str = "", made_from: str = "") -> str:
-        """Bring in data. `source` is a table as CSV text with a header, or an https address. `about` says what one row is, `came_from` is program, instrument, person or
-        paper, and `detail` says which one and how. If you read the table yourself from a paper or a picture, `ai` is your model's name and `original` is
+        """Bring in data. `source` is a table as CSV text with a header, or an https address. `about` says what one row is, `came_from` is program, instrument, person, paper or
+        other, and `detail` says which one and how. If you read the table yourself from a paper or a picture, `ai` is your model's name and `original` is
         that file, which must be in the project's folder.
         `made_from` names the records or results that this table was made from, with commas. If they turn out wrong, this one is shown to rest on them. Nothing is entered until the person has looked."""
         if not name.isidentifier(): return "✗ the name must be one word"

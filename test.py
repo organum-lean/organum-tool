@@ -1266,7 +1266,7 @@ theorem answer : Heard (mine.value.headD 0) := by unfold Heard; decide
     edit(claims, f'["{ANN}", "{BEN}"]', f'["{ANN}"]')
     expect("other people, another challenge", tool("check", cwd=P), 1, "Heard changed since it was certified")
     expect("certified as it is now", tool("certify", "Heard", "--ai", "Robot", cwd=P), 0, f"entered by: {ANN} (tester)")
-    expect("an answer that no longer counts", tool("check", cwd=P), 0, f"doesn't count: it rests on frogsSharedA, entered by {BEN}", "no answer yet")
+    expect("an answer that no longer counts", tool("check", cwd=P), 0, f"doesn't count: it is proved, and not accepted: it rests on frogsSharedA, entered by {BEN}", "no answer yet")
     edit(claims, f'["{ANN}"]', '["Ann"]')
     expect("a name is no tag", tool("certify", "Heard", "--ai", "Robot", cwd=P), 1, "'Ann' is not somebody's tag")
     # the Lean in plain words, by a program of the project's own that sees no words of the author
@@ -1374,8 +1374,8 @@ with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as d:
     expect("a changed result is not what the run gave", tool("check", cwd=P), 1, "data/dice.csv is not what the run gave")
     expect("also when it is entered again", tool("record", "--unseen", cwd=P), 1, "data/dice.csv is not what the run gave")
     (P / "data/dice.csv").write_text(table, encoding="utf-8", newline="\n")
-    expect("what ran it must be said", tool("record", "--run", "git --version", "--code", "dice.py", "--name", "v", "--about", "x", "--unseen", cwd=P), 1, "in which version")
-    expect("and which file holds the program", tool("record", "--run", "git --version", "--with", "Git 2.0", "--name", "v", "--about", "x", "--unseen", cwd=P), 1, "holds the program")
+    expect("what ran it isn't known, and that is said", tool("record", "--run", "git --version", "--code", "dice.py", "--name", "v", "--about", "x", "--unseen", cwd=P), 1, "! not known  the language or program that ran it")
+    expect("nor which file holds the program", tool("record", "--run", "git --version", "--with", "Git 2.0", "--name", "v", "--about", "x", "--unseen", cwd=P), 1, "! not known  the files of the program")
     expect("no replacement that isn't there", tool("withdraw", "counts", "--wrong", "the ear was wrong", "--replaced-by", "none", cwd=P), 1, "not another record of this project")
     expect("a mark that names what replaces it", tool("withdraw", "counts", "--wrong", "the ear was wrong", "--replaced-by", "dice", cwd=P), 0)
     tool("check", cwd=P); commit(P)
@@ -1868,6 +1868,7 @@ with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as d:
     def verdict(name, cwd):
         got = there("show", name, "--verdict", cwd=cwd)
         return json.loads(got[1]) if not got[0] else {"verdict": got[1]}
+    both = lambda v: v["relies_on"]["records"] + v["proof_only"]["records"]
     def is_(label, got, want): expect(label, (0 if got == want else 1, f"{got!r} is not {want!r}"), 0)
     expect("a run without its version is taken in", there("record", str(D / "old.csv"), "--ran", "unknown", "--with", "Python", "--about", "an old number", "--unseen", cwd=P), 0, "✓ old is a record", "not known  its command; that one's version; the files of the program")
     expect("a day that is none", there("record", str(D / "old.csv"), "--ran", "unknown", "--ran-on", "soon", "--name", "older", "--about", "x", "--unseen", cwd=P), 1, "--ran-on takes a day")
@@ -1876,11 +1877,17 @@ with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as d:
     expect("a record made from another, by name", there("record", str(D / "half.csv"), "--about", "half of it", "--from", "person", "--detail", "by hand", "--made-from", "total", "--unseen", cwd=P), 0, "✓ half is a record")
     expect("from something that isn't here", there("record", str(D / "half.csv"), "--name", "x", "--about", "x", "--from", "person", "--detail", "x", "--made-from", "nothing", "--unseen", cwd=P), 1, "no record or result nothing here")
     edit(P / "Ponds/Claims.lean", "import Ponds.Data.Counts", "import Ponds.Data.Counts\nimport Ponds.Data.Total\nimport Ponds.Data.Half\nimport Ponds.Data.Old")
-    edit(P / "Ponds/Claims.lean", "end Organum.Ponds", f"""/-- find a number that is at most half of the frogs, and above two. -/
-def Below (n : Nat) : Prop := 2 < n ∧ ∀ r ∈ half.value, n ≤ r.half
+    edit(P / "Ponds/Claims.lean", "end Organum.Ponds", f"""/-- how many are few. -/
+def few : Nat := 2
+
+/-- find a number that is at most half of the frogs, and above two. -/
+def Below (n : Nat) : Prop := few < n ∧ ∀ r ∈ half.value, n ≤ r.half
 
 /-- the old number is four. -/
 theorem old_is_four : old.value.map (·.n) = [4] := by decide +kernel
+
+/-- one is less than two, shown by way of the total. -/
+theorem by_the_way : 1 < 2 := (fun (_ : total.value.length = total.value.length) => by decide) rfl
 
 /-- find the old number. -/
 def Old (n : Nat) : Prop := ∃ r ∈ old.value, r.n = n
@@ -1889,9 +1896,16 @@ def Old_compared_by : List String := ["{ANN}", "{BEN}"]
 
 end Organum.Ponds""")
     v = verdict("old_is_four", P)
-    is_("without a certification it is proved and not accepted", (v["verdict"], v["why_not_accepted"], v["words_certified"], v["challenge"], v["statement"], v["typed"]),
+    is_("without a certification it is proved and not accepted", (v["verdict"], v["why_not_accepted"], v["words_certified"], v["challenge"], v["statement"], v["relies_on"]["typed"]),
         ("proved from its records", "nobody has certified the challenge", False, None, "List.map (fun x => x.n) Organum.Ponds.old.value = [4]", ["4"]))
-    is_("what isn't known of a run is said", v["records"][0]["unknown"], ["its command", "that one's version", "the files of the program", "the fingerprints of the program's files", "the files it read", "the fingerprints of the files it read", "who ran it", "the day"])
+    is_("what isn't known of a run is said", v["relies_on"]["records"][0]["unknown"], ["its command", "that one's version", "the files of the program", "the fingerprints of the program's files", "the files it read", "the fingerprints of the files it read", "who ran it", "the day"])
+    v = verdict("by_the_way", P)
+    is_("what only the proof uses is kept apart", (v["relies_on"]["records"], sorted(r["name"].rsplit(".", 1)[-1] for r in v["proof_only"]["records"])), ([], ["counts", "total"]))
+    v = verdict("old_is_four", P)
+    is_("and what the statement uses", ([r["name"].rsplit(".", 1)[-1] for r in v["relies_on"]["records"]], v["proof_only"]["records"]), (["old"], []))
+    expect("a notice about a statement of one's own", there("withdraw", "old_is_four", "--wrong", "one count was left out", cwd=P, says="yes"), 0, "it ends nothing", "✓ signed")
+    is_("is shown and ends nothing", ((v := verdict("old_is_four", P))["verdict"], [(n["who"], n["why"]) for n in v["notices"]]), ("proved from its records", [(ANN, "one count was left out")]))
+    is_("and not beside what doesn't use it", verdict("by_the_way", P)["notices"], [])
     expect("a person certifies", there("certify", "Below", cwd=P, says="yes"), 0, "✓ certified by Ann Lee")
     expect("an AI does too, beside them", there("certify", "Below", "--ai", "Robot", cwd=P), 0, "challenges/more/Below-")
     (D / "a.lean").write_text("theorem answer : Below 4 := by unfold Below; decide +kernel\n", encoding="utf-8")
@@ -1899,8 +1913,8 @@ end Organum.Ponds""")
     v = verdict("A.answer", P)
     is_("the verdict names who wrote, certified and answered", (v["verdict"], v["challenge"]["written_by"], [(c["called"], c["ai"]) for c in v["challenge"]["certifications"]], v["answered_by"]["ais"]),
         ("accepted", f"Ann Lee ({ANN})", [("Ann Lee", False), ("Robot", True)], ["Robot"]))
-    is_("and every record, through what each was made from", {r["name"].rsplit(".", 1)[-1]: [m.rsplit(".", 1)[-1] for m in r["made_from"]] for r in v["records"]}, {"counts": [], "half": ["total"], "total": ["counts"]})
-    is_("with the definitions", [d["name"].rsplit(".", 1)[-1] for d in v["definitions"]], ["Below", "HalfRow"])
+    is_("and every record, through what each was made from", {r["name"].rsplit(".", 1)[-1]: [m.rsplit(".", 1)[-1] for m in r["made_from"]] for r in both(v)}, {"counts": [], "half": ["total"], "total": ["counts"]})
+    is_("with the definitions", [d["name"].rsplit(".", 1)[-1] for d in v["relies_on"]["definitions"]], ["Below", "HalfRow", "few"])
     expect("the certifier takes it back", there("withdraw", "Below", "--wrong", "I misread it", cwd=P), 0, "marked as wrong: the certification of Ponds.Below", "no longer accepted because of it")
     is_("another certification still stands", (v := verdict("A.answer", P))["verdict"], "accepted")
     is_("the mark is shown", v["challenge"]["certifications"][1]["wrong"]["why"], "I misread it")
@@ -1932,20 +1946,36 @@ end Organum.Ponds""")
     expect("use it", there("use", "ann/ponds", cwd=Q, says="yes"), 0)
     theirs = f"{PONDS}.Answers.A.answer"
     v = verdict(theirs, Q)
-    is_("the same verdict there", (v["verdict"], [bool(c["wrong"]) for c in v["challenge"]["certifications"]], len(v["records"])), ("accepted", [False, True, True], 3))
-    is_("with what each was made from", sorted(len(r["made_from"]) for r in v["records"]), [0, 1, 1])
+    is_("the same verdict there", (v["verdict"], [bool(c["wrong"]) for c in v["challenge"]["certifications"]], len(both(v))), ("accepted", [False, True, True], 3))
+    is_("with what each was made from", sorted(len(r["made_from"]) for r in both(v)), [0, 1, 1])
     expect("an objection to a record", there("withdraw", f"{PONDS}.counts", "--wrong", "two ponds were mixed up", cwd=Q, says="yes"), 0, "what you say is an objection", "✓ signed")
     expect("and to a certification", there("withdraw", f"{PONDS}.Below", "--wrong", "the words say more", cwd=Q, says="yes"), 0, "✓ signed")
     expect("only a person signs one", there("withdraw", f"{PONDS}.counts", "--wrong", "x", cwd=Q), 1, "only a person signs an objection")
     v = verdict(theirs, Q)
-    is_("both are shown and end nothing", (v["verdict"], [o["reason"] for r in v["records"] for o in r["objections"]], [o["why"] for c in v["challenge"]["certifications"] for o in c["objections"]]), ("accepted", ["two ponds were mixed up"], ["the words say more"]))
+    is_("both are shown and end nothing", (v["verdict"], [o["why"] for r in both(v) for o in r["objections"]], [o["why"] for c in v["challenge"]["certifications"] for o in c["objections"]]), ("accepted", ["two ponds were mixed up"], ["the words say more"]))
+    expect("a notice about somebody else's definition", there("withdraw", f"{PONDS}.few", "--wrong", "three is few too", "--ai", "Robot", cwd=Q, says="yes"), 0, "the definition ", "that Robot, an AI, says it", "✓ signed")
+    is_("is shown with what uses it", ((v := verdict(theirs, Q))["verdict"], [(n["about"], n["ai"], n["why"]) for n in v["notices"]]), ("accepted", [(f"Organum.{PONDS}.few", "Robot", "three is few too")]))
+    edit(Q / "Rain/Claims.lean", "end Organum.Rain", f"theorem few_is_two : Organum.{PONDS}.few = 2 := rfl\nend Organum.Rain")
+    edit(Q / "Rain/Claims.lean", "import Rain.Data.Counts", "import Rain.Data.Counts\nimport Used")
+    expect("the check says so too", there("check", cwd=Q), 0, "Ben Ray", "through an AI, Robot, says that", "This ends nothing")
+    expect("somebody else certifies a challenge", there("certify", f"{PONDS}.Old", cwd=Q, says="yes"), 0, "find the old number", "✓ certified and signed")
+    word = next(x for x in (Q / "signatures").glob("*.json") if '"certified"' in x.read_text(encoding="utf-8"))
+    is_("and it counts beside its maker's", [(c["called"], c["signed"]) for c in verdict(f"{PONDS}.Answers.O.answer", Q)["challenge"]["certifications"]], [("Ann Lee", True), ("Ben Ray", True)])
     f = next(x for x in (Q / "signatures").glob("*.json") if "mixed up" in x.read_text(encoding="utf-8"))
     expect("a mark can't be taken back", there("withdraw", f"signatures/{f.name}", cwd=Q), 1, "can't be taken back")
     (P / "signatures").mkdir(exist_ok=True); shutil.copy(f, P / "signatures")
-    is_("its maker can show it too", [o["reason"] for r in verdict("A.answer", P)["records"] for o in r["objections"]], ["two ponds were mixed up"])
+    is_("its maker can show it too", [o["why"] for r in both(verdict("A.answer", P)) for o in r["objections"]], ["two ponds were mixed up"])
     expect("the maker's own mark", there("withdraw", "counts", "--wrong", "the sensor was broken", cwd=P), 0, "marked as wrong: counts@")
     is_("ends what rests on it, two steps away", (v := verdict("A.answer", P)) and (v["verdict"], v["why_refused"]), ("not proved from its records", "it rests on a record that is marked as wrong"))
     is_("and nothing else", verdict("O.answer", P)["verdict"], "accepted")
+    expect("a certification of something else", there("certify", "Below", "--signed", str(word), cwd=P), 1, "about something else than")
+    expect("the maker takes it in", there("certify", "Old", "--signed", str(word), cwd=P), 0, "certified by Ben Ray", "commit both")
+    there("withdraw", "Old", "--wrong", "I misread it", cwd=P)
+    is_("then it holds without the maker's own", verdict("O.answer", P)["verdict"], "accepted")
+    (P / "signatures" / word.name).rename(D / word.name)
+    is_("and not without the signature", (v := verdict("O.answer", P)) and (v["verdict"], [c["signed"] for c in v["challenge"]["certifications"] if c["called"] == "Ben Ray"]), ("proved from its records", [False]))
+    expect("its giver ends it", there("withdraw", f"{PONDS}.Old", "--wrong", "I misread it too", cwd=Q, says="yes"), 0, "You certified it, so this ends that", "✓ signed")
+    is_("where it counted", [bool(c["wrong"]) for c in verdict(f"{PONDS}.Answers.O.answer", Q)["challenge"]["certifications"]], [False, True])
 
 print("all passed" if not fails else f"{fails} failed")
 sys.exit(bool(fails))

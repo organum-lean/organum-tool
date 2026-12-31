@@ -1,5 +1,5 @@
 {
- "about": "an entry that came in by no way the rules know",
+ "about": "an entry that came in by a way without a name of its own",
  "kind": "intake",
  "given": {
   "source": "none",
@@ -8,6 +8,7 @@
   "submitter": "11111111111111111111111111111111"
  },
  "expect": {
-  "verdict": "refuse"
+  "verdict": "accept",
+  "ran": false
  }
 }

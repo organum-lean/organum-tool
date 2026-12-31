@@ -1,5 +1,5 @@
 {
- "about": "a run that doesn't say in which version",
+ "about": "a run that leaves its version blank",
  "kind": "run",
  "given": {
   "command": "python dice.py seed.txt",

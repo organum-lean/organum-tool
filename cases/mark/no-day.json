@@ -1,0 +1,18 @@
+{
+ "about": "and so does one without a day",
+ "kind": "mark",
+ "given": {
+  "owner": "11111111111111111111111111111111",
+  "retraction": {
+   "record": "Organum.Ponds.counts",
+   "reason": "the sensor was broken",
+   "who": "11111111111111111111111111111111",
+   "day": "",
+   "replacement": null
+  }
+ },
+ "expect": {
+  "verdict": "accept",
+  "counts": true
+ }
+}

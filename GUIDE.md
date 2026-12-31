@@ -456,6 +456,18 @@ an AI pretends to be you.
 
 **More than one can certify the same challenge.** If somebody else certifies it, or an AI does beside you, both are kept, and the challenge counts as certified while at least one of them stands.
 
+What somebody says counts only if they said it themselves, so whoever isn't the maker of the project signs their certification. They take your project in with `organum use`, then type the same command:
+
+```
+organum certify Ponds_4b27f05936c84d1ea2f09b8c5d317e60.LivelyPond
+```
+
+They see the words, the Lean and whose records count, and sign with their own key. That is kept in their `signatures/`, and is published with their project. If they send you the file, you can put it beside your own certification:
+
+```
+organum certify LivelyPond --signed certified-by-ben.json
+```
+
 **You certified it and it was a mistake?** Take that back. It stays, marked as wrong, and what it certified is no longer accepted unless somebody else's certification stands:
 
 ```
@@ -470,7 +482,7 @@ The answers stay proved, since Lean's proof doesn't depend on who certified the 
 organum certify LivelyPond --earlier 2026-12-25 --evidence "commit 1a2b3c4"
 ```
 
-It then shows both days: when it was certified, and when it was entered here. Add `--by NAME` if somebody else did.
+It then shows both days: when it was certified, and when it was entered here. Add `--by NAME` if somebody else did. That is only your word for it, and readers see so: to count, they must sign it themselves, as above.
 
 **Files from people you don't trust.** On Linux with [bubblewrap](https://github.com/containers/bubblewrap) installed
 (`sudo apt install bubblewrap`), the file is compiled in a sealed-off space, without network and unable to write
@@ -729,7 +741,8 @@ There are two verdicts, and they say different things:
 * **Accepted.** It is that, and it is exactly what somebody certified, within the limits they set.
 
 `organum show NAME --verdict` prints the verdict as JSON, for other programs, with everything a reader needs to judge it: the exact statement and its definitions, who wrote, certified and answered
-the challenge, each record with who entered it, how it came in, what isn't known of it and what it was made from, the objections, the figures and texts that were typed in, the version of Lean, and the day somebody last looked for corrections.
+the challenge, each record with who entered it, how it came in, what isn't known of it and what it was made from, the objections and notices, the figures and texts that were typed in, the version of Lean, and the day somebody last looked for corrections.
+What the statement itself uses stands under `relies_on`: whoever uses the result relies on that. The records under `proof_only` are only used on the way to the proof.
 
 If a version of Lean turns out to be faulty, what was checked only with it isn't proved. Name such versions in `checks.toml` (see [whose check counts](#whose-check-counts-for-you)). Nobody publishes a list of them yet.
 
@@ -770,7 +783,15 @@ accepted while it rests on it. If you published the record, publish again, and w
 organum withdraw Ponds_4b27f05936c84d1ea2f09b8c5d317e60.frogs --wrong "two ponds were mixed up"
 ```
 
-It is kept in `signatures/`. Send that file to the maker, who can put it in their own project, or publish it with yours. A mark can't be taken back.
+**A definition is faulty, or a condition doesn't hold.** Say so in the same way, with the name of the definition or of the proved statement, yours or somebody else's:
+
+```
+organum withdraw Ponds_4b27f05936c84d1ea2f09b8c5d317e60.warmest --wrong "it leaves out visits without a count"
+```
+
+For a challenge that is certified, this speaks of its certification. For any other definition or statement it is a notice: readers see it with every result whose statement uses that definition, directly or through another, and it ends nothing. Whoever reads it decides.
+
+What you sign is kept in `signatures/`. Send that file to the maker, who can put it in their own project, or publish it with yours. A mark can't be taken back, and neither can a notice or a signed certification: if one was a mistake, mark it as wrong.
 
 If nobody else has seen the record, you don't need this: just enter the fix.
 

@@ -8,7 +8,7 @@ from pathlib import Path
 from .plugins import output
 from .project import Problem, run, write
 
-ORIGINS = ("program", "instrument", "person", "paper")
+ORIGINS = ("program", "instrument", "person", "paper", "other")
 KEYWORDS = set("""abbrev at axiom by class def deriving do else end example extends for from fun have if import in
 inductive instance let macro match mut mutual namespace notation of open prefix private protected return section show
 structure syntax then theorem universe variable where while with Type Prop Sort true false""".split())

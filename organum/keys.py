@@ -88,8 +88,21 @@ def doubt(tag_, chain):
 
 
 def told(chain):
-    """The keys as Lean's rules read them."""
-    return [{k: x[k] for k in ("key", "spare", "since")} for x in chain]
+    """The keys as Lean's rules read them, once `doubt` found nothing. `bySpare` says whether the spare key announced one, and not the key before it."""
+    by_spare = lambda i: bool(i and chain[i - 1]["spare"] and not verified(chain[i - 1]["key"], announced(chain[:i + 1]), CHANGE, chain[i]["signature"]))
+    return [{**{k: x[k] for k in ("key", "spare", "since")}, "bySpare": by_spare(i)} for i, x in enumerate(chain)]
+
+
+def counting(items):
+    """Which of these signatures count as their maker's, by Lean's rules: each is (the lists of keys known for the maker, the keys it names, when)."""
+    from .platform import shared      # which is above this file
+    return shared(keys=[{"known": k, "offered": told(o), "time": t} for k, o, t in items])["counting"] if items else []
+
+
+def together(lists, new):
+    """The lists of keys known for one maker, with a new one. A list that only goes further takes the place of its beginning, and one that parts from the others stays beside them."""
+    begins = lambda a, b: a == b[:len(a)]
+    return [*lists] if any(begins(new, l) for l in lists) else [*(l for l in lists if not begins(l, new)), new]
 
 
 # ---------------------------------------------------------------- the person's own keys, on their computer

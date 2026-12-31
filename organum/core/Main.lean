@@ -21,7 +21,7 @@ With `"drafts": [draft, ...]`, what the record of each says about how it came in
 With `"limits"`, `"ais"` and `"origins"`, in `refusals`, why an answer that these AIs helped to make and that rests on these records is refused.
 With `"answer"`, in `unaccepted`, why it is not accepted; with `"run"`, in `unrun`, why that run may not be entered, and in `unknowns` what isn't known of it; with `"mark"`, in `unmarked`, why that mark may not
 be made; with `"marks"`, in `wrong`, the records that count as wrong and in `objections` what others say; with `"intakes"`, in `incomplete`, which of them leave something
-blank; with `"routes"`, in `ran`, which of these ways in are a program's.
+blank; with `"routes"`, in `ran`, which of these ways in are a program's; with `"keys"`, in `counting`, which of these signatures count as their maker's.
 With `"judge"`, in `outcome`, what may be said of a theorem: whether it is `refused`, `proved` or `accepted`, `why` it isn't more, and which certifications stand. That
 comes from everything `behind` it, as Proof.lean read it, and what is `known`.
 With `"publication"`, why it may not be published; with `"policy"` and `"offers"`, for each, why nobody may use it and why this person may not.
@@ -84,6 +84,13 @@ def Judge.answer (d : Judge) : Outcome :=
   outcome { uses := fun n => (table[n]?.map (·.uses)).getD [], isAxiom := fun n => table[n]?.any (·.isAxiom), isRecord := fun n => table[n]?.any (·.isRecord), name := id }
     d.theorem { all := names.toList, has := names.contains, honest := fun _ h => by simpa using h } d.known
 
+/-- something signed at `time` by the last of the keys `offered`, and the lists of keys that are known for that maker. -/
+structure Signing where
+  known : List (List Key)
+  offered : List Key
+  time : String
+  deriving FromJson
+
 /-- the same, for other programs to read. -/
 def read : Outcome → Json
   | .refused why => Json.mkObj [("verdict", "refused"), ("why", why), ("certified", toJson ([] : List String))]
@@ -113,6 +120,7 @@ def general (j : Json) : Except String (List (String × Json)) := do
   if let some r ← given (α := Retraction) j "mark" then out := out ++ [("unmarked", toJson (refusalToMark r))]
   if let some l ← given (α := List Mark) j "marks" then out := out ++ [("wrong", toJson (Standard.fallen l)), ("objections", toJson (objections l))]
   if let some l ← given (α := List Intake) j "intakes" then out := out ++ [("incomplete", toJson (l.map (!complete ·)))]
+  if let some l ← given (α := List Signing) j "keys" then out := out ++ [("counting", toJson (l.map fun s => countsAs s.known s.offered s.time))]
   if let some l ← given (α := List String) j "routes" then out := out ++ [("ran", toJson (l.map fun r => ran ⟨"", "", r, ""⟩))]
   return out
 
