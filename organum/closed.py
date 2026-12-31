@@ -500,6 +500,7 @@ def ready(questions):
     if bad := [q for q in questions if not re.fullmatch(r"[A-Z]\w{0,40}", q) or home_of(q) == f"{NAME}.Claims"]: raise ValueError(f"write them with `draft` first: {', '.join(bad)}")
     if bad := [q for q in questions if not did("method", q)]: raise ValueError(f"use `method` for each question first: {', '.join(bad)}")
     if bad := [q for q in questions if q in nameless((P / (home_of(q).replace(".", "/") + ".lean")).read_text(encoding="utf-8"))]: raise ValueError(f"{', '.join(bad)}: {NAMELESS}")
+    if bad := [q for q in questions if not re.search(rf"-/\s*(?:@\[[^\]]*\]\s*)?def {re.escape(q)}\b", (P / (home_of(q).replace(".", "/") + ".lean")).read_text(encoding="utf-8"))]: raise ValueError(f"no words stand directly above {', '.join(bad)}, so the person can't be shown it. Write a plain sentence between /-- and -/ right above `def {bad[0]}` itself, not only above the question that it uses")
     k = str(1 + sum(e["door"] == "list" for e in steps()))
     note("list", k, "\n".join(questions).encode())
     for q in questions: note("listed", q, b"", about=k)
