@@ -158,7 +158,7 @@ try {{ Get-Content -Raw '{Path("install.ps1").resolve()}' | Invoke-Expression }}
         expect("another reason", installs(3), 1, "can't start on this computer", "0x00000003", never=("Smart App Control", "UV"))
 
 with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as d:
-    expect("new", tool("new", "Ponds", "--submitter", ANN, "--called", "tester", cwd=d), 0, "Started")
+    expect("new", tool("new", "Ponds", "--submitter", ANN, "--called", "tester", cwd=d), 0, "Started", "/plugin install organum")
     P = Path(d) / "Ponds"
     data, claims, code, toml = P / "data/counts.csv", P / "Ponds/Claims.lean", P / "analysis.py", P / "organum.toml"
     expect("push before a check is refused", push(cwd=P), 1, "nothing has been checked yet")
@@ -651,7 +651,7 @@ theorem three : two = 3 := by decide +kernel
         out = subprocess.run([sys.executable, "-c", "from organum.claude_code import main; main()"], cwd=D, capture_output=True, text=True, encoding="utf-8",
                              input=json.dumps({"hook_event_name": kind, "session_id": session, "cwd": str(P), **more}))
         r = json.loads(out.stdout) if not out.returncode else {}
-        return out.returncode, r.get("reason") or r.get("systemMessage") or " ".join(str(v) for v in r.get("hookSpecificOutput", {}).values()) or "nothing" + out.stderr
+        return out.returncode, r.get("reason") or " ".join([r.get("systemMessage", ""), *(str(v) for v in r.get("hookSpecificOutput", {}).values())]).strip() or "nothing" + out.stderr
     def types(args, session="one"): return event("UserPromptExpansion", session, command_name="organum:certify", command_args=args)
     kept = P / "challenges/LivelyPond.json"
     kept.unlink(missing_ok=True)
@@ -669,7 +669,7 @@ theorem three : two = 3 := by decide +kernel
             ("Claude certifies as an AI", {"command": "organum certify LivelyPond --ai Claude"}, "ask"),
             ("an ordinary command", {"command": "organum check && grep -r certify ."}, "nothing"), ("an ordinary file", {"file_path": str(claims)}, "nothing")]:
         expect(label, event("PreToolUse", tool_input=text), 0, said)
-    expect("Claude learns where it is", event("SessionStart"), 0, "is the Organum project Ponds")
+    expect("Claude learns where it is, and that a wish becomes a challenge first", event("SessionStart"), 0, "is the Organum project Ponds", "organum:ask before you start", "Organum is on in Ponds")
     expect("nothing changed, so nothing to check", event("Stop"), 0, "nothing")
     edit(claims, "end Organum.Ponds", "/-- wrong. -/\ntheorem wrong : 1 + 1 = 3 := by decide\nend Organum.Ponds")
     expect("what fails goes back to Claude", event("Stop"), 0, "`organum check` fails", "wrong")

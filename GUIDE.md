@@ -77,6 +77,7 @@ is slower than later ones.
 | `Ponds/Data/` | the records, written by the tool from `data/`. Never edit these |
 | `Ponds/Claims.lean` | your definitions and claims. Add more files beside it as you like |
 | `analysis.py` | software that follows a Lean definition |
+| `AGENTS.md` | what an AI that works here reads first: a new wish becomes a challenge before it starts. Change it as you like |
 
 When you no longer need the example, run `organum withdraw --example`. It takes out the frogs and leaves everything you wrote yourself.
 `organum publish` asks for this, so that the example never travels with your work. To take out a record of your own that you haven't published,
@@ -970,6 +971,11 @@ Install the tool first, as above, then type:
 ```
 /plugin install organum --marketplace organum-lean/claude-connector
 ```
+
+This puts it in all your projects. When you open a project, Claude Code then says "Organum is on in Ponds". If it doesn't, type `/organum:` to see whether its commands come up.
+
+Then just write what you want. Claude should turn it into a challenge for you to certify before it starts, and answer questions about the project as usual. If it starts at once, type `/organum:ask` before your wish.
+A project you started before January 2027 has no `AGENTS.md`, which tells this to an AI without the connector as well. Copy one from a new project if you want it.
 
 If the tool and the connector no longer fit together, Claude Code says which of the two to update.
 

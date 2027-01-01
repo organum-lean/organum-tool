@@ -60,7 +60,8 @@ def new(a):
     p = Project(root)
     rec.refresh(p)
     enter(p, Log(p))
-    print(f"Started {a.name}. It holds a small example that already checks:\n  cd {a.name}\n  organum check")
+    print(f"Started {a.name}. It holds a small example that already checks:\n  cd {a.name}\n  organum check\n"
+          "An AI that works there reads AGENTS.md first. In Claude Code, type this once:\n  /plugin install organum --marketplace organum-lean/claude-connector")
 
 
 def reason(e):
