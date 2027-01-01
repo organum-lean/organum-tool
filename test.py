@@ -2143,6 +2143,17 @@ end Organum.Cooling
     expect("their names stay taken", give("Total", simple("LowestPrice", 250), "answer", "LowestPrice"), 1, "Give this one another name")
     expect("a new answer takes the old one's place, with what was built on it", give("Total2", simple("TotalHeat", 32), "answer", "TotalHeat"), 0, "✓ accepted: TotalHeat 32", "Total no longer holds, so it moved to fallen/Total.lean", "More no longer holds")
     expect("the others wait for theirs", (0, str(sorted(f.name for f in (P / "Cooling").rglob("*.lean")))), 0, "'Some.lean', 'Total2.lean', 'Warm.lean', 'Warmer.lean'")
+    # the first start of all, twice at the same moment
+    first = Path(d) / "first"; first.mkdir()
+    code = ("import time\nfrom pathlib import Path\nfrom organum import platform\n"
+            f"Path.home = lambda: Path({str(first)!r})\n"
+            "def build(home):\n    (home / 'half').mkdir(); time.sleep(1); (home / 'half').rmdir()\n    (home / '.lake/build/bin').mkdir(parents=True)\n"
+            "    for end in ('', '.exe'): (home / f'.lake/build/bin/organum-platform{end}').touch()\n"
+            "platform.build = build\nplatform.program()\nprint('there')")
+    both = [subprocess.Popen([sys.executable, "-c", code], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True) for _ in range(3)]
+    said = [x.communicate()[0] for x in both]
+    expect("who starts while the platform is being built waits for it", (sum(x.returncode for x in both), "".join(said)), 0, "there")
+    expect("and it is built once", (0, str("".join(said).count("Building the platform"))), 0, "1")
 
 print("all passed" if not fails else f"{fails} failed")
 sys.exit(bool(fails))
