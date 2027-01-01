@@ -757,6 +757,22 @@ def Stricter (log : List Step) (work : Work) : Prop := KeptRules "Stricter" log 
     certify(P, "HowIWorked", "Total", "Stricter")
     typed_in = ("answer", {"challenge": "HowIWorked", "text": "import Good.Workflow\n\ntheorem answer : HowIWorked [] ⟨0, [], [], [], [], [], \"\"⟩ := by unfold HowIWorked; decide +kernel\n"})
     expect("a session that kept the rules", doors(P, look, reply(P, "Total", 9), reply(P, "Total", 83), ("finish", {})), 0, "Marshwood", "✗ refused", "✓ accepted", "HowIWorked holds for the log up to step", "Total: 2 tries, 1 accepted")
+    expect("a reply that came too late can still be read", doors(P, ("read", {"file": "trace/answers/Total.md"})), 0, "✓ accepted", never=("✗ refused",))
+    code = """import json, os, sys
+from organum import closed
+closed.at(sys.argv[1]); f, T = closed.P / "challenges" / "Total.json", closed.T
+there, text = [lambda: "Total" in closed.certified()], f.read_text(encoding="utf-8")
+said = [there[0]()]; f.unlink(); said.append(there[0]()); f.write_text(text, encoding="utf-8", newline="\\n"); said.append(there[0]())
+parse, n = json.loads, []
+json.loads = lambda *a, **k: n.append(1) or parse(*a, **k)
+for _ in range(50): closed.kept_back("Visits")
+json.loads = parse
+log, at = T.read_bytes(), T.stat(); gate = closed.guard.GATE
+T.write_bytes(log.replace(b'"asked": "Total"', b'"asked": "Other"')); os.utime(T, ns=(at.st_atime_ns, at.st_mtime_ns))
+closed.steps(); said += [len(n) < 200, closed.guard.GATE is None, bool(closed.broken())]
+T.write_bytes(log); print(said, closed.broken())"""
+    out = subprocess.run([sys.executable, "-c", code, str(P)], capture_output=True, text=True, encoding="utf-8")
+    expect("the log is kept in memory, and every change counts at the next step", (out.returncode, out.stdout + out.stderr), 0, "[True, False, True, True, True, True] None")
     expect("the AI can't hand in a log", doors(P, typed_in), 0, "refused: the log is handed in by the software")
     expect("nor say who it is", doors(P, ("read", {"file": "notes.md", "who": "person"})), 0, "read takes file, start, and not who")
     expect("a stricter rule that the AI wrote holds too", doors(P, ("finish", {"challenge": "Stricter"})), 0, "Stricter holds")

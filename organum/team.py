@@ -73,6 +73,7 @@ def refused(door, a):
         if re.match(r"(?:\./)*(?:data|prog)/", f) or "/Data/" in f:
             if (o := of("record", closed.called(stem))) and o != p: return f"{closed.called(stem)} is a record of {o}. Read what that paper hands on: its Lean modules and accepted answers"
         if f.endswith(".py") and of("program", stem) != p: return "that program belongs to another paper"
+        if (q := re.fullmatch(r"trace/answers/(\w+)\.md", f)) and of("question", q[1]) == p: return None
         if re.match(r"(?:\./)*(?:trace|tree)", f): return "that is for the lead"
     if door == "open" and (o := next((n for n, x in papers().items() if same(x) == same(str(a.get("address", "")))), p)) != p: return f"that is the paper {o}, which has workers of its own. If you need something from it, say so in your report"
     if door in ("sentences", "quote") and not of("file", f"{str(a.get('file', ''))[:16]} {p}"): return "open the paper yourself first, with `open` and its address"

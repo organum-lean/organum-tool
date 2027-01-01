@@ -33,7 +33,35 @@ sha = lambda b: hashlib.sha256(b).hexdigest()
 TABLES = (".csv", ".tsv", ".json", ".jsonl", ".xlsx", ".xls", ".zip", ".gz", ".rds", ".sav", ".parquet")
 
 
-def steps(): return [json.loads(l) for l in T.read_text(encoding="utf-8").splitlines()] if T.exists() else []
+def face(f):
+    """What changes whenever a file does."""
+    s = f.stat()
+    return str(f), s.st_ino, s.st_size, s.st_mtime_ns, s.st_ctime_ns
+
+
+HELD = {}      # what was worked out from files, with their faces then. A log of a thousand steps is asked for thousands of times in one answer
+
+
+def held(what, faces, make):
+    """What was worked out last time, if none of these files changed since."""
+    if what not in HELD or HELD[what][0] != faces: HELD[what] = faces, make()
+    return HELD[what][1]
+
+
+def steps():
+    """The log as it stands in its file. Nobody changes what this gives. If something else happened to the file than new lines at its end, the gate has to read it anew too."""
+    try: now = face(T)
+    except FileNotFoundError: return []
+    was = HELD.get("log")
+    s = held("log", now, lambda: [json.loads(l) for l in T.read_text(encoding="utf-8").splitlines()])
+    if was and was[1] is not s and was[0][0] == now[0] and s[:len(was[1])] != was[1]: guard.forget()
+    return s
+
+
+def saved(stem):
+    """The text of a certification."""
+    f = P / "challenges" / f"{stem}.json"
+    return held(f"challenge {stem}", face(f), lambda: f.read_text(encoding="utf-8"))
 
 
 WHO = LEAD = os.environ.get("DOOR_WHO", "AI")      # who sits at this door: set by whoever starts it, never by a request
@@ -97,6 +125,15 @@ def left_to_ai():
 
 def certified():
     """The challenges that count as certified: by a person, or by the AI where a person left that one to it. The first time each is seen, that is written down too."""
+    def now(): return [face(f) for f in [T, P / "organum.toml", *sorted((P / "challenges").glob("*.json"))] if f.exists()] + [team.on()]
+    before = now()
+    if "certified" in HELD and HELD["certified"][0] == before: return [*HELD["certified"][1]]
+    out = sort_out()
+    if now() == before: HELD["certified"] = before, [*out]      # otherwise something was written down just now, and the next one looks again
+    return out
+
+
+def sort_out():
     out, left = [], left_to_ai()
     for f in sorted((P / "challenges").glob("*.json")):
         d = json.loads(f.read_text(encoding="utf-8"))
@@ -171,7 +208,7 @@ def print_of(name):
 
 def hidden(mark):
     """A table is hidden until a person has certified a challenge whose Lean names its fingerprint."""
-    return not mark or bool(waiting()) or not any(mark in (P / "challenges" / f"{c}.json").read_text(encoding="utf-8") for c in certified())
+    return not mark or bool(waiting()) or not any(mark in saved(c) for c in certified())
 
 
 def kept_back(stem):
@@ -181,7 +218,7 @@ def kept_back(stem):
     if forbidden("values", called(stem)): return True
     if (mark := print_of(stem)) and not hidden(mark): return False
     if waiting(): return True
-    about = [json.loads((P / "challenges" / f"{c}.json").read_text(encoding="utf-8")).get("records", {}) for c in certified()]
+    about = [json.loads(saved(c)).get("records", {}) for c in certified()]
     return not any(f"Organum.{NAME}.{stem[:1].lower() + stem[1:]}" in r for r in about)
 
 
@@ -674,8 +711,16 @@ def rules(text):
 
 
 def answer(challenge, text):
-    """Hand in a proof for a certified challenge: imports, then `theorem answer : NAME ... := by ...`. Leave out `namespace`: each answer gets one of its own. Every try is written down."""
+    """Hand in a proof for a certified challenge: imports, then `theorem answer : NAME ... := by ...`. Leave out `namespace`: each answer gets one of its own. Every try is written down.
+    If the app stops waiting before the reply comes, don't send the same again: `read` shows the last reply on a challenge as trace/answers/NAME.md."""
     if challenge not in certified(): return f"{challenge} isn't certified yet. " + ("Hand in the list with `ready` first, and the person decides" if challenge not in listed() else f"The person types /organum:certify {challenge}, or leaves it to you") + ". A challenge that says what the whole task means can't be left to you. Trying again changes nothing, so stop and ask"
+    said = tried(challenge, text)
+    f = P / "trace" / "answers" / f"{challenge}.md"
+    f.parent.mkdir(parents=True, exist_ok=True); f.write_text(said + "\n", encoding="utf-8", newline="\n")
+    return said
+
+
+def tried(challenge, text):
     note("answer", challenge, text.encode())
     if bad := rules(text): return "refused: " + "; ".join(bad)
     if about_work(challenge): return f"refused: the log is handed in by the software and not by you. Use `finish` with {challenge}"
@@ -714,7 +759,7 @@ def home_of(challenge):
 
 def about_work(challenge):
     """Whether a challenge is about the log of the work. Its log may only come from here."""
-    return "structure Step where" in "\n".join(json.loads((P / "challenges" / f"{challenge}.json").read_text(encoding="utf-8"))["lean"])
+    return "structure Step where" in "\n".join(json.loads(saved(challenge))["lean"])
 
 
 HANGS = [], []      # the papers of the tree that was read last, and each of its questions with the paper from which it hangs
@@ -722,7 +767,7 @@ HANGS = [], []      # the papers of the tree that was read last, and each of its
 
 def about_task(challenge):
     """Whether a challenge says what formalizing a whole text means."""
-    return "def Formalizes" in "\n".join(json.loads((P / "challenges" / f"{challenge}.json").read_text(encoding="utf-8"))["lean"])
+    return "def Formalizes" in "\n".join(json.loads(saved(challenge))["lean"])
 
 
 # Lean itself says which questions the certified challenges ask, and which one each place of the tree names, by their whole names and in the tree's order.
@@ -945,10 +990,11 @@ def serve():
 
 
 def broken():
-    before = "start"
+    """The first step of the log that isn't as it was written, read from the file itself."""
+    HELD.pop("log", None); before = "start"
     for i, e in enumerate(steps(), 1):
-        mark = e.pop("mark")
-        if e["n"] != i or e["before"] != before or sha(json.dumps(e, sort_keys=True).encode()) != mark: return i
+        mark = e["mark"]
+        if e["n"] != i or e["before"] != before or sha(json.dumps({k: v for k, v in e.items() if k != "mark"}, sort_keys=True).encode()) != mark: return i
         before = mark
 
 
