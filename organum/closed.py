@@ -34,9 +34,9 @@ TABLES = (".csv", ".tsv", ".json", ".jsonl", ".xlsx", ".xls", ".zip", ".gz", ".r
 
 
 def face(f):
-    """What changes whenever a file does."""
+    """What changes whenever a file does. Windows keeps no time of the last change that can't be set back, so there it is the content itself."""
     s = f.stat()
-    return str(f), s.st_ino, s.st_size, s.st_mtime_ns, s.st_ctime_ns
+    return str(f), s.st_ino, s.st_size, s.st_mtime_ns, sha(f.read_bytes()) if os.name == "nt" else s.st_ctime_ns
 
 
 HELD = {}      # what was worked out from files, with their faces then. A log of a thousand steps is asked for thousands of times in one answer
