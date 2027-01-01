@@ -8,7 +8,7 @@ Before each step a gate written in Lean is asked (Gate.lean, gate.py): a step th
   organum-mcp --closed FOLDER log N   prints its first N steps as the table that `finish` enters and Lean checks (Workflow.lean)
 
 What this can't keep out: what a model remembers, and a person who switches the plugin off. Then Claude Code's own log says so."""
-import csv, datetime, hashlib, io, json, os, re, shutil, subprocess, sys, tempfile, tomllib, urllib.parse, urllib.request
+import csv, datetime, hashlib, io, json, os, queue, re, shutil, signal, subprocess, sys, tempfile, threading, time, tomllib, urllib.parse, urllib.request
 from collections import Counter
 from importlib.metadata import version
 from pathlib import Path
@@ -233,9 +233,22 @@ def behind(text):
     return seen
 
 
+def ran(cmd, timeout, **kw):
+    """Like `subprocess.run` with what it prints, but when the time is over everything that it started is stopped too: Lean would go on otherwise, and take the memory of what comes next."""
+    it = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, stdin=subprocess.DEVNULL, text=True, encoding="utf-8", errors="replace", start_new_session=os.name == "posix", **kw)
+    try: out, err = it.communicate(timeout=timeout)
+    except BaseException:
+        if os.name == "posix":
+            try: os.killpg(it.pid, signal.SIGKILL)
+            except ProcessLookupError: pass
+        else: subprocess.run(["taskkill", "/F", "/T", "/PID", str(it.pid)], capture_output=True)
+        it.kill(); it.communicate(); raise
+    return subprocess.CompletedProcess(cmd, it.returncode, out, err)
+
+
 def organum(*a):
     env = {**os.environ, "PATH": str(Path(sys.executable).parent) + os.pathsep + os.environ["PATH"]}
-    r = subprocess.run([sys.executable, "-c", "from organum.cli import main; main()", *a], cwd=P, env=env, capture_output=True, text=True, encoding="utf-8", errors="replace", stdin=subprocess.DEVNULL, timeout=1500)
+    r = ran([sys.executable, "-c", "from organum.cli import main; main()", *a], timeout=1500, cwd=P, env=env)
     return (r.stdout + r.stderr).strip()
 
 
@@ -314,7 +327,7 @@ def entered(name, said, source):
             f"\nLook for another copy, other columns or, for repeated rows, the columns that tell them apart (`id`). If the data is right as it is, only the person can say why, in a terminal of their own: organum record {name} --despite \"WHY\". Never suggest a reason you don't know to be true."
         return "not entered. " + (re.sub(r"(?s)first rows.*", "", said)[-300:] if not hidden(source) else "Check the names of the file and the columns, and that no record or table of this name exists.")
     lean = (P / NAME / "Data" / f"{name[0].upper() + name[1:]}.lean").read_text(encoding="utf-8")
-    if (built := subprocess.run(["lake", "build", f"{NAME}.Data.{name[0].upper() + name[1:]}"], cwd=P, capture_output=True, stdin=subprocess.DEVNULL, timeout=600)).returncode:
+    if (built := ran(["lake", "build", f"{NAME}.Data.{name[0].upper() + name[1:]}"], timeout=600, cwd=P)).returncode:
         organum("withdraw", name); (P / "data" / f"{name}.csv").unlink(missing_ok=True)
         return "not entered. Lean can't take the table, most likely because it is too long. Tables of up to 1,500 rows work: use from_row and to_row, and put the parts together in the challenge."
     kinds = re.findall(r"(?m)^  (\w+)\s*: (\w+(?: \w+)?)$", lean)
@@ -629,30 +642,49 @@ def leave(words):
 
 
 def draft(module, text):
-    """Save a Lean file with definitions and challenges, and compile it. A table that is still hidden is empty while it compiles."""
+    """Compile a Lean file with definitions and challenges, and save it if Lean accepts it. A table that is still hidden is empty while it compiles."""
     if not re.fullmatch(r"[A-Z]\w{0,30}", module) or module in ("Data", "Answers", "Process", "Trace", "Claims", "Workflow", "Task", "Team"): raise ValueError("give a module name such as Challenge")
     note("draft", module, text.encode())
     if bad := rules(text): return "refused: " + "; ".join(bad)
     if not re.search(rf"(?m)^namespace\s+Organum\.{NAME}\b", text): return f"refused: everything here belongs in the namespace Organum.{NAME}, which `organum check` asks for"
-    (P / NAME / f"{module}.lean").write_text(text, encoding="utf-8", newline="\n")
+    f = P / NAME / f"{module}.lean"
+    before = f.read_bytes() if f.exists() else None
+    f.write_text(text, encoding="utf-8", newline="\n")
+    kept = False
+    try:
+        said, kept = compiled(module, text)
+        return said
+    finally:
+        # a file that Lean doesn't accept would be compiled again with every later answer, whoever gives it
+        if not kept: f.unlink() if before is None else f.write_bytes(before)
+
+
+NOT_KEPT = "\nThis text isn't saved: the project holds only what Lean accepts, and keeps what was in this file before."
+
+
+def compiled(module, text):
+    """What to say of a draft that was just written, and whether it may stay."""
     shown(*tables_in(behind(text)))
+    hides = [m for m in behind(text) if ".Data." in m and m.rsplit(".", 1)[-1] not in ("Counts", "Trace") and kept_back(m.rsplit(".", 1)[-1])]
     with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as d:
-        d = Path(d) / NAME
-        shutil.copytree(P, d, ignore=shutil.ignore_patterns("trace", "originals", "files", "*.csv", "build"), symlinks=True)
-        for f in (d / NAME / "Data").glob("*.lean"):
-            t = f.read_text(encoding="utf-8")
-            if not kept_back(f.stem) or f.stem in ("Counts", "Trace"): continue
-            f.write_text(re.sub(r"(?s)\{ value :=.*?,\n    intake :=", "{ value := [],\n    intake :=", t), encoding="utf-8", newline="\n")
-        shutil.rmtree(d / ".lake" / "build", ignore_errors=True)
-        r = subprocess.run(["lake", "build", f"{NAME}.{module}"], cwd=d, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=600)
-        if r.returncode: return (r.stdout + r.stderr)[-3000:]
+        d = Path(d) / NAME if hides else P      # with nothing to hide, what was compiled before is used again
+        if hides:
+            shutil.copytree(P, d, ignore=shutil.ignore_patterns("trace", "originals", "files", "*.csv", "build"), symlinks=True)
+            for f in (d / NAME / "Data").glob("*.lean"):
+                t = f.read_text(encoding="utf-8")
+                if not kept_back(f.stem) or f.stem in ("Counts", "Trace"): continue
+                f.write_text(re.sub(r"(?s)\{ value :=.*?,\n    intake :=", "{ value := [],\n    intake :=", t), encoding="utf-8", newline="\n")
+            shutil.rmtree(d / ".lake" / "build", ignore_errors=True)
+        try: r = ran(["lake", "build", f"{NAME}.{module}"], timeout=600, cwd=d)
+        except subprocess.TimeoutExpired: return "Lean was stopped after ten minutes." + NOT_KEPT + " Ask for less at once.", False
+        if r.returncode: return (r.stdout + r.stderr)[-3000:] + NOT_KEPT, False
         firsts = {n: way_to(d, n, f"{NAME}.{module}") for n, body in defs(text) if re.search(r"\bFormalizes\b", body)}
         lost, loose = [c for c, (w, _) in firsts.items() if w is None], [f"{b} in {c}" for c, (_, bs) in firsts.items() for b in bs]
         there = places_in(text) if firsts else None
-        return "Lean accepts the text." + (f" But no tree could be shown for {', '.join(lost)}, so its answer would be refused: join `Formalizes` to the rest only with `∧`. Change it before the person certifies it." if lost else "") + \
+        return ("Lean accepts the text." + (f" But no tree could be shown for {', '.join(lost)}, so its answer would be refused: join `Formalizes` to the rest only with `∧`. Change it before the person certifies it." if lost else "") + \
             (f" But it leaves open {', '.join(loose)}, so an answer could fill in anything that fits. If it is a table or something from it, name the record itself, such as `counts.value`. Change it before the person certifies it, or tell them why it is open." if loose else "") + \
             (f" But it makes a place of the tree itself: `{there}`. The tree stands only in the answer, so that answer would be refused. Change it before the person certifies it." if there else "") + \
-            (f" But {', '.join(odd)}: {NAMELESS}." if (odd := nameless(text)) else "") + (team.alike(module) if team.on() else "")
+            (f" But {', '.join(odd)}: {NAMELESS}." if (odd := nameless(text)) else "") + (team.alike(module) if team.on() else "")), True
 
 
 NAMELESS = "the tree takes only a question or argument with a name of its own. Write `def lamps : Question := howMany counts.value` first, and then `lamps.Answered answer` instead of `(howMany counts.value).Answered answer`"
@@ -698,7 +730,7 @@ run_cmd liftTermElabM do
       unless ["Place", "Assumption", "Doubt"].any (fun k => (s.splitOn s!"Organum.{NAME}.{{k}}").length > 1) do logInfo s!"BLANK:{{(← x.fvarId!.getUserName)}};"
     if let some x ← way "" (mkAppN c xs) then logInfo ("WAY:" ++ x ++ ";")
 """, encoding="utf-8")
-        r = subprocess.run(["lake", "env", "lean", str(f)], cwd=root, capture_output=True, text=True, encoding="utf-8", errors="replace", stdin=subprocess.DEVNULL, timeout=600)
+        r = ran(["lake", "env", "lean", str(f)], timeout=600, cwd=root)
     return ((m := re.search(r"WAY:([.12]*);", r.stdout)) and m[1]), re.findall(r"BLANK:(\S+?);", r.stdout)
 
 
@@ -818,8 +850,8 @@ def tree_of(challenge, text):
         last = max((m.end() for m in re.finditer(r"(?m)^import .*$", text)), default=0)
         f.write_text(text[:last] + f"\nimport Lean\nnamespace Organum.{NAME}.Answers.Page\n" + text[last:] + f"\n\n#eval IO.println (\"PAGE\\n\" ++ Organum.{NAME}.pageOf (show Organum.{NAME}.Formalizes _ _ _ _ _ _ from answer{way}))\n"
                      + ASKED.replace("PROJECT", NAME).replace("WAY", way).replace("CHALLENGES", ", ".join(f"`Organum.{NAME}.{c}" for c in who)), encoding="utf-8")
-        subprocess.run(["lake", "build", *sorted(set(re.findall(r"(?m)^\s*import\s+(\S+)", text)))], cwd=P, capture_output=True, stdin=subprocess.DEVNULL, timeout=1200)
-        r = subprocess.run(["lake", "env", "lean", str(f)], cwd=P, capture_output=True, text=True, encoding="utf-8", stdin=subprocess.DEVNULL, timeout=1200)
+        ran(["lake", "build", *sorted(set(re.findall(r"(?m)^\s*import\s+(\S+)", text)))], timeout=1200, cwd=P)
+        r = ran(["lake", "env", "lean", str(f)], timeout=1200, cwd=P)
     if r.returncode or "PAGE\n" not in r.stdout: return "Lean doesn't take it:\n" + (r.stdout + r.stderr).replace(d, "")[-2500:]
     lines, found = tree.read(r.stdout.split("PAGE\n", 1)[1]), re.findall(r"(?m)^(ASKS|USES) (\S+)(?: (\S+))?$", r.stdout)
     by = {q: c for k, q, c in reversed(found) if k == "ASKS"}      # each question by its whole name, with the challenge that asks it
@@ -937,8 +969,8 @@ def theLog : List Step := {name}.value.map fun r => ⟨r.n, r.who, r.did, r.what
 def refusedAt (r : Rule) : List Nat := (theLog.zipIdx.filter fun (s, i) => !r (theLog.take i) s).map (·.2 + 1)
 """ + "".join(f'#eval IO.println s!"RULE {r} {{refusedAt {given.get(r, r)}}}"\n' for r in found), encoding="utf-8")
         try:
-            subprocess.run(["lake", "build", f"{NAME}.Data.{name[0].upper() + name[1:]}", f"{NAME}.{'Team' if team.on() else 'Workflow'}"], cwd=P, capture_output=True, stdin=subprocess.DEVNULL, timeout=600)
-            r = subprocess.run(["lake", "env", "lean", str(f)], cwd=P, capture_output=True, text=True, encoding="utf-8", stdin=subprocess.DEVNULL, timeout=600)
+            ran(["lake", "build", f"{NAME}.Data.{name[0].upper() + name[1:]}", f"{NAME}.{'Team' if team.on() else 'Workflow'}"], timeout=600, cwd=P)
+            r = ran(["lake", "env", "lean", str(f)], timeout=600, cwd=P)
         except subprocess.TimeoutExpired: return "Which rule it is couldn't be found out in time."
     seen = re.findall(r"RULE (\w+) \[(.*?)\]", r.stdout)
     if len(seen) < len(found): return "Which rule it is couldn't be found out."
@@ -981,12 +1013,28 @@ DOORS = {"search": (search, {"words": "string"}), "open": (open_, {"address": "s
 def doors(): return {**DOORS, "paper": (team.paper, {"name": "string", "address": "string", "why": "string", "needed_by": "array"}), "rests_on": (team.rests_on, {"paper": "string", "on": "string", "why": "string"}), "begin": (team.begin, {"paper": "string"}), "definitions": (team.definitions, {"words": "string"}), "hand_on": (team.hand_on, {"names": "array", "why": "string"}), "check": (team.check, {}), "object": (team.object_, {"name": "string", "why": "string"})} if P and team.on() else DOORS
 
 
+LATE = 1740      # Claude Code gives a request up after 30 minutes. One that waited so long is heard by nobody any more
+
+
+def asked():
+    """The requests, in order. They are read while another is answered, so that one that was called off meanwhile is known. Gives each with the reason not to begin it, or None."""
+    line, off = queue.Queue(), set()
+    def listen():
+        for l in sys.stdin:
+            m = json.loads(l)
+            if m.get("method") == "notifications/cancelled": off.add(json.dumps((m.get("params") or {}).get("requestId")))
+            elif "id" in m: line.put((time.monotonic(), m))
+        line.put(None)
+    threading.Thread(target=listen, daemon=True).start()
+    while got := line.get():
+        since, m = got
+        yield m, "it was called off before its turn came" if json.dumps(m["id"]) in off else "it waited too long for its turn" if time.monotonic() - since > LATE else None
+
+
 def serve():
     global CALL, WHO
     sys.stdin.reconfigure(encoding="utf-8"); sys.stdout.reconfigure(encoding="utf-8", newline="\n")
-    for l in sys.stdin:
-        m = json.loads(l)
-        if "id" not in m: continue
+    for m, late in asked():
         q, r = m["method"], {}
         if q == "initialize": r = {"protocolVersion": m["params"]["protocolVersion"], "capabilities": {"tools": {}}, "serverInfo": {"name": "door", "version": "0.1"}}
         elif q == "tools/list":
@@ -1006,6 +1054,7 @@ def serve():
                         WHO = who or LEAD
                         no = team.refused(n, a)
                     if no: raise ValueError(no)
+                if late: raise ValueError(f"nothing was done: {late}. Ask again if you still need it")
                 said, bad = doors()[n][0](**a), False
             except guard.Down as e: said, bad = str(e), True
             except Exception as e:
