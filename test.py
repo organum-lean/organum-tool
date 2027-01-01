@@ -764,6 +764,24 @@ def Stricter (log : List Step) (work : Work) : Prop := KeptRules "Stricter" log 
     edit(P / "trace/trace.jsonl", '"asked": "Total"', '"asked": "Other"')
     expect("a changed log", doors(P, ("finish", {})), 0, "the log is broken at step")
 
+    # what is in a record can't be looked at in its source before a person certified, nor the other way round
+    P = closed_project("Hidden")
+    (P / "data/originals" / f"{'f' * 16}.csv").write_text("pond,frogs\nsouth,7\n", encoding="utf-8", newline="\n")
+    expect("the source of a record stays hidden", doors(P, enter, ("sample", {"file": f"{'a' * 16}.csv", "form": False})), 0, "so it can only be shown as form", never=("Marshwood",))
+    expect("and what was looked at can't be a record", doors(P, ("sample", {"file": f"{'f' * 16}.csv", "form": False}), ("record", {**enter[1], "file": f"{'f' * 16}.csv", "name": "seen"})), 0, "south,7", "you have seen this file", never=("Record (List",))
+
+    # a table that a cited paper prints: the software compares each value with the page
+    page = b"BT /F1 12 Tf 20 700 Td (HD360 0.906 -0.014 5.986) Tj ET"
+    pdf = b"%%PDF-1.4\n1 0 obj<</Type/Catalog/Pages 2 0 R>>endobj\n2 0 obj<</Type/Pages/Kids[3 0 R]/Count 1>>endobj\n3 0 obj<</Type/Page/Parent 2 0 R/MediaBox[0 0 600 800]/Resources<</Font<</F1 4 0 R>>>>/Contents 5 0 R>>endobj\n" \
+        b"4 0 obj<</Type/Font/Subtype/Type1/BaseFont/Helvetica>>endobj\n5 0 obj<</Length %d>>stream\n%s\nendstream endobj\ntrailer<</Root 1 0 R/Size 6>>\nstartxref\n0\n%%%%EOF\n" % (len(page), page)
+    (P / "data/originals" / f"{'c' * 16}.pdf").write_bytes(pdf)
+    def printed(name, value, words="HD360 0.906 -0.014 5.986", file=f"{'c' * 16}.pdf"): return doors(P, ("quote", {"file": file, "name": name, "about": "one star", "figures": [{"figure": "HD360", "value": value, "page": 1, "words": words}]}))
+    expect("a table of a cited paper goes in", printed("star", "0.906"), 0, "entered as `star`")
+    expect("also a negative value", printed("below", "-0.014"), 0, "entered as `below`")
+    expect("but not another value", printed("above", "0.02"), 0, "don't hold the number")
+    expect("nor words that aren't on the page", printed("other", "0.907", "HD360 0.907"), 0, "don't stand on page 1")
+    expect("nor from a file that isn't a PDF", printed("table", "41", "Marshwood,41", f"{'a' * 16}.csv"), 0, "isn't a PDF")
+
     # programs that the AI writes itself, shut in
     from organum import shut
     P = closed_project("Own")

@@ -11,7 +11,7 @@ import csv, datetime, hashlib, io, json, os, re, shutil, subprocess, sys, tempfi
 from collections import Counter
 from importlib.metadata import version
 from pathlib import Path
-from . import shut
+from . import shut, team
 
 P = NAME = T = KEEP = None      # the project, set by `at`
 TOOLS = os.environ.get("ORGANUM_DOOR", "mcp__plugin_organum-closed_door__")      # what Claude Code calls the doors, in full, so that nobody else's tool can pass for one
@@ -34,7 +34,7 @@ TABLES = (".csv", ".tsv", ".json", ".jsonl", ".xlsx", ".xls", ".zip", ".gz", ".r
 def steps(): return [json.loads(l) for l in T.read_text(encoding="utf-8").splitlines()] if T.exists() else []
 
 
-WHO = os.environ.get("DOOR_WHO", "AI")      # who sits at this door: set by whoever starts it, never by a request
+WHO = LEAD = os.environ.get("DOOR_WHO", "AI")      # who sits at this door: set by whoever starts it, never by a request
 
 CALL = None      # the request that is being answered, until an entry carries it
 
@@ -60,15 +60,25 @@ def note(door, asked, got, who=None, about=""):
     return e
 
 
+ALL = "every question"      # what a person leaves by certifying the rules of a team (Team.lean)
+
+
+def left_to_ai():
+    """The questions that a person left to the AI, as a test for a name."""
+    l = {s["asked"] for s in steps() if s["door"] == "left"}
+    return lambda name: name in l or ALL in l
+
+
 def certified():
     """The challenges that count as certified: by a person, or by the AI where a person left that one to it. The first time each is seen, that is written down too."""
-    out, left = [], {s["asked"] for s in steps() if s["door"] == "left"}
+    out, left = [], left_to_ai()
     for f in sorted((P / "challenges").glob("*.json")):
         d = json.loads(f.read_text(encoding="utf-8"))
-        if d.get("ai") and (f.stem not in left or first_kind("\n".join(d["lean"]))): continue
+        if d.get("ai") and (not left(f.stem) or first_kind("\n".join(d["lean"]))): continue
         if not any(s["door"] == "certified" and s["got"] == sha(f.read_bytes()) for s in steps()):
             note("certified", f.stem, f.read_bytes(), "AI" if d.get("ai") else "person")
             for table in opened_by(d): note("opens", table, b"", "person", f.stem)
+            if team.on() and f.stem == team.CHALLENGE and not d.get("ai"): note("left", ALL, b"", "person")      # its words say so
         out.append(f.stem)
     return out
 
@@ -342,6 +352,7 @@ def real_run(name, called_, inputs):
     note("run", f"{name} {' '.join(map(str, inputs))}", code)
     note("real run", mark, b"", "software", name)
     for m in dict.fromkeys(marks): note("used", m, b"", "software", name)
+    if known["gives"] == "record": team.keep_name(called_)
     command = f"organum-mcp --closed . shut {OWN}/{name}.py {' '.join(args)}"
     if known["gives"] == "file":
         d = subprocess.run([sys.executable, "-c", "from organum.connect_mcp import main; main()", *command.split()[1:]], cwd=P, capture_output=True, stdin=subprocess.DEVNULL)
@@ -405,7 +416,9 @@ def record(file, name, about, columns, as_names, from_row=None, to_row=None, id=
     prog.write_bytes((Path(__file__).parent / "columns.py").read_bytes())
     pick = P / "prog" / f"{name}.json"
     pick.write_text(json.dumps({"file": f"data/originals/{file}", "columns": columns, "names": as_names, **({"rows": [int(from_row or 1), int(to_row)]} if to_row else {})}, indent=1) + "\n", encoding="utf-8", newline="\n")
+    if did("sample", mark := sha((KEEP / file).read_bytes())[:16]): raise ValueError("you have seen this file as it is, so it can't be entered as unseen data. Figures that a page or paper prints go in with `quote`")
     note("starts", f"record {name}", b"")
+    note("used", mark, b"", "software", f"record {name}")      # real data from now on, so `sample` can't show it as it is
     said = organum("record", "--run", f"{PYTHON} prog/columns.py prog/{name}.json data/originals/{file}", "--name", name, "--about", about, "--unseen", *(["--id", id] if id else []))
     b = (P / "data" / f"{name}.csv").read_bytes() if (P / "data" / f"{name}.csv").exists() else b""
     note("record", f"{name}: {', '.join(columns)} of {file}" + (f", rows {from_row or 1} to {to_row}" if to_row else ""), b)
@@ -414,22 +427,25 @@ def record(file, name, about, columns, as_names, from_row=None, to_row=None, id=
 
 
 def quote(file, name, about, figures):
-    """Enter figures that a paper prints, as a record of what the paper says. Each figure: {"figure": a short name, "value": the number as printed, "page": the page of the file, "words": the paper's exact words around it}. Refused if the words don't stand on that page or don't hold the number."""
-    if not re.fullmatch(r"paper/[\w.-]+\.pdf", file) or not re.fullmatch(r"[a-z]\w{0,30}", name): raise ValueError("give a file such as paper/paper.pdf, and a short name that begins with a small letter")
+    """Enter figures that a paper prints, as a record of what the paper says. Each figure: {"figure": a short name, "value": the number as printed, "page": the page of the file, "words": the paper's exact words around it}. Refused if the words don't stand on that page or don't hold the number.
+    file: paper/NAME.pdf, or the name of a PDF that `open` saved, so that a table printed in a cited paper can be entered too: for each value, give its whole row as the words."""
+    if not re.fullmatch(r"paper/[\w.-]+\.pdf|[0-9a-f]{16}\.\w+", file) or not re.fullmatch(r"[a-z]\w{0,30}", name): raise ValueError("give a PDF, such as paper/paper.pdf or the name of one that `open` saved, and a short name that begins with a small letter")
+    f = P / file if file.startswith("paper/") else KEEP / file
+    if not f.exists() or f.read_bytes()[:4] != b"%PDF": raise ValueError(f"{file} isn't a PDF that is saved here")
     if (P / "data" / f"{name}.csv").exists(): raise ValueError(f"{name} exists already")
     from pypdf import PdfReader
-    b, plain = (P / file).read_bytes(), lambda t: re.sub(r"[\s\u00ad\u200b-]+", "", t)
+    b, plain = f.read_bytes(), lambda t: re.sub(r"[\s\u00ad\u200b\u2212-]+", "", t)
     pages = [plain(p.extract_text()) for p in PdfReader(io.BytesIO(b)).pages]
     rows = []
     for x in figures:
-        v, n, w = str(x["value"]), int(x["page"]), str(x["words"])
-        if not re.fullmatch(r"\d+(\.\d+)?", v) or not re.search(rf"(?<![\d.]){re.escape(v)}(?!\.?\d)", w): raise ValueError(f"{x['figure']}: the words don't hold the number {v} as a number of its own")
+        v, n, w = str(x["value"]).replace("\u2212", "-"), int(x["page"]), str(x["words"])
+        if not re.fullmatch(r"-?\d+(\.\d+)?", v) or not re.search(rf"(?<![\d.]){re.escape(v)}(?!\.?\d)", w.replace("\u2212", "-")): raise ValueError(f"{x['figure']}: the words don't hold the number {v} as a number of its own")
         if not 1 <= n <= len(pages) or plain(w) not in pages[n - 1]: raise ValueError(f"{x['figure']}: these words don't stand on page {n}")
         rows.append([x["figure"], v, f"page {n}", w])
     o = io.StringIO(); c = csv.writer(o, lineterminator="\n"); c.writerow(["figure", "value", "found_in", "words"]); c.writerows(rows)
     note("quote", f"{name}: " + "; ".join(f"{r[0]} = {r[1]}, {r[2]}" for r in rows), o.getvalue().encode())
     (P / "data" / f"{name}.csv").write_text(o.getvalue(), encoding="utf-8", newline="\n")
-    said = organum("record", f"data/{name}.csv", "--name", name, "--about", about, "--from", "paper", "--detail", f"{file}, words compared with the page by a program", "--originals", file, "--ai", os.environ.get("DOOR_AI", "Claude"), "--unseen", "--type", "value=Rat", "--type", "figure=String")
+    said = organum("record", f"data/{name}.csv", "--name", name, "--about", about, "--from", "paper", "--detail", f"{file}, words compared with the page by a program", "--originals", f.relative_to(P).as_posix(), "--ai", os.environ.get("DOOR_AI", "Claude"), "--unseen", "--type", "value=Rat", "--type", "figure=String")
     if f"✓ {name} is a record" not in said: (P / "data" / f"{name}.csv").unlink(); return "not entered. " + said[-600:]
     M = name[0].upper() + name[1:]
     return f"entered as `{name}` : Record (List {M}Row), rows with figure : String, value : Rat, found_in : String, words : String. Import {NAME}.Data.{M}"
@@ -451,6 +467,7 @@ def sentences(file, name, source, first="", last=""):
     z = t.index(last, a) + len(last) if last else len(t)
     rows = tree.cut(t[a:z])
     if not rows: raise ValueError("no sentence was found")
+    if team.on(): source = team.me()      # so that each source in the tree is a paper with workers of its own
     if len(rows) > 1000: raise ValueError(f"these are {len(rows)} sentences, and at most 1,000 fit. Give first and last")
     o = io.StringIO(); w = csv.writer(o, lineterminator="\n"); w.writerow(["source", "n", "words"]); w.writerows([source, i, x] for i, x in enumerate(rows, 1))
     note("sentences", f"{name}: {file}, {len(rows)} sentences, from \"{first or 'the start'}\" to \"{last or 'the end'}\"", o.getvalue().encode())
@@ -493,18 +510,20 @@ def ready(questions):
     if bad := [q for q in questions if not re.fullmatch(r"[A-Z]\w{0,40}", q) or home_of(q) == f"{NAME}.Claims"]: raise ValueError(f"write them with `draft` first: {', '.join(bad)}")
     if bad := [q for q in questions if not did("method", q)]: raise ValueError(f"use `method` for each question first: {', '.join(bad)}")
     if bad := [q for q in questions if q in nameless((P / (home_of(q).replace(".", "/") + ".lean")).read_text(encoding="utf-8"))]: raise ValueError(f"{', '.join(bad)}: {NAMELESS}")
+    if bad := [q for q in questions if not re.search(rf"-/\s*(?:@\[[^\]]*\]\s*)?def {re.escape(q)}\b", (P / (home_of(q).replace(".", "/") + ".lean")).read_text(encoding="utf-8"))]: raise ValueError(f"no words stand directly above {', '.join(bad)}, so the person can't be shown it. Write a plain sentence between /-- and -/ right above `def {bad[0]}` itself, not only above the question that it uses")
     k = str(1 + sum(e["door"] == "list" for e in steps()))
     note("list", k, "\n".join(questions).encode())
     for q in questions: note("listed", q, b"", about=k)
+    if team.on(): return f"{len(questions)} questions are listed. Another AI certifies them, and not the person: start a checker with the tool Agent, subagent_type \"checker\", and a prompt that is only the word CHECK. Waiting: {', '.join(waiting()) or 'none'}"
     return f"{len(questions)} questions are listed. Now stop, and show the person each one: the sentence, its made-up answers in plain words, and how wide the answer will be. For each they type one of these:\n  /organum:certify NAME              they read and certify it\n  /organum-closed:leave NAME         you certify it, and the answer says that no person did (`leave all` for those still waiting)\nWaiting: {', '.join(waiting()) or 'none'}"
 
 
 def certify(name, asks):
     """Certify a question that the person left to you. Read its Lean again as a stranger would, and say in asks what it really asks, what it assumes and what it leaves out. If that isn't what the sentence says, don't certify: write it anew, and hand in a new list."""
-    if not any(e["door"] == "left" and e["asked"] == name for e in steps()): return f"the person hasn't left {name} to you. Only they can, with /organum-closed:leave {name}"
+    if not left_to_ai()(name): return f"the person hasn't left {name} to you. Only they can, with /organum-closed:leave {name}"
     if len(asks.split()) < 8: raise ValueError("say what it asks, what it assumes and what it leaves out")
     note("certify", name, asks.encode())
-    said = organum("certify", name, "--ai", os.environ.get("DOOR_AI", "Claude"))
+    said = organum("certify", name, "--ai", os.environ.get("DOOR_AI", "Claude") + (", a checker that did none of the work" if team.on() else ""))
     if "✓" not in said: return "not certified. " + said[-1500:]
     with (P / "questions" / f"{name}.md").open("a", encoding="utf-8", newline="\n") as f: f.write(f"\nCertified by the AI, which read it so: {asks.strip()}\n")
     if name not in certified(): return "it doesn't count: only a person certifies this one"
@@ -527,7 +546,7 @@ def leave(words):
 
 def draft(module, text):
     """Save a Lean file with definitions and challenges, and compile it. A table that is still hidden is empty while it compiles."""
-    if not re.fullmatch(r"[A-Z]\w{0,30}", module) or module in ("Data", "Answers", "Process", "Trace", "Claims", "Workflow", "Task"): raise ValueError("give a module name such as Challenge")
+    if not re.fullmatch(r"[A-Z]\w{0,30}", module) or module in ("Data", "Answers", "Process", "Trace", "Claims", "Workflow", "Task", "Team"): raise ValueError("give a module name such as Challenge")
     note("draft", module, text.encode())
     if bad := rules(text): return "refused: " + "; ".join(bad)
     if not re.search(rf"(?m)^namespace\s+Organum\.{NAME}\b", text): return f"refused: everything here belongs in the namespace Organum.{NAME}, which `organum check` asks for"
@@ -623,6 +642,9 @@ def answer(challenge, text):
         f.write_text(text, encoding="utf-8")
         said = organum("answer", challenge, str(f), "--ai", os.environ.get("DOOR_AI", "Claude"))
     note("accepted" if "✓ accepted" in said else "refused", challenge, said.encode())
+    if "✓ accepted" in said and about_task(challenge) and team.on():
+        for x in dict.fromkeys(HANGS[0]): note("in tree", x, b"", "software")
+        for q, x in dict.fromkeys(HANGS[1]): note("hangs", q, b"", "software", x)
     if "✓ accepted" in said and about_task(challenge): said += "\nThe tree is in tree.html and tree.md, for the person."
     return said[-3000:]
 
@@ -630,7 +652,7 @@ def answer(challenge, text):
 def read(file, start=0):
     """Read a file of the project: a paper in the folder paper/, its Lean, the notes, or, once the challenge is certified, a table."""
     f = (P / file).resolve()
-    if P not in f.parents or {".organum", "to-certify"} & {*f.parts} or "files" in f.parts or f.suffix not in (".lean", ".md", ".csv", ".json", ".toml", ".pdf", ".txt"): raise ValueError("only the project's own files can be read. A page or paper that is saved already is shown by `sentences`, with its file name alone, and the form of a saved table by `sample`")
+    if P not in f.parents or {".organum", "to-certify"} & {*f.parts} or "files" in f.parts or f.suffix not in (".lean", ".md", ".csv", ".json", ".toml", ".pdf", ".txt", *([".py"] if f.parent == P / OWN else [])): raise ValueError("only the project's own files can be read. A page or paper that is saved already is shown by `sentences`, with its file name alone, and the form of a saved table by `sample`")
     b = f.read_bytes()
     if ("Data" in f.parts and kept_back(f.stem)) or ("data" in f.parts and kept_back(f.stem[:1].upper() + f.stem[1:])): return "hidden until a person certifies a challenge about it"
     note("read", file, b)
@@ -647,6 +669,9 @@ def home_of(challenge):
 def about_work(challenge):
     """Whether a challenge is about the log of the work. Its log may only come from here."""
     return "structure Step where" in "\n".join(json.loads((P / "challenges" / f"{challenge}.json").read_text(encoding="utf-8"))["lean"])
+
+
+HANGS = [], []      # the papers of the tree that was read last, and each of its questions with the paper from which it hangs
 
 
 def about_task(challenge):
@@ -689,10 +714,10 @@ def tree_of(challenge, text):
     from . import tree
     bare = re.sub(r'(?s)/-.*?-/|--[^\n]*|"(?:[^"\\]|\\.)*"', " ", text)
     for m in sorted(behind(text)):
-        if re.fullmatch(rf"{NAME}\.(?:Task|Workflow|(?:Data|Answers)\..*)", m) or not (f := P / (m.replace(".", "/") + ".lean")).exists(): continue
+        if re.fullmatch(rf"{NAME}\.(?:Task|Workflow|Team|(?:Data|Answers)\..*)", m) or not (f := P / (m.replace(".", "/") + ".lean")).exists(): continue
         if line := places_in(f.read_text(encoding="utf-8")): return f"the tree has to stand in the answer itself, and {m} holds a part of it: `{line}`. Copy it into the answer"
     if re.search(r"\b(?:Question|Argument)\b", bare): return "a question can't be made in the answer: write it with `draft`, and have it certified"
-    who = {c: "a person" if not json.loads((P / "challenges" / f"{c}.json").read_text(encoding="utf-8")).get("ai") else "the AI" for c in certified()}
+    who = {c: "a person" if not json.loads((P / "challenges" / f"{c}.json").read_text(encoding="utf-8")).get("ai") else f"another AI, {team.CHECKER}" if team.on() else "the AI" for c in certified()}
     if (way := way_to(P, challenge, home_of(challenge))[0]) is None: return f"no tree can be read from {challenge}: `Formalizes` has to be joined to the rest with `∧` alone. Write it anew with `draft`, and ask the person to certify it"
     with tempfile.TemporaryDirectory() as d:
         f = Path(d) / "Page.lean"
@@ -709,6 +734,9 @@ def tree_of(challenge, text):
     if sum(k == "place" and x[4] in ("tested", "derived") for k, x, *_ in lines) != len(used): return "the places of the tree couldn't be read"
     there = {(x["source"], x["n"], x["words"]) for e in steps() if e["door"] == "sentences" for x in csv.DictReader(io.StringIO((P / "data" / f"{e['asked'].split(':')[0]}.csv").read_text(encoding="utf-8")))}
     if odd := [f"{x[0]} {x[1]}" for k, x, *_ in lines if k == "place" and tuple(x[:3]) not in there]: return f"these sentences don't stand in any text that `sentences` saved: {', '.join(odd[:10])}"
+    global HANGS
+    HANGS = [x[0] for k, x, *_ in lines if k == "place"], [(by[q].removeprefix(f"Organum.{NAME}."), x[0]) for q, x in zip(used, [x for k, x, *_ in lines if k == "place" and x[4] in ("tested", "derived")])]
+    if team.on() and (no := team.tree(HANGS[1])): return no
     md, page = tree.show(NAME, lines, [(by[q], who[by[q]]) for q in used])
     (P / "tree.md").write_text(md, encoding="utf-8", newline="\n"); (P / "tree.html").write_text(page, encoding="utf-8", newline="\n")
 
@@ -716,7 +744,7 @@ def tree_of(challenge, text):
 def log_table(upto):
     """The first steps as the table that Lean checks."""
     o = io.StringIO(); w = csv.writer(o, lineterminator="\n"); w.writerow(["n", "who", "did", "what", "about", "before", "mark"])
-    for e in steps()[:int(upto)]: w.writerow([e["n"], e.get("who", "AI"), e["door"], " ".join(e["asked"].split())[:200] or "-", e.get("about") or "-", e["before"][:16], e["mark"][:16]])
+    for e in steps()[:int(upto)]: w.writerow([e["n"], e.get("who", "AI"), e["door"], " ".join(e["asked"].split())[:200].strip() or "-", e.get("about") or "-", e["before"][:16], e["mark"][:16]])
     return o.getvalue()
 
 
@@ -730,8 +758,9 @@ def work_of(log):
         [(s, count(s, "program"), count(s, "real run"), count(s, "finished")) for s in once(s["about"] for s in log if s["did"] == "program")], [s["what"] for s in log if s["did"] == "cannot"], log[-1]["mark"]
 
 
-def finish(challenge="HowIWorked"):
+def finish(challenge=""):
     """Prove how the work was done, once everything else is answered. Give the name of the certified challenge about the log, `HowIWorked` unless you wrote a stricter one. The software enters the log and hands it in; you can't."""
+    challenge = challenge or (team.CHALLENGE if team.on() else "HowIWorked")
     if challenge not in certified(): return f"no person has certified {challenge} yet. It has to be certified before any value is shown"
     if not about_work(challenge): return f"{challenge} isn't about the log. Use `answer`"
     if n := broken(): return f"the log is broken at step {n}, so nothing can be proved about it"
@@ -746,6 +775,10 @@ def finish(challenge="HowIWorked"):
     count, questions, late, by_ai, made, stopped, last = work_of(list(csv.DictReader(io.StringIO(log_table(upto)))))
     q = lambda s: json.dumps(s, ensure_ascii=False)
     work = f"⟨{count}, [{', '.join(f'({q(c)}, {a}, {b})' for c, a, b in questions)}], [{', '.join(map(q, late))}], [{', '.join(map(q, by_ai))}], [{', '.join(f'({q(c)}, {a}, {b}, {d})' for c, a, b, d in made)}], [{', '.join(map(q, stopped))}], {q(last)}⟩"
+    if challenge == team.CHALLENGE:
+        began, there = [s for s in steps()[:upto] if s["door"] == "begins"], list(dict.fromkeys(s["asked"] for s in steps()[:upto] if s["door"] == "in tree"))
+        if not there: return "no tree was accepted yet, and this is about the papers in it. Hand in the tree first"
+        work += f" [{', '.join(f'({q(p)}, [{', '.join(q(s['asked']) for s in began if s['about'] == p)}])' for p in dict.fromkeys(s['about'] for s in began))}] [{', '.join(map(q, there))}]"
     text = f"""import {NAME}.Data.{name[0].upper() + name[1:]}
 import {home_of(challenge)}
 
@@ -759,11 +792,33 @@ theorem answer : {challenge} ({name}.value.map fun r => ⟨r.n, r.who, r.did, r.
     ok = "✓ accepted" in said
     note("accepted" if ok else "refused", challenge, said.encode())
     open_ = [c for c, a, b in questions if not b and c != challenge]
-    return (f"Lean accepts it: {challenge} holds for the log up to step {upto}.\n" if ok else f"Lean refuses it: the log up to step {upto} breaks a rule of {challenge}, or this check failed.\n{said[-1500:]}\n") + \
-        "".join(f"- {c}: {a} tries, {b} accepted\n" for c, a, b in questions) + (f"Certified after values of its own table were shown: {', '.join(late)}\n" if late else "") + (f"Certified by the AI, because the person left them to it: {', '.join(by_ai)}\n" if by_ai else "") + \
+    return (f"Lean accepts it: {challenge} holds for the log up to step {upto}.\n" if ok else f"Lean refuses it: the log up to step {upto} breaks a rule of {challenge}, or this check failed.\n{broke(challenge, name)}\n{said[-1500:]}\n") + \
+        "".join(f"- {c}: {a} tries, {b} accepted\n" for c, a, b in questions) + (f"Certified after values of its own table were shown: {', '.join(late)}\n" if late else "") + (f"Certified by {'checkers, AIs that did none of the work' if team.on() else 'the AI'}, because the person left them to it: {', '.join(by_ai)}\n" if by_ai else "") + \
+        ("".join(f"- {p}: {sum(s['about'] == p for s in began)} worker(s) of its own\n" for p in there) if challenge == team.CHALLENGE else "") + \
         "".join(f"- program {c}: {a} versions, {b} real runs, {d} finished\n" for c, a, b, d in made) + "".join(f"- can't be done: {s}\n" for s in stopped) + \
         (f"NOT FINISHED: no answer to {', '.join(open_)} was accepted. This shows only that the rules were kept so far. Tell the person so first.\n" if open_ else "") + \
         "It rests on this software having written down every step. Someone with access to this computer could rewrite the whole log. What you do from now on isn't in it: use `finish` again."
+
+
+def broke(challenge, name):
+    """Which of the usual rules Lean refuses for this log, and at which steps."""
+    given = {"rulesComeFirst": f'(rulesComeFirst "{challenge}")'}
+    found = [r for m in ("Workflow", "Team") if (f := P / NAME / f"{m}.lean").exists() for r in re.findall(r"(?m)^def (\w+)(?: \(rules : String\))? : Rule\b", f.read_text(encoding="utf-8"))]
+    with tempfile.TemporaryDirectory() as d:
+        f = Path(d) / "Which.lean"
+        f.write_text(f"""import {NAME}.Data.{name[0].upper() + name[1:]}
+import {NAME}.{"Team" if team.on() else "Workflow"}
+open Organum.{NAME}
+def theLog : List Step := {name}.value.map fun r => ⟨r.n, r.who, r.did, r.what, r.about, r.before, r.mark⟩
+def refusedAt (r : Rule) : List Nat := (theLog.zipIdx.filter fun (s, i) => !r (theLog.take i) s).map (·.2 + 1)
+""" + "".join(f'#eval IO.println s!"RULE {r} {{refusedAt {given.get(r, r)}}}"\n' for r in found), encoding="utf-8")
+        try:
+            subprocess.run(["lake", "build", f"{NAME}.Data.{name[0].upper() + name[1:]}", f"{NAME}.{'Team' if team.on() else 'Workflow'}"], cwd=P, capture_output=True, stdin=subprocess.DEVNULL, timeout=600)
+            r = subprocess.run(["lake", "env", "lean", str(f)], cwd=P, capture_output=True, text=True, encoding="utf-8", stdin=subprocess.DEVNULL, timeout=600)
+        except subprocess.TimeoutExpired: return "Which rule it is couldn't be found out in time."
+    seen = re.findall(r"RULE (\w+) \[(.*?)\]", r.stdout)
+    if len(seen) < len(found): return "Which rule it is couldn't be found out."
+    return "Broken: " + "; ".join(f"{x} at step {n}" for x, n in seen if n) if any(n for _, n in seen) else "None of the usual rules is broken, so the fault is in a rule of your own, in what the software says about the log, or in the check. Tell the person just that."
 
 
 def set_up():
@@ -799,11 +854,11 @@ DOORS = {"search": (search, {"words": "string"}), "open": (open_, {"address": "s
          "cannot": (cannot, {"why": "string", "tried": "string"}), "wrong": (wrong, {"name": "string", "why": "string", "instead": "string"}), "notes": (notes, {"text": "string"})}
 
 
-def doors(): return DOORS
+def doors(): return {**DOORS, "paper": (team.paper, {"name": "string", "address": "string", "why": "string"}), "begin": (team.begin, {"paper": "string"}), "check": (team.check, {}), "object": (team.object_, {"name": "string", "why": "string"})} if P and team.on() else DOORS
 
 
 def serve():
-    global CALL
+    global CALL, WHO
     sys.stdin.reconfigure(encoding="utf-8"); sys.stdout.reconfigure(encoding="utf-8", newline="\n")
     for l in sys.stdin:
         m = json.loads(l)
@@ -815,15 +870,22 @@ def serve():
                  "required": [k for k in a if k not in ("start", "from_row", "to_row", "id", "first", "last") and n not in ("run", "finish", "fetch") and (n, k) not in (("sample", "form"), ("cannot", "tried"), ("wrong", "instead"))]}} for n, (f, a) in doors().items()]}
         elif q == "tools/call":
             n, a = m["params"]["name"], m["params"].get("arguments") or {}
-            CALL = call_of(n, a)
+            CALL, WHO, no = call_of(n, a), LEAD, None
             try:
                 takes = doors()[n][1] if n in doors() else {}
                 if wrong := [k for k in a if k not in takes]: raise ValueError(f"{n} takes {', '.join(takes) or 'nothing'}, and not {', '.join(wrong)}" if n in doors() else f"there is no tool {n} here")
                 if TOOLS == "mcp__door__" and n in doors():
                     from .cloud import passed
-                    if not passed(n): raise ValueError("the hook that refuses Claude's other tools isn't at work in this session, so nothing can be done here. Stop, and tell the person exactly this")
+                    who = passed(n, (m["params"].get("_meta") or {}).get("claudecode/toolUseId"))
+                    if who is None: raise ValueError("the hook that refuses Claude's other tools isn't at work in this session, so nothing can be done here. Stop, and tell the person exactly this")
+                    if team.on():
+                        WHO = who or LEAD
+                        no = team.refused(n, a)
+                    if no: raise ValueError(no)
                 said, bad = doors()[n][0](**a), False
-            except Exception as e: note("failed", n, repr(e).encode()); said, bad = f"{type(e).__name__}: {e}", True
+            except Exception as e:
+                if TOOLS == "mcp__door__" and team.on() and WHO != LEAD and not team.me() and not team.checker(): WHO = "software"      # a worker that has no paper yet stands in the log as nobody
+                note("failed", n, repr(e).encode()); said, bad = f"{type(e).__name__}: {e}", True
             if TOOLS == "mcp__door__":      # in the cloud the person writes to the session instead (cloud.py)
                 said = re.sub(r"/organum-closed:leave ", "leave ", re.sub(r"/organum:certify (\w+)", r"yes \1 NUMBER (the number stands at the end of its page, which the software writes when you stop)", said))
             if CALL: note("nothing", CALL, said.encode())      # refused before anything was looked at
@@ -854,7 +916,7 @@ def close():
 CLOSED = "This project is closed: only Organum's own tools can be used here, so that everything looked at is written down"
 
 
-def gate(tool): return None if tool == VIEW or tool == "ToolSearch" or (tool.startswith(TOOLS) and tool[len(TOOLS):] in DOORS) else CLOSED
+def gate(tool): return None if tool == VIEW or tool == "ToolSearch" or (tool.startswith(TOOLS) and tool[len(TOOLS):] in doors()) or (tool in ("Agent", "SubagentHandback") and P and team.on()) else CLOSED      # with a team: a worker starts, and hands back its report
 
 
 def logs(transcript):
@@ -920,7 +982,10 @@ def main(folder, what="serve", *more):
     from .project import Project, find_lean
     find_lean(); at(Project(Path(folder)).root)
     if what == "serve": set_up(); serve()
+    elif what == "team":
+        set_up()
+        (P / NAME / "Team.lean").write_text((Path(__file__).parent / "Team.lean").read_text(encoding="utf-8").replace("PROJECT", NAME), encoding="utf-8", newline="\n")
     elif what == "close": print(close())
     elif what == "shut": shut.main(P, *more)
     elif what == "log": print(log_table(more[0]), end="")
-    else: sys.exit("organum-mcp --closed FOLDER [close | log N]")
+    else: sys.exit("organum-mcp --closed FOLDER [close | log N | team]")
