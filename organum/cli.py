@@ -414,6 +414,7 @@ def checked(a):
         extra = [f"{e['name']} uses {', '.join(sorted(set(e['axioms']) - STANDARD))}" for e in index if set(e["axioms"]) - STANDARD]
         if extra: raise Problem("not proved from Lean's three axioms alone:\n" + "\n".join(extra))
         claims = [e for e in index if e["kind"] == "claim"]
+        if bad := chal.rechecked(p, [c["name"] for c in claims]): raise Problem(bad)
         print(f"✓ proofs    {again.count(len(claims), 'claim holds', 'claims hold')}")
         if p.mathlib: print(f"{'✓' if base.FINGERPRINT else '!'} mathlib   {base.told()}")
         others = share.asked(p)

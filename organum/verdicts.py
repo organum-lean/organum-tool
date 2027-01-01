@@ -42,6 +42,9 @@ def of(p, names):
     for c in {*states.values()} - {None, *own}: about_[c] = (asked[c]["fingerprint"], chal.given(asked[c]["all"], statements, c, asked[c]["fingerprint"]), trust.limits(p, [{"name": n} for n in asked[c]["beside"]], [c]).get(c))
     wrong = marked(p, ids)
     said, _ = chal.weighed(p, [(n, states[n]) for n in full], about_, wrong, statements)
+    if chal.rechecked(p, full):
+        for n in full:
+            if bad := chal.rechecked(p, [n]): said[n] = {**said[n], "verdict": "refused", "why": bad}
     found, authors, runs = trust.whose(p, full), trust.authors(p, index), trust.runs(p, index)
     doc = lambda n: entry[n]["doc"] if n in entry else next((share.one_line(k.bundle["words"][n], 5000) for k in theirs.values() if n in k.bundle["words"]), "")
     owner = lambda n: next((k for k in theirs.values() if n.startswith(f"Organum.{k.key}.")), None)
