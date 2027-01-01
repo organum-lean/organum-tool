@@ -45,6 +45,7 @@ def refused(door, a):
     if checker():
         if door not in CHECKS - {"check"}: return "a checker only reads, and then uses `certify` or `object` for each question"
         if door == "certify" and (o := objection(a.get("name"))) and o["about"] == written(a.get("name")): return f"a checker objected to {a['name']}, and nothing of it was written anew since"
+        if door == "read" and re.match(r"(?:\./)*trace", str(a.get("file", ""))): return "a checker reads the questions and what they are made from, not what the others said about them"
         if door in ("certify", "object") and a.get("name") not in closed.waiting(): return f"{a.get('name')} doesn't wait for you. Waiting: {', '.join(closed.waiting()) or 'none'}"
         return None
     if door == "check" and not lead and not p: return None
@@ -202,6 +203,11 @@ def objected(names):
     return [(e["asked"], (closed.P / "trace" / "objections" / f"{e['n']}.md").read_text(encoding="utf-8").strip()) for e in closed.steps() if e["door"] == "objects" and e["asked"] in names and e["asked"] not in done]
 
 
+def persons(text):
+    """A message without the reports of other AIs, which Claude Code hands to the main session in the same way as a person's words. It indents every line of a report, so the closing line can't stand inside one."""
+    return re.sub(r"(?ms)^<(agent-message|task-notification)\b[^\n]*>\n.*?^</\1>[ \t]*$\n?", "", text).strip()
+
+
 def check():
     """For a checker, first of all: get the person's words, the questions that wait for you, and where everything stands. You can't work on a paper afterwards."""
     w = closed.waiting()
@@ -210,7 +216,7 @@ def check():
     said = (P / "trace" / "said.md").read_text(encoding="utf-8") if (P / "trace" / "said.md").exists() else "not kept"
     before = objected(w)
     of = lambda kind, p: ", ".join(n for (k, n), o in made.items() if k == kind and o == p) or "none"
-    return f"THE PERSON'S WORDS\n{said.strip()}\n\nWAITING FOR YOU: {', '.join(w) or 'none'}\n" + \
+    return f"THE PERSON'S WORDS\n{persons(said)}\n\nWAITING FOR YOU: {', '.join(w) or 'none'}\n" + \
         "".join(f"- {q}, of the paper {made.get(('question', q), 'none')}: {closed.home_of(q).replace('.', '/')}.lean, and its plan questions/{q}.md\n" for q in w) + \
         "\nTHE PAPERS\n" + "".join(f"- {n}: {x}. Lean modules: {of('module', n)}. Records (data/NAME.csv; its sentences too): {of('record', n)}. Programs ({closed.OWN}/NAME.py): {of('program', n)}\n" for n, x in papers().items()) + \
         (f"\nWHAT EARLIER CHECKERS OBJECTED, before something was written anew. See whether it is met now:\n" + "".join(f"- {q}: {t}\n" for q, t in before) if before else "") + \
