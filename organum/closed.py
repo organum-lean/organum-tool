@@ -556,6 +556,7 @@ def ready(questions):
     if bad := [q for q in questions if not did("method", q)]: raise ValueError(f"use `method` for each question first: {', '.join(bad)}")
     if bad := [q for q in questions if q in nameless((P / (home_of(q).replace(".", "/") + ".lean")).read_text(encoding="utf-8"))]: raise ValueError(f"{', '.join(bad)}: {NAMELESS}")
     if bad := [q for q in questions if not re.search(rf"-/\s*(?:@\[[^\]]*\]\s*)?def {re.escape(q)}\b", (P / (home_of(q).replace(".", "/") + ".lean")).read_text(encoding="utf-8"))]: raise ValueError(f"no words stand directly above {', '.join(bad)}, so the person can't be shown it. Write a plain sentence between /-- and -/ right above `def {bad[0]}` itself, not only above the question that it uses")
+    if team.on() and (no := team.unordered(questions)): raise ValueError(no)
     k = str(1 + sum(e["door"] == "list" for e in steps()))
     note("list", k, "\n".join(questions).encode())
     for q in questions: note("listed", q, b"", about=k)
@@ -613,7 +614,7 @@ def draft(module, text):
         return "Lean accepts the text." + (f" But no tree could be shown for {', '.join(lost)}, so its answer would be refused: join `Formalizes` to the rest only with `∧`. Change it before the person certifies it." if lost else "") + \
             (f" But it leaves open {', '.join(loose)}, so an answer could fill in anything that fits. If it is a table or something from it, name the record itself, such as `counts.value`. Change it before the person certifies it, or tell them why it is open." if loose else "") + \
             (f" But it makes a place of the tree itself: `{there}`. The tree stands only in the answer, so that answer would be refused. Change it before the person certifies it." if there else "") + \
-            (f" But {', '.join(odd)}: {NAMELESS}." if (odd := nameless(text)) else "")
+            (f" But {', '.join(odd)}: {NAMELESS}." if (odd := nameless(text)) else "") + (team.alike(module) if team.on() else "")
 
 
 NAMELESS = "the tree takes only a question or argument with a name of its own. Write `def lamps : Question := howMany counts.value` first, and then `lamps.Answered answer` instead of `(howMany counts.value).Answered answer`"
@@ -690,6 +691,7 @@ def answer(challenge, text):
     if "✓ accepted" in said and about_task(challenge) and team.on():
         for x in dict.fromkeys(HANGS[0]): note("in tree", x, b"", "software")
         for q, x in dict.fromkeys(HANGS[1]): note("hangs", q, b"", "software", x)
+        for x, y in HANGS[2]: note("joins", x, b"", "software", y)
     if "✓ accepted" in said and about_task(challenge): said += "\nThe tree is in tree.html and tree.md, for the person."
     return said[-3000:]
 
@@ -717,7 +719,7 @@ def about_work(challenge):
     return "structure Step where" in "\n".join(json.loads((P / "challenges" / f"{challenge}.json").read_text(encoding="utf-8"))["lean"])
 
 
-HANGS = [], []      # the papers of the tree that was read last, and each of its questions with the paper from which it hangs
+HANGS = [], [], []      # the papers of the tree that was read last, and each of its questions with the paper from which it hangs, and each pair of papers of which one rests on the other
 
 
 def about_task(challenge):
@@ -781,8 +783,8 @@ def tree_of(challenge, text):
     there = {(x["source"], x["n"], x["words"]) for e in steps() if e["door"] == "sentences" for x in csv.DictReader(io.StringIO((P / "data" / f"{e['asked'].split(':')[0]}.csv").read_text(encoding="utf-8")))}
     if odd := [f"{x[0]} {x[1]}" for k, x, *_ in lines if k == "place" and tuple(x[:3]) not in there]: return f"these sentences don't stand in any text that `sentences` saved: {', '.join(odd[:10])}"
     global HANGS
-    HANGS = [x[0] for k, x, *_ in lines if k == "place"], [(by[q].removeprefix(f"Organum.{NAME}."), x[0]) for q, x in zip(used, [x for k, x, *_ in lines if k == "place" and x[4] in ("tested", "derived")])]
-    if team.on() and (no := team.tree(HANGS[1])): return no
+    HANGS = [x[0] for k, x, *_ in lines if k == "place"], [(by[q].removeprefix(f"Organum.{NAME}."), x[0]) for q, x in zip(used, [x for k, x, *_ in lines if k == "place" and x[4] in ("tested", "derived")])], list(dict.fromkeys((x[0], low) for k, x, *more in lines if k == "place" for r in more[1] if (low := r.rsplit(" ", 1)[0]) != x[0]))
+    if team.on() and (no := team.tree(HANGS[1], HANGS[2])): return no
     md, page = tree.show(NAME, lines, [(by[q], who[by[q]]) for q in used])
     (P / "tree.md").write_text(md, encoding="utf-8", newline="\n"); (P / "tree.html").write_text(page, encoding="utf-8", newline="\n")
 
@@ -900,7 +902,7 @@ DOORS = {"search": (search, {"words": "string"}), "open": (open_, {"address": "s
          "cannot": (cannot, {"why": "string", "tried": "string"}), "wrong": (wrong, {"name": "string", "why": "string", "instead": "string"}), "notes": (notes, {"text": "string"})}
 
 
-def doors(): return {**DOORS, "paper": (team.paper, {"name": "string", "address": "string", "why": "string"}), "begin": (team.begin, {"paper": "string"}), "check": (team.check, {}), "object": (team.object_, {"name": "string", "why": "string"})} if P and team.on() else DOORS
+def doors(): return {**DOORS, "paper": (team.paper, {"name": "string", "address": "string", "why": "string", "needed_by": "array"}), "rests_on": (team.rests_on, {"paper": "string", "on": "string", "why": "string"}), "begin": (team.begin, {"paper": "string"}), "definitions": (team.definitions, {"words": "string"}), "hand_on": (team.hand_on, {"names": "array", "why": "string"}), "check": (team.check, {}), "object": (team.object_, {"name": "string", "why": "string"})} if P and team.on() else DOORS
 
 
 def serve():
@@ -913,7 +915,7 @@ def serve():
         if q == "initialize": r = {"protocolVersion": m["params"]["protocolVersion"], "capabilities": {"tools": {}}, "serverInfo": {"name": "door", "version": "0.1"}}
         elif q == "tools/list":
             r = {"tools": [{"name": n, "description": f.__doc__.strip(), "inputSchema": {"type": "object", "properties": {k: {"type": "array" if t == "list" else t, **({"items": {"type": "object" if t == "list" else "string"}} if t in ("array", "list") else {})} for k, t in a.items()},
-                 "required": [k for k in a if k not in ("start", "from_row", "to_row", "id", "first", "last") and n not in ("run", "finish", "fetch") and (n, k) not in (("sample", "form"), ("cannot", "tried"), ("wrong", "instead"))]}} for n, (f, a) in doors().items()]}
+                 "required": [k for k in a if k not in ("start", "from_row", "to_row", "id", "first", "last") and n not in ("run", "finish", "fetch") and (n, k) not in (("sample", "form"), ("cannot", "tried"), ("wrong", "instead"), ("paper", "needed_by"), ("definitions", "words"), ("hand_on", "why"))]}} for n, (f, a) in doors().items()]}
         elif q == "tools/call":
             n, a = m["params"]["name"], m["params"].get("arguments") or {}
             CALL, WHO, no = call_of(n, a), LEAD, None

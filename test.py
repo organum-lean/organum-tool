@@ -1000,6 +1000,11 @@ theorem answer : WholeText tree [⟨"no immigration", "No frogs came from other 
     tried("checkerIsFresh", N, W, last=("checks", "w1", "software"))
     tried("onlyCheckersCertify", N, W, last=("certify", "Q", "w1"))
     tried("objectionsHold", ("checks", "c1", "software"), ("objects", "Q", "c1"), ("checks", "c2", "software"), last=("certify", "Q", "c2"))
+    Q, V = ("paper", "Q", "AI", "q.org"), ("begins", "q1", "software", "Q")
+    tried("bottomUp", N, Q, ("rests on", "Q", "AI", "A"), V, last=("method", "Q1", "q1"))
+    tried("bottomUp", N, Q, V, W, ("method", "Q1", "q1"), ("rests on", "Q", "AI", "A"), ("hands on", "A", "w1"), ("list", "1"), last=("listed", "Q1", "AI", "1"))
+    tried("bottomUp", N, Q, V, ("list", "1"), ("rests on", "Q", "AI", "A"), last=("joins", "Q", "software", "A"))
+    tried("looksFirst", N, W, last=("draft", "Ask", "w1"))
     tried("allFixedFirst", ("certified", "OneWorkerEach", "person", "rules"), N, W, ("left", closed.ALL, "person"), ("method", "Q", "w1"), ("method", "Q2", "w1"), ("list", "1"), ("listed", "Q", "AI", "1"), ("listed", "Q2", "AI", "1"), ("checks", "c1", "software"), ("certify", "Q", "c1"), ("certified", "Q", "AI"), O, last=("values", "t"))
     (P / "Gate/Team.lean").unlink(); closed.at(P)
     entry = closed.entry
