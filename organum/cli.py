@@ -28,7 +28,7 @@ https://github.com/organum-lean/organum-tool/blob/main/GUIDE.md
 
 Everything stays on your machine until you type `organum publish`.
 """
-import argparse, contextlib, datetime, difflib, io, json, re, shlex, subprocess, sys, tempfile
+import argparse, contextlib, datetime, difflib, io, json, os, re, shlex, subprocess, sys, tempfile
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
@@ -53,12 +53,28 @@ def new(a):
     root = Path(a.name)
     if not re.fullmatch(r"[A-Z][A-Za-z0-9]*", a.name): raise Problem("the name must be one capitalised word, such as Ponds")
     if root.exists(): raise Problem(f"{a.name} exists already")
+    try: root.mkdir(); root.rmdir()      # before a key is made for somebody new
+    except OSError as e: raise Problem(f"a project can't be made in this folder, {Path.cwd()}: {reason(e)}. Go to a folder of your own first, such as with `cd ~`, and try again")
     who, called = person(a)
     for f, text in template(a.name, who, called).items(): write(root / f, text)
     p = Project(root)
     rec.refresh(p)
     enter(p, Log(p))
     print(f"Started {a.name}. It holds a small example that already checks:\n  cd {a.name}\n  organum check")
+
+
+def reason(e):
+    """What the computer said about a file, without the number it has for that."""
+    return (e.strerror or type(e).__name__).lower()
+
+
+def no_utf8(folder):
+    """A Lean file or a setting of the project that isn't saved as UTF-8, as far as one can be found."""
+    for f in sorted([*folder.glob("*.toml"), *folder.glob("[!.]*.lean"), *folder.glob("[!.]*/**/*.lean")]):
+        try: f.read_text(encoding="utf-8")
+        except UnicodeDecodeError: return f.relative_to(folder).as_posix()
+        except OSError: pass
+    return "a file it needs"
 
 
 def person(a):
@@ -1029,3 +1045,7 @@ def main():
         a = ap.parse_args()
         sys.exit(a.run(a) or 0)
     except Problem as e: print(f"✗ {e}", file=sys.stderr); sys.exit(1)
+    except BrokenPipeError:      # whoever read what it prints, such as `head`, has enough
+        os.dup2(os.open(os.devnull, os.O_WRONLY), sys.stdout.fileno()); sys.exit(1)
+    except OSError as e: print(f"✗ stopped at {e.filename or 'a file'}: {reason(e)}", file=sys.stderr); sys.exit(1)
+    except UnicodeDecodeError: print(f"✗ {no_utf8(Path.cwd())} is not saved as UTF-8. Save it as that in your editor, and try again", file=sys.stderr); sys.exit(1)
