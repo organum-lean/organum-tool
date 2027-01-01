@@ -100,3 +100,8 @@ your own log before you publish.
 
 The log is yours. It stays on your machine and out of Git. `organum publish` publishes your files and nothing from
 the log. If you marked a record as wrong, readers are told.
+
+## Working on the code
+
+The Python files have one layout, which GitHub checks: `pipx run ruff==0.17.8 format .` makes it, and `pipx run ruff==0.17.8 check .` finds common mistakes.
+`python test.py` tries the commands on small projects, `python large.py` on large made-up ones, and `python cases/run.py python -m organum.case` the cases that every program following the rules must answer.

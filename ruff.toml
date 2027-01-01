@@ -1,0 +1,13 @@
+# The layout and the common mistakes that `ruff` checks in CI: ruff format . && ruff check .
+# Texts that people and AIs read stay on one line, so there is no rule about long lines.
+line-length = 100
+target-version = "py311"
+
+[lint]
+select = ["E4", "E7", "E9", "F", "I"]
+ignore = ["E731", "E741"]
+
+[lint.per-file-ignores]
+# these set the path, or the environment, before they import the tool
+"cases/make.py" = ["E402"]
+"test.py" = ["E402"]

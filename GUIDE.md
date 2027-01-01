@@ -676,6 +676,7 @@ Name the Lean definition a Python function should compute:
 ```python
 from organum import follows
 
+
 @follows("mean", data="frogs")
 def mean(xs):
     return sum(xs) / len(xs) if xs else 0.0
@@ -1099,6 +1100,7 @@ data = "frogs"
 
 ```python
 import csv, sys, openpyxl
+
 sheet = openpyxl.load_workbook(sys.argv[1], data_only=True).active
 csv.writer(sys.stdout).writerows(sheet.iter_rows(values_only=True))
 ```
@@ -1120,6 +1122,7 @@ of a file with the last finished check: its claims, the records each rests on, a
 
 ```python
 import json, os
+
 last = json.load(open(os.environ["ORGANUM_CHECK"], encoding="utf-8"))
 used = {r for c in last["claims"] for r in c["records"]}
 print("Records no claim rests on:", [r["name"] for r in last["records"] if r["name"] not in used])

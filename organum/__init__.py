@@ -1,6 +1,6 @@
 """organum: work on Organum entries locally. `follows` links a Python function to its Lean definition."""
 
-LINKED = []   # filled by `follows`, read by `organum check`
+LINKED = []  # filled by `follows`, read by `organum check`
 
 
 def follows(lean, *, data=(), when=None, tol=1e-9, cases=200, exact=False):
@@ -19,6 +19,17 @@ def follows(lean, *, data=(), when=None, tol=1e-9, cases=200, exact=False):
         data = [data]
 
     def link(f):
-        LINKED.append({"lean": lean, "f": f, "data": list(data), "when": when, "tol": tol, "cases": cases, "exact": exact})
+        LINKED.append(
+            {
+                "lean": lean,
+                "f": f,
+                "data": list(data),
+                "when": when,
+                "tol": tol,
+                "cases": cases,
+                "exact": exact,
+            }
+        )
         return f
+
     return link
