@@ -1,0 +1,19 @@
+# Settings of this Organum project.
+name = "Workplace"
+submitter = "124fb8a3dc6c9bbb339499585a4dd225"      # your tag in Organum: the fingerprint of your key, not your name, since names can change. Every record carries it
+called = "Example"      # only for people to read
+software = []      # Python files whose functions follow Lean definitions
+
+# One entry per data file. `from` is program, instrument, person, paper or other.
+
+[[records]]
+name = "promises"
+about = "What a tool promises for one way by which an AI does something, one row per promise"
+from = "person"
+detail = "put together by Claude from its tries with Claude Code 2.1.358 and from the documentation of Claude Code and OpenRouter"
+file = "data/promises.csv"
+unseen = true
+id = "none"
+checked = ["16 rows with 5 cells each", "no column mixes numbers and text", "15 empty cells, entered as unknown"]
+unchecked = ["identifiers, since nobody named a column that identifies a row", "the values against their source"]
+checkup = "1-76c46b5211823a99"
