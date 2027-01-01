@@ -264,6 +264,6 @@ def stopped(event):
             c = (json.loads(l).get("message") or {})
             if c.get("role") == "user": first = c["content"] if isinstance(c["content"], str) else "\n".join(b.get("text", "") for b in c["content"]); break
     except (OSError, KeyError, ValueError, TypeError): first = "couldn't be read"
-    f = closed.P / "trace" / "workers" / f"{re.sub(r'\W', '', event['agent_id'])}.json"
+    f = closed.P / "trace" / "workers" / (re.sub(r"\W", "", event["agent_id"]) + ".json")
     f.parent.mkdir(parents=True, exist_ok=True)
     f.write_text(json.dumps({"worker": event["agent_id"], "paper": paper_of(event["agent_id"]) or "none, a checker", "told": first, "reported": event.get("last_assistant_message", "")}, indent=1, ensure_ascii=False) + "\n", encoding="utf-8", newline="\n")

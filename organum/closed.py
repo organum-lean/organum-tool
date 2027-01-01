@@ -320,7 +320,8 @@ def entered(name, said, source):
     kinds = re.findall(r"(?m)^  (\w+)\s*: (\w+(?: \w+)?)$", lean)
     command = re.search(r'route := "run: (.*?); ', lean)[1]
     files = re.findall(r"(?:prog|data)/\S+ sha256:[0-9a-f]{64}", re.search(r'route := "run: .*?; (.*?); gave', lean)[1])
-    return f"entered as `{name}`: {shape((P / "data" / f"{name}.csv").read_bytes())}. Types: {', '.join(' '.join(k) for k in kinds)}. Import {NAME}.Data.{name[0].upper() + name[1:]}\n" \
+    rows = shape((P / "data" / f"{name}.csv").read_bytes())
+    return f"entered as `{name}`: {rows}. Types: {', '.join(' '.join(k) for k in kinds)}. Import {NAME}.Data.{name[0].upper() + name[1:]}\n" \
         f"Its plan, for the challenge: ⟨{json.dumps(command)}, {json.dumps(files)}⟩"
 
 
@@ -871,7 +872,8 @@ def finish(challenge=""):
     if challenge == team.CHALLENGE:
         began, there = [s for s in steps()[:upto] if s["door"] == "begins"], list(dict.fromkeys(s["asked"] for s in steps()[:upto] if s["door"] == "in tree"))
         if not there: return "no tree was accepted yet, and this is about the papers in it. Hand in the tree first"
-        work += f" [{', '.join(f'({q(p)}, [{', '.join(q(s['asked']) for s in began if s['about'] == p)}])' for p in dict.fromkeys(s['about'] for s in began))}] [{', '.join(map(q, there))}]"
+        workers = {p: ", ".join(q(s["asked"]) for s in began if s["about"] == p) for p in dict.fromkeys(s["about"] for s in began)}
+        work += f" [{', '.join(f'({q(p)}, [{w}])' for p, w in workers.items())}] [{', '.join(map(q, there))}]"
     text = f"""import {NAME}.Data.{name[0].upper() + name[1:]}
 import {home_of(challenge)}
 
