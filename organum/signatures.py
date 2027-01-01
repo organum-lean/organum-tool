@@ -15,9 +15,9 @@ STAY = ("wrong", "certified", "fails")      # nobody can take these back
 FIELDS = {"standard", "about", "says", "with", "rows", "why", "ai", "called", "tag", "keys", "when"}
 
 
-def sign(key, called, about, says, with_="", rows="", why="", ai=""):
-    """A statement about these fingerprints, signed. `key` is the person's own, as keys.own gives it. `ai` names the AI that says it, if none of a person's words are meant."""
-    text = json.dumps({"standard": STANDARD, "about": sorted(about), "says": says, "with": with_, "rows": rows, "why": why, "ai": ai, "called": called, "tag": key["tag"], "keys": key["keys"], "when": keys.now()},
+def sign(key, called, about, says, with_="", rows="", why="", ai="", when=None):
+    """A statement about these fingerprints, signed, now if no time is given. `key` is the person's own, as keys.own gives it. `ai` names the AI that says it, if none of a person's words are meant."""
+    text = json.dumps({"standard": STANDARD, "about": sorted(about), "says": says, "with": with_, "rows": rows, "why": why, "ai": ai, "called": called, "tag": key["tag"], "keys": key["keys"], "when": keys.now() if when is None else when},
                       ensure_ascii=False, separators=(",", ":"), sort_keys=True)
     return {"statement": text, "signature": keys.sign(key["private"], text.encode(), keys.STATEMENT)}
 

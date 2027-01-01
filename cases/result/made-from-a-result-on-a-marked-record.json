@@ -1,0 +1,24 @@
+{
+ "about": "a mark reaches a record through a result that it was made from",
+ "kind": "result",
+ "given": {
+  "library": "import Organum.Core\n\nnamespace Organum.Ponds\n\n/-- frogs heard on three evenings. -/\ndef counts : Record (List Nat) :=\n  { value := [3, 5, 8], intake := { source := \"none\", entered := \"2026-12-29\", route := \"manual\", submitter := \"11111111111111111111111111111111\" } }\n\n/-- frogs heard at another pond. -/\ndef other : Record (List Nat) :=\n  { value := [2, 9], intake := { source := \"none\", entered := \"2026-12-29\", route := \"manual\", submitter := \"11111111111111111111111111111111\" } }\n\n/-- frogs that a program made up. -/\ndef simulated : Record (List Nat) :=\n  { value := [4, 6], intake := { source := \"none\", entered := \"2026-12-29\", route := \"run: python frogs.py\", submitter := \"11111111111111111111111111111111\" } }\n\n/-- find a number above five. -/\ndef More (n : Nat) : Prop := 5 < n\n\n/-- find a number of frogs that was heard on one of the evenings. -/\ndef Heard (n : Nat) : Prop := n ∈ counts.value\n\n/-- find a number of frogs that the program made up. -/\ndef MadeUp (n : Nat) : Prop := n ∈ simulated.value\n\n/-- nine were heard at the other pond. -/\ntheorem nine : 9 ∈ other.value := by decide\n\n/-- what somebody wrote down from that result. -/\ndef noted : Record (List Nat) :=\n  let _madeFrom := @nine\n  { value := [9], intake := { source := \"none\", entered := \"2026-12-29\", route := \"manual\", submitter := \"11111111111111111111111111111111\" } }\n\n/-- it has a nine. -/\ntheorem noted_nine : 9 ∈ noted.value := by decide\n\nend Organum.Ponds\n",
+  "name": "Organum.Ponds.noted_nine",
+  "certified": [],
+  "said": [
+   {
+    "why": "it was looked at again",
+    "day": "2026-12-30",
+    "who": "11111111111111111111111111111111",
+    "says": "wrong",
+    "about": [
+     "record",
+     "Organum.Ponds.other"
+    ]
+   }
+  ]
+ },
+ "expect": {
+  "verdict": "not proved from its records"
+ }
+}
