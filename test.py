@@ -1015,7 +1015,7 @@ theorem answer : WholeText tree [⟨"no immigration", "No frogs came from other 
     for i in range(20): closed.note("read", str(i), b"")
     expect("several programs write one log", (sum(o.wait() for o in other), f"{len(closed.steps())} {closed.broken()}"), 0, "None"); closed.at(P)
     text = closed.T.read_text(encoding="utf-8")
-    for kind, files, names in (("one AI", ("Workflow", "Gate", "AloneGate"), ("kept", "rules_kept", "yes_iff_added", "no_values_without_rules")), ("a team", ("Workflow", "Team", "Gate", "TeamGate"), ("team_kept",))):
+    for kind, files, names in (("one AI", ("Workflow", "Gate", "AloneGate"), ("kept", "rules_kept", "yes_iff_added", "no_values_without_rules", "Held.logAfter_eq", "Held.answerTo_eq")), ("a team", ("Workflow", "Team", "Gate", "TeamGate"), ("team_kept", "teamRules_narrow"))):
         lean = re.sub(r"(?m)^import .*\n", "", "\n".join((Path(gate.__file__).parent / f"{f}.lean").read_text(encoding="utf-8") for f in files)).replace("PROJECT", "Gate")
         (P / "Axioms.lean").write_text(lean + "".join(f"\n#print axioms Organum.Gate.{t}" for t in names), encoding="utf-8")
         out = subprocess.run(["lean", "Axioms.lean"], cwd=P, capture_output=True, text=True, encoding="utf-8")

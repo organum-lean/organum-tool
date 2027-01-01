@@ -33,7 +33,7 @@ inductive Request where
   | ask (s : Step)
   | add (s : Step)
 
-/-- what the gate does with one request: the log afterwards, and the rule that forbids the step. The program below runs this function. -/
+/-- what the gate does with one request: the log afterwards, and the rule that forbids the step. -/
 def answerTo (more : List (String × Rule)) (log : List Step) : Request → List Step × Option String
   | .ask s => (log, forbids more log s)
   | .add s => match forbids more log s with
@@ -145,6 +145,169 @@ theorem no_values_without_rules (more : List (String × Rule)) (requests : List 
   obtain ⟨c, hc, r⟩ := this.1.1
   exact ⟨c, List.mem_of_mem_take hc, r⟩
 
+/-! ### Without reading the whole log for each step
+
+A rule asks only about a few kinds of earlier steps. The program keeps those ready, so that a long log is as quick as a short one. The proofs say that this comes to the same. A new rule that asks about other kinds needs them in `askedAbout`; without them its proof fails, and the gate doesn't start. -/
+
+/-- the kinds of earlier steps that the rules ask about when a step of this kind is requested. -/
+def askedAbout (did : String) : List String := "begins" :: "checks" :: match did with
+  | "values" => ["certified", "opens", "list", "listed"]
+  | "certified" => ["certified", "values", "left", "certify"]
+  | "listed" | "method" => ["method", "rests on", "hands on"]
+  | "answer" | "hangs" => ["method"]
+  | "joins" => ["list", "rests on"]
+  | "draft" => ["looks", "hands on"]
+  | "real run" => ["tested"]
+  | "program" => ["finished"]
+  | "used" => ["sample"]
+  | "sample" => ["used"]
+  | "begins" => ["paper"]
+  | "certify" => ["objects", "draft"]
+  | _ => []
+
+/-- the steps of these kinds, in their order. -/
+def ofKinds (kinds : List String) (log : List Step) : List Step := log.filter fun e => kinds.contains e.did
+
+/-- the rule asks about no other kinds than `askedAbout` says. -/
+def Narrow (rule : Rule) : Prop := ∀ log s, rule (ofKinds (askedAbout s.did) log) s = rule log s
+
+/-- the log, and beside it the steps of those kinds that are asked about. -/
+structure Held where
+  log   : Array Step
+  ready : List (List String × Array Step)
+  true_ : ∀ r ∈ ready, r.2.toList = ofKinds r.1 log.toList
+
+def Held.nothing : Held where
+  log := #[]
+  ready := ["values", "certified", "method", "answer", "joins", "draft", "real run", "program", "used", "sample", "begins", "certify", ""].map fun did => (askedAbout did, #[])
+  true_ := by intro r hr; obtain ⟨_, _, rfl⟩ := List.mem_map.1 hr; rfl
+
+def Held.push (h : Held) (s : Step) : Held where
+  log := h.log.push s
+  ready := h.ready.map fun (kinds, steps) => (kinds, if kinds.contains s.did then steps.push s else steps)
+  true_ := by
+    intro r hr
+    obtain ⟨⟨kinds, steps⟩, hq, rfl⟩ := List.mem_map.1 hr
+    have := h.true_ _ hq
+    simp only [ofKinds] at this
+    by_cases k : s.did ∈ kinds <;> simp [ofKinds, List.filter_append, k, this]
+
+def Held.ofKinds (h : Held) (kinds : List String) : List Step := match h.ready.find? (·.1 == kinds) with
+  | some r => r.2.toList
+  | none => Organum.PROJECT.ofKinds kinds h.log.toList
+
+theorem Held.ofKinds_eq (h : Held) (kinds : List String) : h.ofKinds kinds = Organum.PROJECT.ofKinds kinds h.log.toList := by
+  simp only [Held.ofKinds]; split
+  · rename_i r e
+    have k : r.1 = kinds := by simpa using List.find?_some e
+    rw [h.true_ r (List.mem_of_find?_eq_some e), k]
+  · rfl
+
+/-- `forbids`, from what is kept ready. -/
+def Held.forbids (more : List (String × Rule)) (h : Held) (s : Step) : Option String :=
+  if s.n == h.log.size + 1 && s.before == ((h.log.back?.map (·.mark)).getD "start") then
+    let log := h.ofKinds (askedAbout s.did)
+    ((gateRules.tail ++ more).find? fun r => !r.2 log s).map (·.1)
+  else some "nothingMissing"
+
+/-- `answerTo`, from what is kept ready. The program below runs this function. -/
+def Held.answerTo (more : List (String × Rule)) (h : Held) : Request → Held × Option String
+  | .ask s => (h, h.forbids more s)
+  | .add s => match h.forbids more s with
+    | none => (h.push s, none)
+    | some r => (h, some r)
+
+theorem ask_any {kinds : List String} {log : List Step} {p : Step → Bool} (h : ∀ e, p e = true → e.did ∈ kinds) : (ofKinds kinds log).any p = log.any p := by
+  rw [ofKinds, List.any_filter]; congr 1; funext e
+  cases k : p e <;> simp; exact h e k
+
+theorem ask_all {kinds : List String} {log : List Step} {p : Step → Bool} (h : ∀ e, p e = false → e.did ∈ kinds) : (ofKinds kinds log).all p = log.all p := by
+  rw [ofKinds, List.all_filter]; congr 1; funext e
+  cases k : p e <;> simp; exact h e k
+
+theorem ask_find {kinds : List String} {log : List Step} {p : Step → Bool} (h : ∀ e, p e = true → e.did ∈ kinds) : (ofKinds kinds log).find? p = log.find? p := by
+  rw [ofKinds, List.find?_filter]; congr 1; funext e
+  cases k : p e <;> simp; exact h e k
+
+theorem ask_filter {kinds : List String} {log : List Step} {p : Step → Bool} (h : ∀ e, p e = true → e.did ∈ kinds) : (ofKinds kinds log).filter p = log.filter p := by
+  rw [ofKinds, List.filter_filter]; congr 1; funext e
+  cases k : p e <;> simp; exact h e k
+
+theorem gateRules_narrow : ∀ r ∈ gateRules.tail, Narrow r.2 := by
+  simp only [gateRules, List.tail_cons, List.forall_mem_cons, List.not_mem_nil, false_implies, implies_true, and_true]
+  refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩ <;> intro log s
+  · by_cases d : s.did = "values"
+    · simp only [valuesAfterCertifying, d]
+      rw [ask_any (by simp +contextual [askedAbout])]; congr 2; funext e; rw [ask_any (by simp +contextual [askedAbout])]
+    · simp [valuesAfterCertifying, bne_iff_ne.2 d]
+  · by_cases v : s.did = "values"
+    · simp only [someRulesFirst, v]
+      rw [ask_any (p := isRules) (by simp +contextual [askedAbout, isRules])]; simp [isRules, v]
+    · by_cases d : s.did = "certified"
+      · simp only [someRulesFirst, d]
+        rw [ask_any (p := fun e => e.did == "values") (by simp +contextual [askedAbout]), ask_all (by simp +contextual [askedAbout])]; simp
+      · simp [someRulesFirst, isRules, bne_iff_ne.2 v, bne_iff_ne.2 d, beq_eq_false_iff_ne.2 d]
+  · by_cases d : s.did = "certified"
+    · simp only [onlyIfLeft, d]; rw [ask_any (by simp +contextual [askedAbout])]
+    · simp [onlyIfLeft, bne_iff_ne.2 d]
+  · by_cases d : s.did = "values"
+    · simp only [allFixedFirst, d]
+      rw [ask_filter (by simp +contextual [askedAbout])]; congr 1; split
+      · rfl
+      · rw [ask_all (by simp +contextual [askedAbout])]; congr 1; funext e; rw [ask_any (by simp +contextual [askedAbout])]
+    · simp [allFixedFirst, bne_iff_ne.2 d]
+  · by_cases d : s.did = "listed"
+    · simp only [methodFirst, d]; rw [ask_any (by simp +contextual [askedAbout])]
+    · simp [methodFirst, bne_iff_ne.2 d]
+  · by_cases d : s.did = "real run"
+    · simp only [testedBeforeReal, d]; rw [ask_any (by simp +contextual [askedAbout])]
+    · simp [testedBeforeReal, bne_iff_ne.2 d]
+  · by_cases d : s.did = "program"
+    · simp only [sameAfterReal, d]; rw [ask_any (by simp +contextual [askedAbout])]
+    · simp [sameAfterReal, bne_iff_ne.2 d]
+  · by_cases u : s.did = "used"
+    · simp only [samplesStayOut, u]; rw [ask_any (by simp +contextual [askedAbout])]; simp
+    · by_cases d : s.did = "sample"
+      · simp only [samplesStayOut, d]; rw [ask_any (p := fun e => e.did == "used" && _) (by simp +contextual [askedAbout])]; simp
+      · simp [samplesStayOut, bne_iff_ne.2 u, bne_iff_ne.2 d]
+
+theorem Held.forbids_eq (more : List (String × Rule)) (narrow : ∀ r ∈ more, Narrow r.2) (h : Held) (s : Step) :
+    h.forbids more s = Organum.PROJECT.forbids more h.log.toList s := by
+  have all : ∀ r ∈ gateRules.tail ++ more, Narrow r.2 := by
+    intro r hr
+    rcases List.mem_append.1 hr with m | m
+    · exact gateRules_narrow r m
+    · exact narrow r m
+  have same : (gateRules.tail ++ more).find? (fun r => !r.2 (h.ofKinds (askedAbout s.did)) s) = (gateRules.tail ++ more).find? fun r => !r.2 h.log.toList s := by
+    rw [h.ofKinds_eq]
+    generalize gateRules.tail ++ more = rules at all
+    induction rules with
+    | nil => rfl
+    | cons r rest ih =>
+      simp only [List.find?_cons, all r List.mem_cons_self h.log.toList s, ih fun q hq => all q (List.mem_cons_of_mem _ hq)]
+  have first : (s.n == h.log.size + 1 && s.before == ((h.log.back?.map (·.mark)).getD "start")) = nothingMissing h.log.toList s := by
+    simp [nothingMissing]
+  have whole : Organum.PROJECT.forbids more h.log.toList s = ((("nothingMissing", nothingMissing) :: (gateRules.tail ++ more)).find? fun r => !r.2 h.log.toList s).map (·.1) := rfl
+  simp only [Held.forbids, same, first, whole, List.find?_cons]
+  cases nothingMissing h.log.toList s <;> rfl
+
+/-- The program gives the answers that `answerTo` gives, and holds the same log. So all that is proved above holds for it. -/
+theorem Held.answerTo_eq (more : List (String × Rule)) (narrow : ∀ r ∈ more, Narrow r.2) (h : Held) (q : Request) :
+    ((h.answerTo more q).1.log.toList, (h.answerTo more q).2) = Organum.PROJECT.answerTo more h.log.toList q := by
+  cases q with
+  | ask s => simp [Held.answerTo, Organum.PROJECT.answerTo, h.forbids_eq more narrow]
+  | add s =>
+    simp only [Held.answerTo, Organum.PROJECT.answerTo, h.forbids_eq more narrow]
+    cases Organum.PROJECT.forbids more h.log.toList s <;> simp [Held.push]
+
+/-- After any requests, the log that the program holds is `logAfter`. -/
+theorem Held.logAfter_eq (more : List (String × Rule)) (narrow : ∀ r ∈ more, Narrow r.2) (requests : List Request) :
+    (requests.foldl (fun h q => (h.answerTo more q).1) Held.nothing).log.toList = logAfter more requests := by
+  suffices ∀ h : Held, (requests.foldl (fun h q => (h.answerTo more q).1) h).log.toList = requests.foldl (fun log q => (Organum.PROJECT.answerTo more log q).1) h.log.toList from this _
+  induction requests with
+  | nil => exact fun _ => rfl
+  | cons q _ ih => intro h; rw [List.foldl_cons, List.foldl_cons, ih, ← h.answerTo_eq more narrow q]
+
 /-! ### The program -/
 
 def readRequest (line : String) : Option Request := do
@@ -155,16 +318,16 @@ def readRequest (line : String) : Option Request := do
   | "add" => some (.add s)
   | _ => none
 
-/-- reads a request, answers it, and goes on with the log that `answerTo` gave. -/
-partial def serve (more : List (String × Rule)) (log : List Step) : IO Unit := do
+/-- reads a request, answers it, and goes on with the log that it then holds. Further rules come with a proof that they ask about nothing that isn't kept ready. -/
+partial def serve (more : List (String × Rule)) (narrow : ∀ r ∈ more, Narrow r.2) (held : Held := .nothing) : IO Unit := do
   let line ← (← IO.getStdin).getLine
   if line.isEmpty then return
-  let (log, no) := match readRequest (line.dropEndWhile (· == '\n')).toString with
-    | some r => answerTo more log r
-    | none => (log, some "unreadable")
+  let (held, no) := match readRequest (line.dropEndWhile (· == '\n')).toString with
+    | some r => held.answerTo more r
+    | none => (held, some "unreadable")
   let out ← IO.getStdout
   out.putStrLn (match no with | none => "yes" | some r => s!"no {r}")
   out.flush
-  serve more log
+  serve more narrow held
 
 end Organum.PROJECT
