@@ -513,11 +513,16 @@ end Organum.Ponds""")
                 return out
             (w / f"{chal.STEM}.lean").write_text("theorem answer : 2 + 2 = 4 := rfl\n", encoding="utf-8")
             program("lean", f"{chal.STEM}.lean", "-o", f"{chal.STEM}.olean")
-            return 0, chal.reread(program, w / "text", [name]) or "accepted"
+            return 0, chal.reread(program, w / "text", [chal.STEM], [name]) or "accepted"
     expect("a proof read again from its text", reread(lambda b: b), 0, "accepted")
     expect("and the text of another one", reread(lambda b: b.replace(b'"natVal":"4"', b'"natVal":"5"')), 0, "does not accept the proof when it checks it independently")
     expect("a proof that isn't in the text", reread(lambda b: b"\n".join(l for l in b.split(b"\n") if b'"thm"' not in l)), 0, "is missing from the proof as it was written out")
     expect("or never was", reread(lambda b: b, "another"), 0, "another is missing")
+    refusing = "from organum import challenges; challenges.reread = lambda *a: 'not from its text'; from organum.cli import main; main()"
+    def refused(*args): r = subprocess.run([sys.executable, "-c", refusing, *args], cwd=P, capture_output=True, text=True, encoding="utf-8"); return r.returncode, r.stdout + r.stderr
+    expect("the check asks it too", refused("check"), 1, "✗ not from its text", never=["holds", "claims hold"])
+    expect("and so does a verdict", refused("show", "mean_frogs", "--verdict"), 0, '"not proved from its records"', '"why_refused": "not from its text"')
+    expect("the project passes as before", tool("check", cwd=P), 0, "answered by Ponds.Answers.North.answer")
     expect("the same name twice", answer("north", north), 1, "there is an answer named North already")
     expect("a wrong answer", answer("south", f'\ntheorem answer : LivelyPond "south" := {proof}\n'), 1, "✗ refused", "answer is false (south.lean, line 2)")
     expect("a file that Lean doesn't accept", answer("typo", f'theorem answer : LivelyPond "north" := by nonsense\n'), 1, "✗ refused", "typo.lean, line 1")

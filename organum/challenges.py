@@ -3,7 +3,7 @@
 A challenge is a definition of the project that gives a Prop and has its plain words above it. `organum certify` shows
 both, and keeps in challenges/ who said that they agree. `organum answer` compiles somebody's file apart from the project,
 and Lean's kernel says whether it proves the challenge. An accepted answer becomes a file of the project."""
-import datetime, importlib.util, json, os, re, shutil, sys, tempfile
+import datetime, importlib.util, json, math, os, re, shutil, sys, tempfile
 from pathlib import Path
 
 from . import base, prints, trust, why
@@ -529,16 +529,25 @@ def judge(p, file, text, module, challenge, stem, ai=None):
     except Stopped as e: return {"ok": False, "why": f"it wasn't checked to the end: {e}. Try a proof that takes less"}, "", None
 
 
-def reread(program, text, theorems):
-    """An independent check of proofs in the compiled file: they are written out as text, with everything they rest on down to Lean's own
+def reread(program, text, modules, theorems):
+    """An independent check of proofs in these compiled modules: they are written out as text, with everything they rest on down to Lean's own
     library, and Lean's kernel checks that text from nothing. Gives why it refuses them, or nothing."""
-    with text.open("wb") as f: out = program("leanexport", STEM, "--", *theorems, into=f)
+    with text.open("wb") as f: out = program("leanexport", *modules, "--", *theorems, into=f)
     if out.returncode: return "the proof can't be written out to be checked independently:\n" + out.stderr.strip()[:400]
     proved, axioms = written_out(text)
     if left := [t for t in theorems if re.sub("[«»]", "", t) not in proved]: return f"{left[0]} is missing from the proof as it was written out"      # the check says yes to a text that lacks it
     if extra := axioms - STANDARD: return f"written out, its proof isn't from Lean's three axioms alone: it uses {', '.join(sorted(extra))}"
     out = program("leanchecker-paranoid", "--from-export", text)
     return "Lean's kernel does not accept the proof when it checks it independently, from its text:\n" + (out.stdout + out.stderr).strip()[:400] if out.returncode else None
+
+
+def rechecked(p, theorems):
+    """The same check for theorems of a project that was built: why it refuses them, or nothing. It may take as long as building did."""
+    env, modules = {**os.environ, **lean_env(p)}, p.all_modules()
+    program = lambda name, *a, into=None: watched([str(Path(env["LEAN_SYSROOT"]) / "bin" / name), *map(str, a)], p.root, env, math.inf, math.inf, into)
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as d:
+        for i in range(0, len(theorems), 200):      # a command can't be as long as one likes
+            if bad := reread(program, Path(d) / "proofs.txt", modules, theorems[i:i + 200]): return bad
 
 
 def written_out(text):
@@ -594,5 +603,5 @@ def judged(p, file, text, module, challenge, stem, ai=None):
         r = json.loads(line)
         for a in r.get("answers", []):
             if extra := set(a["axioms"]) - STANDARD: return no(f"it is not proved from Lean's three axioms alone: it uses {', '.join(sorted(extra))}", bool(seal))
-        if r["ok"] and (bad := reread(program, d / "answer.txt", [a["theorem"] for a in r["answers"]])): return no(bad, bool(seal))
+        if r["ok"] and (bad := reread(program, d / "answer.txt", [STEM], [a["theorem"] for a in r["answers"]])): return no(bad, bool(seal))
     return r, full, bool(seal)
