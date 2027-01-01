@@ -22,6 +22,8 @@ WHY = {
     "checkerIsFresh": "a checker does none of the work",
     "onlyCheckersCertify": "only a checker certifies for the AI",
     "objectionsHold": "a checker objected to it, and nothing was written anew since",
+    "bottomUp": "a question is planned only after the papers it rests on have handed on their results",
+    "looksFirst": "look at the definitions that are there, with `definitions`, before you write any",
 }
 
 
