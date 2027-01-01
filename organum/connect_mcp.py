@@ -74,11 +74,19 @@ def server(root):
         return given(f"{name}.csv", source, lambda f: organum("record", f, *rest))
 
     @s.tool()
-    def answer(challenge: str, lean: str, ai: str) -> str:
+    def answer(challenge: str, lean: str, ai: str, name: str = "") -> str:
         """Hand in an answer to a certified challenge: Lean text with `theorem answer : CHALLENGE ... := by ...`. The challenge is imported for you. Lean accepts it or
-        says what isn't proved. `ai` is your model's name, which readers see."""
-        if not word(challenge, ai): return NOT_A_WORD
-        return given("answer.lean", lean, lambda f: organum("answer", challenge, f, f"--name=By{hashlib.sha256(lean.encode()).hexdigest()[:8]}", f"--ai={ai}"))
+        says what isn't proved. `ai` is your model's name, which readers see. `name` is one word, for others to find it by. The reply says how something else builds on it.
+        Several can hand in at the same time: each waits for its turn, which can take minutes."""
+        if not word(challenge, ai) or name and not name.isidentifier(): return NOT_A_WORD
+        return given("answer.lean", lean, lambda f: organum("answer", challenge, f, f"--name={name or 'By' + hashlib.sha256(lean.encode()).hexdigest()[:8]}", f"--ai={ai}"))
+
+    @s.tool()
+    def prove(name: str, lean: str, ai: str) -> str:
+        """Hand in a result that answers no certified challenge, such as a step that others can build on: Lean text with one theorem or more, with words above each. The project's
+        records and definitions are imported for you. Mark helpers `private`. If Lean accepts it, it is kept as `name`, one word, and may be called "proved from its records", never "accepted"."""
+        if not name.isidentifier() or not word(ai): return NOT_A_WORD
+        return given("result.lean", lean, lambda f: organum("prove", f, f"--name={name}", f"--ai={ai}"))
 
     return s
 

@@ -9,6 +9,7 @@
   organum ask "WISH"         your AI turns what you want into a challenge in Lean, and says what it decided for you
   organum certify NAME       say that a challenge's Lean asks for what its words say; with --explain, your AI puts the Lean in plain words first
   organum answer NAME FILE   check an answer to a challenge, and keep it if it is right; without FILE, your AI tries
+  organum prove FILE         check any result in Lean, and keep it if it is proved from the project's records. Nobody has to certify anything for that
   organum find [WORDS]       what is known in your project, and then what others published; with --here, only your project
   organum show NAME          one statement: whether it holds, who certified what it answers, and the records it rests on. With --verdict, for programs.
                              Also: show claims, show page, show log, show me
@@ -33,7 +34,7 @@ from pathlib import Path
 
 from . import again, ai, base, keys, prints, before as bef, challenges as chal, checkup, claims as cl, drafting, entering as ent, explain as exp, me, page as pg, plugins, records as rec, sentences, share, software, trust, verdicts, why
 from .platform import Log, describe, files_hash, fingerprint, organum, shared
-from .project import OLD, Problem, Project, build, find_lean, script, short as whose, write
+from .project import OLD, Problem, Project, alone, build, find_lean, script, short as whose, write
 from . import show as showing, signatures as sig
 from .template import example, template, without_example
 
@@ -118,6 +119,11 @@ NOBODY = "organum.toml: say who you are, with `submitter`. `organum show me` say
 
 
 def record(a):
+    if sys.stdin.isatty() or a.run_: return recorded(a)      # nobody waits for a person, or for a program that runs for hours
+    with alone(Project().root): return recorded(a)
+
+
+def recorded(a):
     p = Project()
     if a.compared: return compare(p, a)
     if a.again:
@@ -385,6 +391,10 @@ def compare(p, a):
 
 
 def check(a):
+    with alone(Project().root): return checked(a)
+
+
+def checked(a):
     p = Project()
     p.last_check.unlink(missing_ok=True)
     _, heard = share.look(p)
@@ -450,7 +460,7 @@ def check(a):
         for c in claims: print(f"  {c['name'].removeprefix('Organum.')}: {', '.join(whose(r) + A_RUN * (r in runs) for r in c['records']) or 'no record'}")
         if any(r in runs for c in claims for r in c["records"]): print("  What rests on a program's run is true of what that program gave. Lean didn't check what the program did")
     loose_figures = cl.typed(told, claims, stated)
-    if held := sorted({n for c in claims if c["name"] not in loose_figures for n in told.get(c["name"], {}).get("holding", []) if not n.startswith(f"Organum.{p.name}.Answers.")}):
+    if held := sorted({n for c in claims if c["name"] not in loose_figures for n in told.get(c["name"], {}).get("holding", []) if not n.startswith((f"Organum.{p.name}.Answers.", f"Organum.{p.name}.Proved."))}):
         print(f"\n! Figures or text are typed into {again.names([n.removeprefix(f'Organum.{p.name}.') for n in held], 6)}, and no record says where they come from.\n"
               "  A limit that you chose is fine there. What was measured or read somewhere belongs in a record.")
     if loose_figures:
@@ -586,7 +596,8 @@ def show_statement(a):
     p = Project()
     if a.verdict:
         if not a.names: raise Problem("say of what: organum show NAME --verdict")
-        print(json.dumps(given if len(given := verdicts.of(p, a.names)) > 1 else given[0], ensure_ascii=False, indent=1)); return
+        with alone(p.root): given = verdicts.of(p, a.names)
+        print(json.dumps(given if len(given) > 1 else given[0], ensure_ascii=False, indent=1)); return
     if a.text: print(json.dumps(showing.linked(p, sys.stdin.read()), ensure_ascii=False)); return
     if not a.names: raise Problem("say which: organum show NAME. Also: show claims, show page, show log, show me")
     views = showing.views(p, a.names)
@@ -774,6 +785,9 @@ def get(p, missing):
     return not subprocess.run([sys.executable, "-c", "from organum.cli import main; main()", "record", *more], cwd=p.root).returncode
 
 
+UNSEALED = "! compiled without a sealed-off space, which this computer doesn't offer. That matters only for a file from someone you don't trust."
+
+
 def answer(a):
     p = Project()
     if a.ai is not None and not a.ai.strip(): raise Problem("name the AI: --ai NAME")
@@ -781,18 +795,64 @@ def answer(a):
     return submit(p, a, Path(a.file).resolve())
 
 
-def submit(p, a, file):
+def submit(p, a, file, judge=None):
+    """Keep this file in the project if it answers the challenge, or, for `prove`, if Lean accepts it. One at a time: while this one is tried, others wait."""
     if not file.is_file(): raise Problem(f"no file {a.file}")
     if file in p.modules().values(): raise Problem(f"{a.file} is already part of the project, so `organum check` checks it. Give a file from outside its Lean folders")
+    what = "result" if judge else "answer"
     stem = rec.capital(re.sub(r"\W+", "_", a.name or file.stem).strip("_"))
-    if not re.fullmatch(r"[A-Z]\w*", stem): raise Problem("name the answer with one word that starts with a letter: --name NAME")
-    place = p.root / p.lean[0] / "Answers" / f"{stem}.lean"
-    if bad := rec.stale(p): raise Problem("\n".join(bad) + "\nrun `organum record`")
-    with again.aside(p, a.challenge) as fallen:
-        if place.exists(): raise Problem(f"there is an answer named {stem} already. Give this one another name: --name NAME")
-        fallen["replaced"] = not put(p, a, file, stem, place)
-        if not fallen["replaced"]: return 1
-        for old, now in fallen["moved"]: print(f"  the earlier answer {old} no longer holds, so it moved to {now}")
+    if not re.fullmatch(r"[A-Z]\w*", stem): raise Problem(f"name the {what} with one word that starts with a letter: --name NAME")
+    place = p.root / p.lean[0] / ("Proved" if judge else "Answers") / f"{stem}.lean"
+    with alone(p.root):
+        p = Project(p.root)      # as it is now, after what others did meanwhile
+        if bad := rec.stale(p): raise Problem("\n".join(bad) + "\nrun `organum record`")
+        with again.aside(p, None if judge else a.challenge) as fallen:
+            if place.exists(): raise Problem(f"there is {'a' if judge else 'an'} {what} named {stem} already. Give this one another name: --name NAME")
+            if place in fallen["back"]: raise Problem(f"{stem} is the name of something that no longer holds since a correction. Give this one another name: --name NAME")
+            fallen["replaced"] = not (judge or put)(p, a, file, stem, place)
+            if not fallen["replaced"]: return 1
+            for old, now in fallen["moved"]: print(f"  the earlier answer {old} no longer holds, so it moved to {now}")
+
+
+def prove(a):
+    p = Project()
+    if a.ai is not None and not a.ai.strip(): raise Problem("name the AI: --ai NAME")
+    return submit(p, a, Path(a.file).resolve(), judge=put_proved)
+
+
+def read_text(a, file):
+    try: return file.read_text(encoding="utf-8-sig")
+    except UnicodeDecodeError: raise Problem(f"{a.file} is not saved as UTF-8")
+
+
+def to_build_on(p, place, theorems):
+    """How something else uses what was kept."""
+    module = ".".join(place.relative_to(p.root).with_suffix("").parts)
+    return f"  to build on it: `import {module}`, then " + ", ".join(f"`{n.removeprefix('Organum.').removeprefix(p.name + '.')}`" for n in theorems)
+
+
+def put_proved(p, a, file, stem, place):
+    """Judge a file that answers no challenge, and keep it if every theorem in it is proved from records that stand. True if it was refused."""
+    r, whole, seal = chal.judge(p, file, read_text(a, file), "Organum.Core", None, stem, a.ai)
+    if seal is False: print(UNSEALED)
+    if not r["ok"]: print(f"✗ refused: {r['why']}"); return True
+    write(place, chal.described(whole, r["answers"], None))
+    try:
+        build(p.root)
+        by_name, _ = record_ids(p, index := p.index(organum() / "scripts" / "Entries.lean"))
+        said, behind = chal.weighed(p, [(x["theorem"], None) for x in r["answers"]], {}, marked(p, by_name))
+    except Problem: place.unlink(); raise
+    if no := {x["why"] for x in said.values() if x["verdict"] == "refused"}:
+        place.unlink(); print(f"✗ refused: {'; '.join(sorted(no))}"); return True
+    runs = trust.runs(p, index)
+    for x in r["answers"]:
+        print(f"✓ proved from its records: {chal.said(p, chal.digits(x['says']), 3000)}\n  rests on: {', '.join(whose(n) + A_RUN * (n in runs) + chal.LOOSE * loose for n, loose in sorted(behind[x['theorem']].items())) or 'no record'}")
+        if x["defined"]: print(f"  its statement uses what the file itself defines: {', '.join(n.rsplit('.', 1)[-1] for n in x['defined'])}")
+    if typed := chal.typed_in([x["says"] for x in r["answers"]]): print(f"  ! Typed into it, so no record says where it comes from: {chal.some(typed)}")
+    print("  That is not \"accepted\": nobody certified that its Lean says what somebody meant")
+    if a.ai: print(f"  made with an AI: {a.ai}")
+    elif not sys.stdin.isatty(): print("  if an AI helped to make it, say so with --ai NAME, so that readers know")
+    print(f"  kept as {place.relative_to(p.root).as_posix()}\n{to_build_on(p, place, [x['theorem'] for x in r['answers']])}")
 
 
 def marked(p, by_name):
@@ -819,8 +879,7 @@ def put(p, a, file, stem, place):
         first, kept[full] = kept[full][0], [c for c in kept[full] if chal.same(c, ch)]
         if not kept[full]: raise Problem(f"{short} changed since it was {chal.certifier(first)}. Certify it again first")
     if all(c.get("wrong") for c in kept[full]): raise Problem(f"whoever certified {short} marked that as wrong: {kept[full][0]['wrong']['reason']}. An answer would mean nothing until it is certified again")
-    try: text = file.read_text(encoding="utf-8-sig")
-    except UnicodeDecodeError: raise Problem(f"{a.file} is not saved as UTF-8")
+    text = read_text(a, file)
     r, whole, seal = chal.judge(p, file, text, entry["module"], full, stem, a.ai)
     gone = {*Log(p).ask()["retracted"], *rec.notes(p, "retractions")}
     if r["ok"] and (old := sorted({n.rsplit(".", 1)[-1] for x in r["answers"] for n in x["records"] if by_name.get(n) in gone})):
@@ -831,7 +890,7 @@ def put(p, a, file, stem, place):
         theirs = share.looked(p, {n for x in r["answers"] for n in x["records"]})
     if r["ok"] and (old := share.standing(p, {n for x in r["answers"] for n in x["records"]})[0]):
         r = {"ok": False, "why": "; ".join(f"it rests on {whose(n)}, which no longer stands: {w}" for n, w in old.items())}
-    if seal is False: print("! compiled without a sealed-off space, which this computer doesn't offer. That matters only for a file from someone you don't trust.")
+    if seal is False: print(UNSEALED)
     if not r["ok"]:
         print(f"✗ refused: {r['why']}")
         return 1
@@ -868,7 +927,7 @@ def put(p, a, file, stem, place):
     if their: print(f"  the challenge was {others[full]['certified']}. When you publish this project, the answer is found with it")
     if a.ai: print(f"  made with an AI: {a.ai}")
     elif not sys.stdin.isatty(): print("  if an AI helped to make it, say so with --ai NAME, so that readers know")
-    print(f"  kept as {place.relative_to(p.root).as_posix()}")
+    print(f"  kept as {place.relative_to(p.root).as_posix()}\n{to_build_on(p, place, [x['theorem'] for x in r['answers']])}")
 
 
 def page(a):
@@ -941,6 +1000,9 @@ def main():
     c = command("answer", answer, ("challenge", None), ("file", "?"))
     c("--name", help="what to call the answer in the project; by default, the name of its file")
     c("--ai", metavar="NAME", help="the AI that helped to make it; readers will see it. Without a file: which of your AIs tries")
+    c = command("prove", prove, ("file", None))
+    c("--name", help="what to call the result in the project; by default, the name of its file")
+    c("--ai", metavar="NAME", help="the AI that helped to make it; readers will see it")
     c = command("find", find, ("words", "*")); c("--here", action="store_true", help="only in this project"); c("--no-ai", action="store_true", help="leave out what was made with an AI")
     c = command("show", show_statement, ("names", "*"))
     c("--json", action="store_true", help="for a program that draws it"); c("--verdict", action="store_true", help="what may be said of a result, with everything that this rests on, as JSON for other programs"); c("--text", action="store_true", help="read an answer in Markdown and check its links to statements")

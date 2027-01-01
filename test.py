@@ -537,7 +537,7 @@ end Organum.Ponds""")
         use_of("record", name="ants", source="pond,ants\nnorth,40\n", about="one visit", came_from="person", detail="Ann"),
         use_of("answer", challenge="LivelyPond", lean=f'theorem answer : LivelyPond "south" := {proof}\n', ai="Robot"),
         use_of("answer", challenge="LivelyPond", lean=f'theorem answer : LivelyPond "north" := {proof}\n', ai="Robot"))
-    expect("an app that speaks MCP gets six tools", (0, str([t["name"] for t in json.loads(offers)["tools"]])), 0, "['find', 'show', 'verdict', 'check', 'record', 'answer']")
+    expect("an app that speaks MCP gets seven tools", (0, str([t["name"] for t in json.loads(offers)["tools"]])), 0, "['find', 'show', 'verdict', 'check', 'record', 'answer', 'prove']")
     expect("it reads a challenge", (0, seen), 0, "at least 4 frogs")
     expect("it can't slip in an option", (0, option), 0, "isn't a name or a word")
     expect("what it brings in waits for a person", (0, brought), 0, "Nothing is entered until a person has looked at it")
@@ -2057,6 +2057,71 @@ end Organum.Ponds""")
     is_("and not without the signature", (v := verdict("O.answer", P)) and (v["verdict"], [c["signed"] for c in v["challenge"]["certifications"] if c["called"] == "Ben Ray"]), ("proved from its records", [False]))
     expect("its giver ends it", there("withdraw", f"{PONDS}.Old", "--wrong", "I misread it too", cwd=Q, says="yes"), 0, "You certified it, so this ends that", "✓ signed")
     is_("where it counted", [bool(c["wrong"]) for c in verdict(f"{PONDS}.Answers.O.answer", Q)["challenge"]["certifications"]], [False, True])
+
+with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as d:
+    # several at work in one project: at the same time, on each other's results, and after a correction
+    tool("new", "Cooling", "--submitter", ANN, "--called", "tester", cwd=d)
+    P = Path(d) / "Cooling"
+    for f in [*(P / "Cooling").rglob("*.lean"), P / "analysis.py"]: f.unlink()
+    (P / "organum.toml").write_text(re.sub(r"(?s)\nsoftware = .*", "\n", (P / "organum.toml").read_text(encoding="utf-8")), encoding="utf-8", newline="\n")
+    write_ = lambda f, t: (P / f).write_text(t, encoding="utf-8", newline="\n")
+    write_("data/heat.csv", "part,kilowatts\nmotor,30\nmagnet,12\n")
+    write_("data/pumps.csv", "pump,price\nA,400\nB,250\n")
+    for n in ("heat", "pumps"): tool("record", f"data/{n}.csv", "--about", "one part", "--from", "person", "--detail", "Ann", "--unseen", cwd=P)
+    write_("Cooling/Claims.lean", """import Cooling.Data.Heat
+import Cooling.Data.Pumps
+
+/-! What is asked for. -/
+
+namespace Organum.Cooling
+
+/-- How much heat do all parts give off together? -/
+def TotalHeat (kilowatts : Nat) : Prop := (heat.value.map (·.kilowatts)).sum = kilowatts
+
+/-- Is it more than this? -/
+def MoreThan (kilowatts : Nat) : Prop := ∃ n, TotalHeat n ∧ kilowatts < n
+
+/-- What does the cheapest pump cost? -/
+def LowestPrice (price : Nat) : Prop := (∃ p ∈ pumps.value, p.price = price) ∧ ∀ q ∈ pumps.value, price ≤ q.price
+
+/-- The total again, and no AI may help. -/
+def ByHand (kilowatts : Nat) : Prop := TotalHeat kilowatts
+
+def ByHand_no_ai : Bool := true
+
+end Organum.Cooling
+""")
+    for c in ("TotalHeat", "ByHand", "MoreThan", "LowestPrice"): tool("certify", c, "--ai", "Robot", cwd=P)
+    def give(name, text, *args):
+        write_(f"{name}.lean", text); return tool(*args[:2], f"{name}.lean", "--name", name, "--ai", "Robot", cwd=P) if args[0] == "answer" else tool("prove", f"{name}.lean", "--name", name, "--ai", "Robot", cwd=P)
+    simple = lambda c, n: f"theorem answer : {c} {n} := by unfold {c}; decide +kernel\n"
+    from concurrent.futures import ThreadPoolExecutor
+    with ThreadPoolExecutor() as pool:
+        total, price, warm = (x.result() for x in [pool.submit(give, "Total", simple("TotalHeat", 42), "answer", "TotalHeat"), pool.submit(give, "Price", simple("LowestPrice", 250), "answer", "LowestPrice"),
+            pool.submit(give, "Warm", "/-- both parts are warm. -/\ntheorem warm : ∀ r ∈ heat.value, 10 < r.kilowatts := by decide +kernel\n", "prove")])
+    expect("three at the same time wait for each other", total, 0, "✓ accepted: TotalHeat 42", "to build on it: `import Cooling.Answers.Total`, then `Answers.Total.answer`")
+    expect("the second", price, 0, "✓ accepted: LowestPrice 250")
+    expect("a result that nobody certified is only proved", warm, 0, "✓ proved from its records", "rests on: heat", "That is not \"accepted\"", "to build on it: `import Cooling.Proved.Warm`, then `Proved.Warm.warm`")
+    expect("one builds on another", give("More", "import Cooling.Answers.Total\n\ntheorem answer : MoreThan 40 := ⟨42, Answers.Total.answer, by decide⟩\n", "answer", "MoreThan"), 0, "✓ accepted: MoreThan 40")
+    expect("and a result on a result", give("Warmer", "import Cooling.Proved.Warm\n\n/-- so they are over 5. -/\ntheorem warmer : ∀ r ∈ heat.value, 5 < r.kilowatts := fun r h => Nat.lt_trans (by decide) (Proved.Warm.warm r h)\n", "prove"), 0, "✓ proved from its records")
+    write_("Hand.lean", "import Cooling.Answers.Total\n\ntheorem answer : ByHand 42 := Answers.Total.answer\n")
+    expect("an AI's part in what it builds on counts too", tool("answer", "ByHand", "Hand.lean", cwd=P), 1, "Robot")
+    expect("its words read as they were written", give("Some", "/-- there is some heat. -/\ntheorem some_ : 0 < heat.value.length := by decide +kernel\n", "prove"), 0, "proved from its records: 0 < heat.value.length")
+    expect("a false one is refused", give("Cold", "theorem cold : ∀ r ∈ heat.value, r.kilowatts < 10 := by decide +kernel\n", "prove"), 1, "✗ refused")
+    expect("so is an open one", give("Open", "theorem open_ : 1 = 2 := sorry\n", "prove"), 1, "✗ refused")
+    expect("and one without a theorem", give("Empty", "/-- a number. -/\ndef n : Nat := 1\n", "prove"), 1, "there is no theorem in it")
+    expect("nothing is left of them", (0, str(sorted(f.name for f in (P / "Cooling/Proved").iterdir()))), 0, "['Some.lean', 'Warm.lean', 'Warmer.lean']")
+    expect("the check takes them all", tool("check", cwd=P), 0, "Proved.Warmer.warmer: heat", "Answers.More.answer: heat")
+    expect("a program reads the same verdict", tool("show", "Proved.Warm.warm", "--verdict", cwd=P), 0, '"proved from its records"')
+    expect("each says how to build on it", tool("show", "Proved.Warm.warm", cwd=P), 0, "To build on it: `import Cooling.Proved.Warm`, then `Proved.Warm.warm`")
+    write_("data/heat.csv", "part,kilowatts\nmotor,30\nmagnet,2\n")
+    tool("record", "--unseen", cwd=P)
+    expect("a correction ends what rests on it", tool("check", cwd=P), 1, "heat was corrected")
+    expect("what doesn't rest on it can go on", give("Cheap", "/-- none is under 200. -/\ntheorem cheap : ∀ p ∈ pumps.value, 200 ≤ p.price := by decide +kernel\n", "prove"), 0, "✓ proved from its records")
+    expect("the fallen ones are still there", (int((P / "fallen").exists()), str(sorted(f.name for f in (P / "Cooling").rglob("*.lean")))), 0, "'Cheap.lean'", "'More.lean'", "'Total.lean'", "'Warm.lean'", "'Warmer.lean'")
+    expect("their names stay taken", give("Total", simple("LowestPrice", 250), "answer", "LowestPrice"), 1, "Give this one another name")
+    expect("a new answer takes the old one's place, with what was built on it", give("Total2", simple("TotalHeat", 32), "answer", "TotalHeat"), 0, "✓ accepted: TotalHeat 32", "Total no longer holds, so it moved to fallen/Total.lean", "More no longer holds")
+    expect("the others wait for theirs", (0, str(sorted(f.name for f in (P / "Cooling").rglob("*.lean")))), 0, "'Some.lean', 'Total2.lean', 'Warm.lean', 'Warmer.lean'")
 
 print("all passed" if not fails else f"{fails} failed")
 sys.exit(bool(fails))

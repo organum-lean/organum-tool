@@ -417,11 +417,24 @@ organum answer LivelyPond north.lean
 ✓ accepted: LivelyPond "north"
   rests on: counts
   kept as Ponds/Answers/North.lean
+  to build on it: `import Ponds.Answers.North`, then `Answers.North.answer`
 ```
 
 The file is compiled apart from your project. Then Lean's kernel says whether it proves the challenge as you certified
 it. An answer that is accepted becomes part of the project, and later work can use it. A refused one leaves
 nothing behind.
+
+**A result that nobody asked for** needs no challenge. `organum prove warm.lean` keeps any theorem that Lean accepts, for example a step that later answers use:
+
+```lean
+/-- Every visit saw at least one frog. -/
+theorem warm : ∀ r ∈ counts.value, 0 < r.frogs := by decide +kernel
+```
+
+It is "proved from its records", and not "accepted", because nobody certified that this Lean says what somebody meant.
+
+**When a correction ends an answer,** it doesn't stand in the way of others. What doesn't rest on the corrected record can still be handed in. A new answer to the same challenge takes the old one's place, and the old one moves
+to the folder `fallen/`, together with whatever was built on it. Until then `organum check` says what no longer holds.
 
 **Let your AI try:** `organum answer LivelyPond`, without a file. It gets the challenge and your project with its data, has three tries, and sees why each was refused. What
 is accepted carries the AI's name. Every try, with the reason it was refused, stays in the folder `ai/`, so that others can see the work. Delete it if you don't want to share it.
@@ -1049,6 +1062,12 @@ Then name it in your app's settings, with the full path of your project's folder
 If the app doesn't find `organum-mcp`, give its full path, which `which organum-mcp` shows (`where organum-mcp` on Windows). Start one for each project.
 
 **The AI can** search what is known, read a challenge or a record with all it rests on, get the verdict on a result, check the project, bring in data, and hand in an answer, which Lean accepts or refuses.
+It can also hand in a result that answers no challenge (`prove`), such as a step for others to build on.
+
+**Several AIs can work in one project,** each with an `organum-mcp` of its own or all with the same. Two that hand in something at the same time wait for each other, so a reply can take minutes: give your app a
+long limit. In OpenAI's Agents SDK for Python that is `client_session_timeout_seconds=300`, since its own limit is 5 seconds.
+Each takes about ten seconds, one after another. If dozens hand in at once, give each group of them a project of its own.
+Each reply says how to build on what was kept, for example ``to build on it: `import Ponds.Answers.North`, then `Answers.North.answer` ``.
 
 **Only you can** say that a challenge asks for what you mean, say that you looked at the data, take in somebody else's work, sign, and publish. The connection has no tool for these. The AI tells you
 which command to type in a terminal of your own. As with Claude Code, this is no lock against an app that can also use your terminal.
