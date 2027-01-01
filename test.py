@@ -81,7 +81,7 @@ def hub(d):
     PONDS, RAIN = f"Ponds_{ANN}", f"Rain_{BEN}"
     return D, H
 def there(*args, cwd, says="", run="cli.main()"):
-    out = subprocess.run([sys.executable, "-c", STANDIN + run, *args], stdin=subprocess.DEVNULL, cwd=cwd, capture_output=True, text=True, encoding="utf-8", env={**os.environ, "SAYS": says})
+    out = subprocess.run([sys.executable, "-c", STANDIN + run, *args], input="", cwd=cwd, capture_output=True, text=True, encoding="utf-8", env={**os.environ, "SAYS": says})
     return out.returncode, out.stdout + out.stderr
 def git(*a, cwd): return subprocess.run(["git", *a], cwd=cwd, capture_output=True, text=True, encoding="utf-8", check=True).stdout
 def commit(P): git("add", "-A", cwd=P); git("commit", "-qm", "work", cwd=P)
