@@ -8,13 +8,13 @@ from pathlib import Path
 from .plugins import output
 from .project import Problem, run, write
 
-ORIGINS = ("program", "instrument", "person", "paper")
+ORIGINS = ("program", "instrument", "person", "paper", "other")
 KEYWORDS = set("""abbrev at axiom by class def deriving do else end example extends for from fun have if import in
 inductive instance let macro match mut mutual namespace notation of open prefix private protected return section show
 structure syntax then theorem universe variable where while with Type Prop Sort true false""".split())
 FORMATS = (".csv", ".tsv", ".json", ".jsonl")
 RUN = ("command", "language", "version", "code", "inputs", "output", "who", "day")      # the details of a program's run, as Organum/Standard.lean wants them
-TRIED = 30_000          # from this length on, Lean tries a table before it is entered
+TRIED = 15_000          # from this length on, Lean tries a table before it is entered. The shortest we saw it refuse had about 24,000
 MAX_BYTES = 90_000      # Organum takes files under 100 KB
 
 
@@ -172,9 +172,12 @@ def same_table(p, r):
     return text is None or (f.is_file() and f.read_text(encoding="utf-8") == text)
 
 
+UNKNOWN = "unknown"      # what stands where a detail isn't known, as Organum/PlatformVerdict.lean says
+
+
 def run_details(r):
     """The details of the run that made a record, as other programs read them."""
-    files = lambda l: [{"file": f, "fingerprint": f"sha256:{h}"} for f, h in l]
+    files = lambda l: [{"file": f, "fingerprint": h if h == UNKNOWN else f"sha256:{h}"} for f, h in l]
     return {**{k: r["run"][k] for k in RUN}, "code": files(r["run"]["code"]), "inputs": files(r["run"]["inputs"]), "output": f"sha256:{r['run']['output']}"}
 
 
@@ -195,6 +198,7 @@ def run_trouble(p, r):
 
 def run_again(p, r):
     """Whether the program gives the same now, in words."""
+    if r["run"]["command"] == UNKNOWN: raise Problem(f"nobody knows which command gave {r['name']}, so it can't be run again")
     text, changed = output(p, r["run"]["command"]), [f for f, h in [*r["run"]["code"], *r["run"]["inputs"]] if not (p.root / f).is_file() or hashlib.sha256((p.root / f).read_bytes()).hexdigest() != h]
     same = hashlib.sha256(text.encode()).hexdigest() == r["run"]["output"]
     note = f" But {', '.join(changed)} changed since the recorded run" if changed else ""
@@ -238,7 +242,8 @@ def came(p, r):
     if not r.get("run"): return "Came from a " + comment(origin(p, r))
     d, more = r["run"], came_in(p, r)[0].rstrip(".")
     if lacks := r.get("unknown"): more = more + "." * bool(more) + " Not known: " + comment("; ".join(lacks))
-    return comment(f"What `{d['command']}` gave ({d['language']} {d['version']}), run by {d['who']} on {d['day']}. Lean didn't check what the program did" + (f". {r['detail'].rstrip('.')}" if r.get("detail") else "") + "." * bool(more)) + more
+    with_ = f"{d['language']} {d['version']}" if UNKNOWN not in (d["language"], d["version"]) else "with something unknown" if d["language"] == UNKNOWN else f"{d['language']}, version unknown"
+    return comment(("What a program gave" if d["command"] == UNKNOWN else f"What `{d['command']}` gave") + f" ({with_}), run by {d['who']} on {d['day'] if d['day'] != UNKNOWN else 'an unknown day'}. Lean didn't check what the program did" + (f". {r['detail'].rstrip('.')}" if r.get("detail") else "") + "." * bool(more)) + more
 
 
 def kept_from(p, r):
@@ -248,6 +253,20 @@ def kept_from(p, r):
     all_ = "".join(f"{f.relative_to(p.root).as_posix()} {hashlib.sha256(f.read_bytes()).hexdigest()}\n" for f in fs)
     by = f" by `{comment(r['made_by'])}`" if r.get("made_by") else ""
     return f" Made{by} from {len(fs)} original file{'s' * (len(fs) > 1)}, sha256:{hashlib.sha256(all_.encode()).hexdigest()}."
+
+
+def made_of(p, r):
+    """What a record was made from: the import of each, the lines that name them in front of its value, and a sentence. Lean then has them among what the
+    record uses, so a mark on one of them reaches whatever rests on this record."""
+    made = r.get("made_from", {})
+    if not isinstance(made, dict) or not all(isinstance(v, list) and len(v) == 2 and re.fullmatch(r"[\w.]+", n) and re.fullmatch(r"[\w.]+", v[0]) for n, v in made.items()): raise Problem(f"{r['name']}: `made_from` in organum.toml is not as the tool wrote it")
+    if not made: return "", "", ""
+    return "".join(f"import {m}\n" for m in sorted({m for m, _ in made.values()})), "".join(f"  let _madeFrom := @{n}\n" for n in made), f" Made from what is here already: {', '.join(n.rsplit('.', 1)[-1] for n in made)}."
+
+
+def outdated(p, r, ids):
+    """What this record was made from and was corrected since then."""
+    return [n.rsplit(".", 1)[-1] for n, (_, i) in r.get("made_from", {}).items() if i and n in ids and ids[n] != i]
 
 
 def shaped(p, r, fields):
@@ -318,8 +337,9 @@ def lean_text(p, r, day, draft=False, old=None):
 structure {row} where
 {lines}
   deriving Repr, DecidableEq""")
+    imports, lets, made_ = made_of(p, r)
     text = f"""import Organum.Core
-{extra}
+{imports}{extra}
 /-!
 # {comment(r['about'])}
 
@@ -330,9 +350,9 @@ namespace Organum.{p.name}
 
 {rows_as}
 
-/-- {comment(r['about'])} ({len(rows)} rows). {came(p, r)}.{by}{kept_from(p, r)}{checkup.told(r)} -/
+/-- {comment(r['about'])} ({len(rows)} rows). {came(p, r)}.{by}{made_}{kept_from(p, r)}{checkup.told(r)} -/
 def {r['name']} : Record (List {shape or row}) :=
-  {{ value :=
+{lets}  {{ value :=
    {value},
     intake := {{ source := "sha256:{digest}", entered := "{day}",
                 route := {literal(fetched or route, 'String', '')}, submitter := "{r.get('submitter') or p.submitter}" }} }}

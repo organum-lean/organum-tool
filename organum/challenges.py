@@ -21,14 +21,76 @@ def brief(name): return name.removeprefix("Organum.")
 def folder(p): return p.root / "challenges"
 
 
-def saved(p):
-    """Every certification kept, by the challenge's full name."""
+def files(p):
+    """Where the certifications are kept: the first of each challenge in challenges/, and any others of it in challenges/more/."""
+    return [*sorted(folder(p).glob("*.json")), *sorted((folder(p) / "more").glob("*.json"))]
+
+
+def certifications(p):
+    """Every certification kept, with its file, by the challenge's full name. The one that says most comes first: it isn't marked as wrong, and a person gave it."""
     out = {}
-    for f in sorted(folder(p).glob("*.json")):
+    for f in files(p):
+        where = f.relative_to(p.root).as_posix()
         try: c = json.loads(f.read_text(encoding="utf-8"))
-        except json.JSONDecodeError as e: raise Problem(f"challenges/{f.name}: {e}")
-        if not {"challenge", "by", "ai", "when", "fingerprint"} <= set(c): raise Problem(f"challenges/{f.name} is not one the tool wrote. Certify it again")
-        out[c["challenge"]] = c
+        except json.JSONDecodeError as e: raise Problem(f"{where}: {e}")
+        if not {"challenge", "by", "ai", "when", "fingerprint"} <= set(c): raise Problem(f"{where} is not one the tool wrote. Certify it again")
+        out.setdefault(c["challenge"], []).append((c, f))
+    return {n: sorted(l, key=lambda x: (bool(x[0].get("wrong")), x[0]["ai"])) for n, l in out.items()}
+
+
+def saved(p):
+    """The first certification of each challenge, by its full name."""
+    return {n: l[0][0] for n, l in certifications(p).items()}
+
+
+def name_of(c):
+    """What a mark calls a certification: a fingerprint of what was certified, by whom and when. It stays the same when it is published."""
+    if c.get("signed"): return c["signed"]      # it is a signed statement of its own, and that has a fingerprint
+    return prints.rules().digest(["certification", c["fingerprint"], c.get("who") or "unknown", c["by"], c["ai"], c["when"]])
+
+
+def marked(c, statements=()):
+    """The marks on a certification: the one that its own author kept with it, and those that people signed."""
+    i, own = name_of(c), c.get("wrong") if not c.get("signed") else None      # a mark on somebody else's signed word must be signed too
+    return ([{"record": i, "reason": own["reason"], "who": own["who"], "by": own["by"], "ai": own.get("ai", ""), "day": own["when"][:10], "replacement": None}] if own else []) \
+        + [{"record": i, "reason": s["why"], "who": s["tag"], "by": s["called"], "ai": s["ai"], "day": s["when"][:10], "replacement": None} for s in statements if s["says"] == "wrong" and i in s["about"]]
+
+
+def signed_by(statements, challenge, fingerprint):
+    """The certifications of a challenge that people signed on their own, wherever it was published."""
+    return [{"challenge": challenge, "who": s["tag"], "by": s["ai"] or s["called"], "ai": bool(s["ai"]), "when": s["when"] or "unknown", "fingerprint": fingerprint, "signed": s["id"]}
+            for s in statements if s["says"] == "certified" and fingerprint in s["about"]]
+
+
+def given(cs, statements, challenge, fingerprint):
+    """These certifications of a challenge, and those that people signed on their own."""
+    there = {name_of(c) for c in cs}
+    return [*cs, *(c for c in signed_by(statements, challenge, fingerprint) if name_of(c) not in there)]
+
+
+def vouched(c, makers, statements):
+    """Whether whoever gave a certification said so themselves: they made the work that it stands in, which they sign as a whole, or they signed this alone."""
+    if not c.get("signed"): return c.get("who") in makers
+    return any(s["id"] == c["signed"] and s["says"] == "certified" and s["tag"] == c["who"] and bool(s["ai"]) == c["ai"] and c["fingerprint"] in s["about"] for s in statements)
+
+
+def makers(p, challenge):
+    """Whose signature stands for all that is said beside this challenge: the maker of the work that it is in."""
+    from .share import used      # which is above this file
+    theirs = next((k.tag for k in used(p).values() if challenge.startswith(f"Organum.{k.key}.")), None)
+    return {theirs} if theirs else {p.submitter, p.opened} - {""}
+
+
+def told(cs, statements=(), names=None, by=None):
+    """What a reader sees of these certifications: who gave each, whether they took it back, and what others say against it. `by` are the makers of the work they stand in."""
+    from .share import one_line      # which is above this file
+    out = []
+    for c in cs:
+        who, ms = c.get("who") or "unknown", marked(c, statements)
+        said = lambda m: {"who": m["who"], "called": one_line((names or {}).get(m["who"]) or m["by"], 60), "ai": one_line(m["ai"], 60), "day": m["day"] or "unknown", "why": one_line(m["reason"]) or "unknown"}
+        out.append({"id": name_of(c), "who": who, "called": one_line(c["by"], 60), "ai": c["ai"], "day": c["when"][:10], "wrong": next((said(m) for m in ms if m["who"] == who), None),
+                    "signed": by is None or vouched(c, by, statements),
+                    "objections": [said(m) for m in ms if m["who"] != who], "words": one_line(certifier(c))})
     return out
 
 
@@ -177,16 +239,67 @@ def certify(p, index, ch, ids, ai, earlier=None, helped=(), explained=None):
     return keep(p, index, ch, ids, ai, earlier, helped, explained=explained)
 
 
+def beside(p, c):
+    """Where to keep a new certification. An earlier one of the same words and the same Lean by somebody else stays beside it, and one that was
+    marked as wrong stays too, since such a mark can't be taken back. One of what the challenge asked before makes way."""
+    first = folder(p) / f"{c['challenge'].removeprefix('Organum.').removeprefix(p.name + '.')}.json"
+    more = lambda x: folder(p) / "more" / f"{first.stem}-{name_of(x)[:12]}.json"
+    for old, f in certifications(p).get(c["challenge"], []):
+        if not old.get("wrong") and (old["fingerprint"] != c["fingerprint"] or (old["ai"], old["by"], old.get("who")) == (c["ai"], c["by"], c.get("who"))): f.unlink()
+        elif f == first and c["ai"] and not old["ai"] and not old.get("wrong"): return more(c)
+        elif f == first: more(old).parent.mkdir(exist_ok=True); f.replace(more(old))
+    return first
+
+
+def objected(p):
+    """What people signed about entries of this project or of others: all the signatures that this project has."""
+    from . import share, signatures as sig      # which are above this file
+    known = share.known(share.notes(p)["people"])
+    here = [(s, x) for x in sig.kept(p) if (s := sig.read(x))]
+    return {s["id"]: s for items in (here, *(k.signed for k in share.used(p).values())) for s in sig.standing(items, known)}.values()
+
+
+def noted(p, items, data=None):
+    """The fingerprints by which a notice names these definitions, and these statements: {name: fingerprint}. `items` says of each whether it is a theorem."""
+    from . import share      # which is above this file
+    theirs, out, read = share.used(p), {}, {}
+    for n, theorem in items.items():
+        k = next((k for k in theirs.values() if n.startswith(f"Organum.{k.key}.")), None)
+        key = k and k.key
+        if key not in read: read[key] = prints.package(k.bundle, [u for u in theirs.values() if u is not k], k.key) if k else data or prints.project(p)
+        out[n] = prints.stated(read[key], n, theorem)
+    return out
+
+
+def notices(p, stated, statements, data=None):
+    """What people say does not hold, of what these statements are or use: {theorem: [{"about", "who", "called", "ai", "day", "why"}]}. It ends nothing.
+    `stated` is what Stated.lean read of each theorem."""
+    from .share import one_line      # which is above this file
+    said = [s for s in statements if s["says"] == "fails"]
+    if not said: return {}
+    prints_, out = noted(p, {**{d["name"]: False for x in stated for d in x["definitions"] if not d["record"]}, **{x["name"]: True for x in stated}}, data), {}
+    for x in stated:
+        for n in [x["name"], *(d["name"] for d in x["definitions"] if not d["record"])]:
+            out.setdefault(x["name"], []).extend({"about": n, "who": s["tag"], "called": one_line((p.known or {}).get(s["tag"]) or s["called"], 60), "ai": one_line(s["ai"], 60), "day": s["when"][:10] or "unknown", "why": one_line(s["why"]) or "unknown"}
+                                                 for s in said if prints_[n] in s["about"])
+    return {n: l for n, l in out.items() if l}
+
+
 def keep(p, index, ch, ids, ai=None, earlier=None, helped=(), through=None, explained=None):
     """Write a certification down. `through` says where the person gave it, if not in a terminal."""
     now = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
     me = {"who": p.submitter, "by": ai or p.who, "ai": bool(ai), "when": now, **({"through": through} if through else {})}
-    c = {"challenge": ch["name"], **({"who": p.submitter if earlier[0] == p.who else "unknown", "by": earlier[0], "ai": False, "when": earlier[1], "entered": {**me, "evidence": earlier[2]}} if earlier else me),
-         "says": ch["says"], "lean": lean_text(p, index, ch), "records": {n: ids[n] for n in ch["records"]}, "fingerprint": ch["fingerprint"], "library": ch["library"], "checker": {"name": "Lean", "version": (p.root / "lean-toolchain").read_text(encoding="utf-8").strip()}, **({"limits": ch["limits"]} if ch["limits"] else {}),
-         **({"read_before": list(helped)} if helped else {}), **({"explained": {"by": explained[1], "says": explained[0]}} if explained else {})}
-    f = folder(p) / f"{ch['name'].removeprefix('Organum.').removeprefix(p.name + '.')}.json"
+    c = {**({"who": p.submitter if earlier[0] == p.who else "unknown", "by": earlier[0], "ai": False, "when": earlier[1], "entered": {**me, "evidence": earlier[2]}} if earlier else me), **({"read_before": list(helped)} if helped else {}), **({"explained": {"by": explained[1], "says": explained[0]}} if explained else {})}
+    f = write_down(p, index, c, ch, ids)
+    return json.loads(f.read_text(encoding="utf-8")), f
+
+
+def write_down(p, index, c, ch, ids):
+    """Keep a certification, with what it is about."""
+    c = {"challenge": ch["name"], **c, "says": ch["says"], "lean": lean_text(p, index, ch), "records": {n: ids[n] for n in ch["records"]}, "fingerprint": ch["fingerprint"], "library": ch["library"], "checker": {"name": "Lean", "version": (p.root / "lean-toolchain").read_text(encoding="utf-8").strip()}, **({"limits": ch["limits"]} if ch["limits"] else {})}
+    f = beside(p, c)
     write(f, json.dumps(c, indent=1, ensure_ascii=False) + "\n")
-    return c, f
+    return f
 
 
 def digits(text):
@@ -213,24 +326,34 @@ def basis(records, asked, ran=(), behind={}):
     return f" (measured: true of what {of} recorded, not proved for other cases)" + run if records else " (rests on no record)" if not behind else f" (rests on {', '.join(short(n) for n in behind)})"
 
 
-def decide(p, pairs, about_, wrong):
-    """Why each of these theorems isn't accepted as an answer to its challenge, or None: {theorem: why}. Then, for each, the records behind its proof, and
-    which of them nobody is known to have entered: {theorem: {record: whether nobody is}}. `about_` gives, for each challenge, its fingerprint
-    now, its certification and its limits; `wrong` are the records that count as wrong. Lean decides, on everything that is behind the proof
-    (Organum/PlatformDecide.lean, `accepted_follows_the_rules`). `organum answer` and `organum check` both end here."""
+def weighed(p, pairs, about_, wrong, statements=None):
+    """What may be said of each of these theorems, as Lean says it: {theorem: {"verdict": refused, proved or accepted, "why", "certified": the
+    certifications that stand}}. Then, for each, the records behind its proof, and which of them nobody is known to have entered: {theorem: {record:
+    whether nobody is}}. A pair is a theorem and the challenge it states, or None. `about_` gives, for each challenge, its fingerprint now, its
+    certifications and its limits; `wrong` are the records that count as wrong. Lean decides, on everything that is behind the proof
+    (Organum/PlatformVerdict.lean, `proved_means` and `accepted_outcome_means`). Every command that says one of these words ends here."""
     if not pairs: return {}, {}
-    read = {(d["theorem"], c): d for d, (_, c) in zip(p.lean_json(script("Proof"), *p.all_modules(), "--", *(x for pair in pairs for x in pair)), pairs, strict=True)}
-    found, out, behind = trust.whose(p, sorted({t for t, _ in pairs})), {}, {}
+    from .share import faulty      # which is above this file
+    read = {(d["theorem"], c): d for d, (_, c) in zip(p.lean_json(script("Proof"), *p.all_modules(), "--", *(x or "-" for pair in pairs for x in pair)), pairs, strict=True)}
+    found, out, behind, lean = trust.whose(p, sorted({t for t, _ in pairs})), {}, {}, (p.root / "lean-toolchain").read_text(encoding="utf-8").strip()
+    if statements is None and any(c for _, c in pairs): statements = objected(p)
     for t, c in pairs:
-        asked, certified, limits = about_[c]
-        made = {n: n.removeprefix("Organum.") + " (made without being entered)" for n in found[t]["made"]}
+        asked, certified, limits = about_[c] if c else ("", [], None)
+        by = makers(p, c) if c else ()
         origins = trust.origins(p, found[t])
         behind[t] = {o["record"]: not o["who"] for o in origins}
-        question = {"asked": asked, "certified": certified and {"challenge": c, "fingerprint": certified["fingerprint"], "who": certified.get("who") or "unknown", "day": certified.get("when") or "unknown"},
-                    "exact": read[t, c]["exact"], "wrong": sorted(wrong), "limits": {"people": None, "sources": None, "noAI": False, **(limits or {})}, "ais": trust.helped(p, found[t].get("module")), "origins": origins}
-        why_ = shared(decide={"theorem": t, "behind": read[t, c]["behind"], "question": question})["undecided"]
-        for n, says in made.items(): why_ = why_ and why_.replace(n, says)
-        out[t] = why_ and trust.named(p, re.sub(r"(rests on|known about) Organum\.", r"\1 ", why_).removeprefix("the challenge doesn't allow it: "))
+        named = (limits or {}).get("compared_by")
+        if strange := sorted({k for x in certified for k in x.get("limits") or {}} - {*trust.ENDS}): certified = []
+        known = {"asked": asked, "exact": read[t, c]["holds"], "answers": read[t, c]["exact"], "wrong": sorted(wrong), "lean": lean, "faulty": faulty(),
+                 "certified": [{"id": name_of(x), "ai": x["ai"], "signed": vouched(x, by, statements), "says": {"challenge": c, "fingerprint": x["fingerprint"], "who": x.get("who") or "unknown", "day": x["when"][:10]}} for x in certified],
+                 "marks": [{k: m[k] for k in ("record", "reason", "who", "day", "replacement")} for x in certified for m in marked(x, statements)],
+                 "limits": {"people": None, "sources": None, "noAI": False, **{k: v for k, v in (limits or {}).items() if k != "compared_by"}}, "ais": trust.helped(p, found[t].get("module")), "origins": origins,
+                 "comparedBy": named, "comparisons": trust.comparisons(p, [o["record"] for o in origins]) if named else []}
+        x = out[t] = shared(judge={"theorem": t, "behind": read[t, c]["behind"], "known": known})["outcome"]
+        if strange and x["verdict"] == "proved": x["why"] = f"the challenge has a limit that this version of the tool doesn't know: {', '.join(strange)}"
+        if x["why"]:
+            for n in found[t]["made"]: x["why"] = x["why"].replace(n, n.removeprefix("Organum.") + " (made without being entered)")
+            x["why"] = trust.named(p, re.sub(r"(rests on|known about) Organum\.", r"\1 ", x["why"]).removeprefix("the challenge doesn't allow it: "))
     return out, behind
 
 
@@ -240,42 +363,56 @@ WRONG = "it rests on a record that is marked as wrong"
 def answering(p, told, about_, wrong):
     """The theorems that answer each of these challenges, as (name, what it says, the records its statement speaks of, those behind its proof), and why others that state one don't count."""
     found = {c: [(d["name"], d["says"], a["records"]) for d in told.values() for a in d.get("about", []) if a["claim"] == c and a["holds"] and a["fixed"] and a["bare"]] for c in about_}
-    no, behind = decide(p, [(n, c) for c, l in found.items() for n, *_ in l], about_, wrong)
-    refused = {n: w for n, w in no.items() if w and w != WRONG}      # what a mark ends stays in the list, and says so there
+    said, behind = weighed(p, [(n, c) for c, l in found.items() for n, *_ in l], about_, wrong)
+    refused = {n: ("it is proved, and not accepted: " if x["verdict"] == "proved" else "") + x["why"] for n, x in said.items() if x["why"] and x["why"] != WRONG}      # what a mark on a record ends stays in the list, and says so there
     return {c: ([(*x, behind[x[0]]) for x in l if x[0] not in refused], {n: refused[n] for n, *_ in l if n in refused}) for c, l in found.items()}
 
 
-def state(p, told, ids, index, all_here=True, wrong=()):
+def state(p, told_, ids, index, all_here=True, wrong=()):
     """Each certified challenge, whether it is still what was certified, and what answers it. One that left the project is a mistake,
     unless not `all_here`: then it is passed over."""
-    by, out, limits = trust.tagged(p), [], trust.limits(p, index, [n for n in saved(p) if n in told])
-    data, ran = (prints.project(p), trust.runs(p, index)) if saved(p) else (None, ())
-    kept = {full: c for full, c in saved(p).items() if all_here or full in told}
-    if lost := next((n for n in kept if n not in told), None): raise Problem(f"the challenge {lost} was certified, but is no longer in the project. Put it back, or delete its file in challenges/")
+    kept = {full: [c for c, _ in l] for full, l in certifications(p).items() if all_here or full in told_}
+    by, out, limits = trust.tagged(p), [], trust.limits(p, index, [n for n in kept if n in told_])
+    data, ran, wrote, statements = (prints.project(p), trust.runs(p, index), trust.authors(p, index), objected(p)) if kept else (None, (), {}, ())
+    if lost := next((n for n in kept if n not in told_), None): raise Problem(f"the challenge {lost} was certified, but is no longer in the project. Put it back, or delete its file in challenges/")
     if kept:
-        abouts = {full: about(told, full, limits.get(full), data) for full in kept}
-        given = answering(p, told, {full: (abouts[full]["fingerprint"], c, limits.get(full)) for full, c in kept.items() if same(c, abouts[full])}, wrong)
-    for full, c in kept.items():
-        ch, (found, no) = abouts[full], given.get(full, ([], {}))
-        answers = [n for n, *_ in found]
-        texts = {n: f.read_text(encoding="utf-8") for n in answers if (f := p.modules().get(told[n].get("module")))}
+        abouts = {full: about(told_, full, limits.get(full), data) for full in kept}
+        answers_ = answering(p, told_, {full: (f := abouts[full]["fingerprint"], given(good, statements, full, f), limits.get(full)) for full, l in kept.items() if (good := [c for c in l if same(c, abouts[full])])}, wrong)
+    for full, l in kept.items():
+        ch, (found, no) = abouts[full], answers_.get(full, ([], {}))
+        good = [c for c in l if same(c, ch)] and given([c for c in l if same(c, ch)], statements, full, ch["fingerprint"])
+        good.sort(key=lambda c: not vouched(c, makers(p, full), statements))      # those that count come first
+        c, answers = (good or l)[0], [n for n, *_ in found]
+        texts = {n: f.read_text(encoding="utf-8") for n in answers if (f := p.modules().get(told_[n].get("module")))}
         moved = [n for n in ch["records"] if n in c.get("records", {}) and ids.get(n) != c["records"][n]]
-        out.append({"name": full, "says": ch["says"], "by": c["by"], "doubt": doubt(c), "when": c["when"], "certified": certifier(c), "old_form": old_form(c),
-                    "same": same(c, ch), "answers": answers, "refused": no, "allows": trust.lines(p, ch["limits"]) if ch["limits"] else [], "said": {n: said(p, x) + basis(rs, ch["records"], ran, on) + by.get(told[n].get("module"), "") for n, x, rs, on in found}, "typed": {n: ts for n, t in texts.items() if (ts := brought(p, index, ch, [t]))}, "records": ch["records"], "words": sorted(ch["meaning"] - set(ch["records"])), "corrected": moved})
+        out.append({"name": full, "says": ch["says"], "by": c["by"], "doubt": doubt(c), "when": c["when"], "certified": certifier(c), "old_form": old_form(c), "wrote": wrote.get(full, ""), "certifications": told(good, statements, p.known, makers(p, full)), "past": [certifier(x) for x in l if good and x not in good],
+                    "same": bool(good), "answers": answers, "refused": no, "allows": trust.lines(p, ch["limits"]) if ch["limits"] else [], "said": {n: said(p, x) + basis(rs, ch["records"], ran, on) + by.get(told_[n].get("module"), "") for n, x, rs, on in found}, "typed": {n: ts for n, t in texts.items() if (ts := brought(p, index, ch, [t]))}, "records": ch["records"], "words": sorted(ch["meaning"] - set(ch["records"])), "corrected": moved})
     return out
 
 
-def theirs(p, told, asked, ran=(), wrong=()):
+def theirs(p, told_, asked, ran=(), wrong=()):
     """The challenges of other people that this project answers, as `state` gives its own. `asked` are those of share.asked."""
-    by, out, there = trust.tagged(p), [], [n for n in asked if n in told]
+    by, out, there = trust.tagged(p), [], [n for n in asked if n in told_]
     limits = trust.limits(p, [{"name": n} for c in asked.values() for n in c["beside"]], there)
-    given = answering(p, told, {n: (asked[n]["fingerprint"], asked[n], limits.get(n)) for n in there}, wrong)      # it is signed, so it can't have changed since
+    statements = objected(p) if there else ()
+    all_ = {n: given(asked[n]["all"], statements, n, asked[n]["fingerprint"]) for n in there}
+    answers_ = answering(p, told_, {n: (asked[n]["fingerprint"], all_[n], limits.get(n)) for n in there}, wrong)      # it is signed, so it can't have changed since
     for full in there:
-        c, (found, no) = asked[full], given[full]
+        c, (found, no) = asked[full], answers_[full]
         if not found and not no: continue
-        out.append({"name": full, "says": c["says"], "by": c["by"], "doubt": c["doubt"], "when": "", "certified": c["certified"], "same": True, "answers": [n for n, *_ in found], "refused": no,
-                    "allows": trust.lines(p, limits[full]) if limits.get(full) else [], "said": {n: said(p, x) + basis(rs, told[full]["uses"], ran, on) + by.get(told[n].get("module"), "") for n, x, rs, on in found}, "records": told[full]["uses"], "words": sorted({n for n, _ in told[full]["meaning"]} - set(told[full]["uses"])), "corrected": []})
+        out.append({"name": full, "says": c["says"], "by": c["by"], "doubt": c["doubt"], "when": "", "certified": c["certified"], "same": True, "wrote": c["wrote"], "certifications": told(all_[full], statements, p.known, makers(p, full)), "past": [], "answers": [n for n, *_ in found], "refused": no,
+                    "allows": trust.lines(p, limits[full]) if limits.get(full) else [], "said": {n: said(p, x) + basis(rs, told_[full]["uses"], ran, on) + by.get(told_[n].get("module"), "") for n, x, rs, on in found}, "records": told_[full]["uses"], "words": sorted({n for n, _ in told_[full]["meaning"]} - set(told_[full]["uses"])), "corrected": []})
     return out
+
+
+def of(s):
+    """What there is to say of a challenge's certifications besides who gave the first."""
+    for i, c in enumerate(s.get("certifications", [])):
+        if i: yield f"also {c['words']}"
+        if not c["signed"]: yield "! they didn't sign that, so it is only somebody's word that they did, and it doesn't count. To count, it has to come as a signed statement of theirs"
+        if w := c["wrong"]: yield f"! {w['called']} marked {'that' if i else 'this certification'} as wrong on {w['day']}: {w['why']}"
+        for o in c["objections"]: yield f"! {o['called']} ({o['who']}) objects{', through an AI, ' + o['ai'] + ',' if o['ai'] else ''} to the certification by {c['called']}, {o['day']}: {o['why']}"
+    for x in s.get("past", []): yield f"{x}, before it changed. That one no longer counts"
 
 
 def some(xs, most=12): return ", ".join(xs[:most]) + (f" and {len(xs) - most} more" if len(xs) > most else "")
@@ -285,6 +422,7 @@ def lines(stated):
     for s in stated:
         yield f"  {brief(s['name'])}: {' '.join(s['says'].split())}"
         yield f"    {'! ' if s['doubt'] else ''}{s['certified']}" + ("" if s["answers"] else "; no answer yet")
+        yield from (f"    {l}" for l in of(s))
         for n in s["answers"]:
             if no := s.get("fallen", {}).get(n): yield f"    ! {brief(n)} no longer counts as an answer: {no}"
             else: yield f"    answered by {brief(n)}: {s['said'][n]}"

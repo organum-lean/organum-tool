@@ -1,5 +1,5 @@
 {
- "about": "a mark must say why",
+ "about": "a mark that doesn't say why counts too",
  "kind": "mark",
  "given": {
   "owner": "11111111111111111111111111111111",
@@ -12,6 +12,7 @@
   }
  },
  "expect": {
-  "verdict": "refuse"
+  "verdict": "accept",
+  "counts": true
  }
 }

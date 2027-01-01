@@ -2,16 +2,17 @@
 
   def LivelyPond_people : List String := ["8c1f0b…"]      only records these people entered
   def LivelyPond_sources : List String := ["clinicaltrials.gov"]   only records fetched from these sources
+  def LivelyPond_compared_by : List String := ["8c1f0b…"]      only records that one of these people compared with its source
   def LivelyPond_no_ai : Bool := true      only work for which nobody names an AI
 
-They are part of what a person certifies. This finds the facts; what is refused is Lean's (Organum/PlatformTrust.lean)."""
+They are part of what a person certifies. This finds the facts; what is refused is Lean's (Organum/PlatformTrust.lean, and PlatformVerdict.lean for comparisons)."""
 import json, re
 
 from .platform import allowed
 from .project import Problem, script
 
 TAG = re.compile(r"[0-9a-f]{32}|[a-z][a-z0-9-]*:[A-Za-z0-9][\w.@-]*", re.ASCII)      # a maker's tag, or a place and an account there
-ENDS = {"people": "_people", "sources": "_sources", "noAI": "_no_ai"}
+ENDS = {"people": "_people", "sources": "_sources", "noAI": "_no_ai", "compared_by": "_compared_by"}
 MADE = {"Answers": re.compile(r"(?m)^/-! An answer to .*?\. Made with (.+)\. -/$"), "Asked": re.compile(r"(?m)^Written with (.+)\. -/$")}
 WRITTEN = r"(?:(?!-/).)*?\bWritten with ([^\n]+?)\.\s*-/"      # at the end of the words above a definition, or of a note `/-! ... -/` for its whole file
 ABOVE, NOTE = re.compile(r"\A/--" + WRITTEN, re.S), re.compile(r"/-!" + WRITTEN, re.S)
@@ -32,8 +33,8 @@ def limits(p, index, challenges):
             continue
         given = read.get(n, {}).get("lists")
         if given is None: raise Problem(f"{n} must be a list of texts, such as [\"8c1f0b…\"]")
-        bad = [x for x in given if not (TAG.fullmatch(x) if k == "people" else re.fullmatch(r"[a-z0-9][a-z0-9.-]*\.[a-z]+", x))]
-        if bad: raise Problem(f"{n}: {bad[0]!r} is not " + ("somebody's tag of 32 letters and digits. It stands in each of their records, and `organum show me` shows yours" if k == "people" else "a source's address without https://, such as clinicaltrials.gov"))
+        bad = [x for x in given if not (TAG.fullmatch(x) if k in ("people", "compared_by") else re.fullmatch(r"[a-z0-9][a-z0-9.-]*\.[a-z]+", x))]
+        if bad: raise Problem(f"{n}: {bad[0]!r} is not " + ("somebody's tag of 32 letters and digits. It stands in each of their records, and `organum show me` shows yours" if k in ("people", "compared_by") else "a source's address without https://, such as clinicaltrials.gov"))
         out.setdefault(c, {"people": None, "sources": None})[k] = given
     return out
 
@@ -97,6 +98,12 @@ def runs(p, index):
     return {n for n, ran in zip(routes, shared(routes=list(routes.values()))["ran"]) if ran} if routes else set()
 
 
+def unknowns(run):
+    """What isn't known of a program's run, in words. Lean says it."""
+    from .platform import shared
+    return shared(run=run)["unknowns"]
+
+
 def origins(p, found):
     """Who entered each record, and where it was fetched, as far as somebody checked it: the tool, for this project's own
     records, and Organum's check, for those in Organum and those that people published. What another file says about itself is no proof."""
@@ -114,6 +121,22 @@ def origins(p, found):
         ais = [*by.ais(), *([reader[1]] if reader else [])] if by else [readers[r["name"]]] if r["name"] in readers else []
         out.append({"ais": list(dict.fromkeys(ais)), "record": r["name"], "who": r["submitter"] if known else None, "source": route.removeprefix("fetch:") if known and not by and route.startswith("fetch:") else None})
     return out + [{"ais": [], "record": n, "who": None, "source": None} for n in found["made"]]
+
+
+def comparisons(p, records):
+    """Who compared each of these records with its source, with what and on which day: {record, who, source, day}. Only people count here: what an AI
+    compared is shown elsewhere. For this project's own records that is what their author kept; what others say counts if they signed it."""
+    from . import challenges as chal, prints, records as rec, share      # which are above this file
+    from .cli import record_ids
+    from .platform import organum
+    index, prints_, theirs = p.index(organum() / "scripts" / "Entries.lean"), {}, share.used(p)
+    ids, kept = record_ids(p, index)[0], rec.notes(p, "compared")
+    out = [{"record": r, "who": n["who"], "source": n["source"], "day": n["when"][:10]} for r in records if (n := kept.get(ids.get(r))) and not n["ai"] and n.get("who")]
+    signed = [s for s in chal.objected(p) if s["says"] in ("compared", "source") and not s["ai"]]
+    if signed:
+        data, words = prints.project(p), {e["name"]: e.get("doc", "") for e in index}
+        prints_ = {n: data.record(n, words[n]) for n in records if n in ids and n in words} | {n: r["fingerprint"] for k in theirs.values() for n, r in k.bundle["records"].items()}
+    return out + [{"record": r, "who": s["tag"], "source": s["with"], "day": s["when"][:10]} for r in records for s in signed if prints_.get(r) in s["about"]]
 
 
 def open_to_all(l):
@@ -162,5 +185,6 @@ def lines(p, l):
     if l["people"] is None and l["sources"] is None: out.append("It may rest on anybody's records, from any source.")
     if l["people"] is not None: out.append("It may rest only on records entered by: " + (", ".join(named(p, t) for t in l["people"]) or "nobody"))
     if l["sources"] is not None: out.append("It may rest only on records fetched from: " + (", ".join(l["sources"]) or "nowhere"))
+    if l.get("compared_by") is not None: out.append("Each record behind it must have been compared with its source by one of: " + (", ".join(named(p, t) for t in l["compared_by"]) or "nobody"))
     if l.get("noAI"): out.append("It asks for work without an AI: what somebody says an AI helped to make doesn't count. Whoever used one and doesn't say so isn't found out")
     return out

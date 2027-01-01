@@ -2,7 +2,7 @@
 which words a claim defines for itself, since a true proof can still mislead there. Made from the last check only."""
 import html, json
 
-from . import claims as cl
+from . import challenges as chal, claims as cl
 from .project import Problem, short, write
 
 STYLE = """body{font:16px/1.55 system-ui,sans-serif;max-width:46rem;margin:2rem auto;padding:0 1rem;color:#1b1b1b;background:#fff}
@@ -53,7 +53,7 @@ def make(p, files):
     if c["challenges"]:
         out.append("<h2>Challenges, and what answers them</h2>")
         for q in c["challenges"]:
-            out.append(f"<article><p><b>{e(q['says'])}</b></p>{p_(p.label(q['name']), 'small')}{p_(q['certified'][0].upper() + q['certified'][1:] + '.', 'warn' if q['doubt'] else 'small')}"
+            out.append(f"<article><p><b>{e(q['says'])}</b></p>{p_(p.label(q['name']), 'small')}{p_(q['certified'][0].upper() + q['certified'][1:] + '.', 'warn' if q['doubt'] else 'small')}{''.join(p_(l.removeprefix('! ') + '.', 'warn' if l.startswith('! ') else 'small') for l in chal.of(q))}"
                        + ("".join(p_(f"{n.rsplit('.', 1)[-1]} no longer counts as an answer: {no}", "warn") if (no := q.get("fallen", {}).get(n)) else p_(f"Answered by {n.rsplit('.', 1)[-1]}: {q['said'][n]}", "small") for n in q["answers"]) or p_("No answer yet.", "small"))
                        + p_(q["corrected"] and f"Corrected since it was certified: {names(q['corrected'])}.", "small") + lean(words.get(q["name"], {}).get("lean")) + "</article>")
     if c["sentences"]:

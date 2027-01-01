@@ -106,7 +106,7 @@ def fingerprint(text):
 def files_hash(p):
     """One hash of everything a check depends on in the project."""
     fs = {*p.modules().values(), *(p.root / r["file"] for r in p.records), *(p.root / f for f in p.software), *plugins.files(p),
-          *(f for r in p.records for f in records.originals(p, r)), *p.root.glob("claims/*.json"), *(f for d in ("challenges", "compared", "retractions") for f in p.root.glob(f"{d}/*.json")), *p.paper_files(), *p.root.glob("used/*"), *p.root.glob("Used/*.lean"),
+          *(f for r in p.records for f in records.originals(p, r)), *p.root.glob("claims/*.json"), *(f for d in ("challenges", "challenges/more", "compared", "retractions") for f in p.root.glob(f"{d}/*.json")), *p.paper_files(), *p.root.glob("used/*"), *p.root.glob("Used/*.lean"),
           *(p.root / f for f in ("organum.toml", "lakefile.toml", "lakefile.lean", "lean-toolchain"))}
     lines = [f"{f.relative_to(p.root).as_posix()} {hashlib.sha256(f.read_bytes()).hexdigest()}\n" for f in fs if f.is_file()]
     return hashlib.sha256("".join(sorted(lines)).encode()).hexdigest()[:16]

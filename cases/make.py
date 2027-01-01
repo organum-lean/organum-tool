@@ -102,18 +102,21 @@ def facts():
     case("intake", "a-run", "an entry that is what a program gave", {**good, "route": "run: python dice.py seed.txt"}, {**OK, "ran": True})
     case("intake", "no-maker", "an entry that doesn't say who made it", {**good, "submitter": ""}, NO)
     case("intake", "no-source", "an entry that leaves its source blank, instead of `none` or `unknown`", {**good, "source": ""}, NO)
-    case("intake", "unknown-way", "an entry that came in by no way the rules know", {**good, "route": "somehow"}, NO)
+    case("intake", "unknown-way", "an entry that came in by a way without a name of its own", {**good, "route": "somehow"}, {**OK, "ran": False})
+    case("intake", "unknown-source", "an entry that says that its source isn't known", {**good, "source": "unknown"}, {**OK, "ran": False})
     run = {"command": "python dice.py seed.txt", "language": "Python", "version": "3.13.1", "code": [{"file": "dice.py", "fingerprint": "a" * 64}],
            "inputs": [{"file": "seed.txt", "fingerprint": "b" * 64}], "output": "c" * 64, "who": ONE, "day": "2026-12-29"}
     case("run", "complete", "a run with everything needed to repeat it", run, OK)
     case("run", "nothing-read", "a program needn't read a file", {**run, "inputs": []}, OK)
-    case("run", "no-version", "a run that doesn't say in which version", {**run, "version": ""}, NO)
+    case("run", "no-version", "a run that leaves its version blank", {**run, "version": ""}, NO)
+    case("run", "unknown-version", "a run that says that its version isn't known", {**run, "version": "unknown"}, OK)
     case("run", "no-program", "a run that doesn't name the file of its program", {**run, "code": []}, NO)
     case("run", "input-without-fingerprint", "a file that could be exchanged without anybody seeing it", {**run, "inputs": [{"file": "seed.txt", "fingerprint": ""}]}, NO)
     mark = {"record": "Organum.Ponds.counts", "reason": "the sensor was broken", "who": ONE, "day": "2026-12-29", "replacement": None}
     case("mark", "by-its-maker", "whoever entered a record says it is wrong, and it is for everybody", {"owner": ONE, "retraction": mark}, {**OK, "counts": True})
     case("mark", "by-somebody-else", "an objection is shown and doesn't count for everybody", {"owner": "2" * 32, "retraction": mark}, {**OK, "counts": False})
-    case("mark", "no-reason", "a mark must say why", {"owner": ONE, "retraction": {**mark, "reason": ""}}, NO)
+    case("mark", "no-reason", "a mark that doesn't say why counts too", {"owner": ONE, "retraction": {**mark, "reason": ""}}, {**OK, "counts": True})
+    case("mark", "no-day", "and so does one without a day", {"owner": ONE, "retraction": {**mark, "day": ""}}, {**OK, "counts": True})
     case("mark", "replaced-by-itself", "a record can't be its own replacement", {"owner": ONE, "retraction": {**mark, "replacement": mark["record"]}}, NO)
 
 
@@ -146,7 +149,7 @@ def the_keys():
     moved = change(A); moved[1] = times(moved[1], DAY9)
     s("announcement-changed", "the day of the change is not the one that was signed", moved, C, NO)
     s("change-before-the-first", "a key that takes over before the one it follows", change(A, {"since": "2026-11-01T00:00:00Z"}), C, NO)
-    a, c, x = ({"key": k[1], "spare": "", "since": d} for k, d in ((A, DAY1), (C, DAY5), (X, DAY1)))
+    a, c, x = ({"key": k[1], "spare": "", "since": d, "bySpare": False} for k, d in ((A, DAY1), (C, DAY5), (X, DAY1)))
     def k(name, about, known, offered, time, expect): case("key", name, about, {"known": known, "offered": offered, "time": time}, expect)
     k("first-seen", "a maker nobody has heard of yet", [], [a], DAY5, OK)
     k("known", "the key that is known", [a], [a], DAY9, OK)
@@ -156,6 +159,11 @@ def the_keys():
     k("old-key-that-day", "the old key ends at the very moment the new one starts", [a, c], [a], DAY5, NO)
     k("another-key", "another key under the same tag", [a], [x], DAY9, NO)
     k("another-change", "a different change of key than the one that is known", [a, c], [a, {**x, "since": DAY5}], DAY9, NO)
+    by_spare = {**x, "since": DAY5, "bySpare": True}
+    k("two-changes", "two changes of key, both announced by the old key: neither counts", [[a, c], [a, {**x, "since": DAY5}]], [a, c], DAY9, NO)
+    k("the-spare-decides", "of two changes of key, the one that the spare key announced counts", [[a, c], [a, by_spare]], [a, by_spare], DAY9, OK)
+    k("against-the-spare", "and the other one doesn't", [[a, c], [a, by_spare]], [a, c], DAY9, NO)
+    k("the-spare-came-later", "also when the other one was known first", [a, c], [a, by_spare], DAY9, OK)
 
 
 # ---------------------------------------------------------------- published files
@@ -197,7 +205,7 @@ def files():
     f("record-left-out", "a record that the file doesn't list", NO, lambda x: x.update(records={}))
     m = {"record": N + "counts", "reason": "the sensor was broken", "who": b["maker"]["tag"], "day": "2026-12-29", "replacement": None}
     f("record-marked-wrong", "its maker says that a record is wrong", OK, lambda x: x["wrong"].update({N + "counts": m}))
-    f("mark-without-a-reason", "a mark that doesn't say why", NO, lambda x: x["wrong"].update({N + "counts": {**m, "reason": ""}}))
+    f("mark-without-a-reason", "a mark that doesn't say why counts too", OK, lambda x: x["wrong"].update({N + "counts": {**m, "reason": ""}}))
     f("mark-by-somebody-else", "a mark in somebody else's name", NO, lambda x: x["wrong"].update({N + "counts": {**m, "who": ONE}}))
     f("not-declared", "its maker doesn't say that they may share it", NO, lambda x: x["declared"].update(mayShare=False))
 

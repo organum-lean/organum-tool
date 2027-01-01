@@ -1,8 +1,8 @@
 /-! Follows `Behind.lean`. What the last decision about an answer needs from the compiled project. Usage:
-`lean --run <file> Mod.A ... -- Theorem.a Challenge.a Theorem.b Challenge.b ...`. Prints one JSON line per pair: the `theorem`; `exact`, whether
-Lean's kernel accepts it as a proof of exactly that challenge, with nothing in front; and `behind`: everything that the proof leads to, each with its
+`lean --run <file> Mod.A ... -- Theorem.a Challenge.a Theorem.b Challenge.b ...`. Prints one JSON line per pair: the `theorem`; `holds`, whether
+Lean's kernel accepts it as a proof of what it states; `exact`, whether that is exactly the challenge, with nothing in front; and `behind`: everything that the proof leads to, each with its
 `name`, what it `uses`, and whether it is an `axiom` or a `record`. Whether nothing is missing there is not for this file to say, but for
-`Organum.Platform.decided`.
+`Organum.Platform.outcome`. A challenge `-` asks about a theorem that states none.
 
 Files that don't build on Organum, such as Lean's own and Mathlib's, can't hold a record. They stand there as one, which uses their axioms. -/
 
@@ -25,10 +25,11 @@ unsafe def main (args : List String) : IO Unit := do
   let rec go (l : List String) : IO Unit := match l with
     | t :: c :: more => do
       let (n, c) := (t.toName, c.toName)
-      let exact := match env.find? n with
-        | some (.thmInfo i) => i.type.consumeMData.getAppFn.isConstOf c && i.levelParams.isEmpty &&
-          ((env.toKernelEnv.addDecl {} (.thmDecl { name := `Accepted, levelParams := [], type := i.type, value := mkConst n })) matches .ok _)
-        | _ => false
+      let (holds, exact) := match env.find? n with
+        | some (.thmInfo i) =>
+          let holds := (env.toKernelEnv.addDecl {} (.thmDecl { name := `Accepted, levelParams := i.levelParams, type := i.type, value := mkConst n (i.levelParams.map mkLevelParam) })) matches .ok _
+          (holds, holds && i.type.consumeMData.getAppFn.isConstOf c && i.levelParams.isEmpty)
+        | _ => (false, false)
       let ((), seen) := (reach env n).run {}
       let (mine, others) := seen.toList.partition ours
       let made := makesRecord env mine
@@ -38,7 +39,7 @@ unsafe def main (args : List String) : IO Unit := do
       let rows := mine.map fun m =>
         let (own, other) := (usedBy env m).partition ours
         entry m.toString (own.map toString ++ if other.isEmpty then [] else [rest]) ((env.find? m) matches some (.axiomInfo _)) ((env.find? m).any (isRecord env) || made.contains m)
-      IO.println (Json.mkObj [("theorem", t), ("exact", exact),
+      IO.println (Json.mkObj [("theorem", t), ("holds", holds), ("exact", exact),
         ("behind", toJson (rows ++ [entry rest (axioms.map toString) false false] ++ axioms.map fun a => entry a.toString [] true false))]).compress
       go more
     | _ => return

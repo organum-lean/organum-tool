@@ -1,6 +1,6 @@
 /-! Follows `Behind.lean`. Whose records a declaration rests on, by whatever way it reaches them. Usage: `lake env lean --run Whose.lean Mod.A ... -- Name.a ...`.
 Prints one JSON line per name: `lists`, for a definition that is a list of texts; `flag`, for one that is true or false; the `module` it is in; `records`, each with its `name`, the `module` it is in,
-and the `submitter` and `route` it states, if they are written out; and `made`, what else on the way makes a record without being one. -/
+what it was made `from`, and the `submitter`, `route`, `source` and day (`entered`) it states, if they are written out; and `made`, what else on the way makes a record without being one. -/
 
 /-- a text once computed, if it comes down to one written out. -/
 def text? (e : Expr) : MetaM (Option String) := do
@@ -35,7 +35,8 @@ unsafe def main (args : List String) : IO Unit := do
           let part (f : Name) := do text? (← mkAppM f #[← mkAppM `Organum.Record.intake #[c]])
           let mod := (env.getModuleIdxFor? m).map fun i => env.header.moduleNames[i.toNat]!.toString
           records := records.push <| Json.mkObj [("name", toJson m.toString), ("module", toJson mod),
-            ("submitter", toJson (← part `Organum.Intake.submitter)), ("route", toJson (← part `Organum.Intake.route))]
+            ("submitter", toJson (← part `Organum.Intake.submitter)), ("route", toJson (← part `Organum.Intake.route)),
+            ("source", toJson (← part `Organum.Intake.source)), ("entered", toJson (← part `Organum.Intake.entered)), ("from", toJson (((mi.value? (allowOpaque := true)).map madeFrom |>.getD []).map toString))]
       let lists ← if ci.type.isAppOfArity ``List 1 && ci.type.appArg!.isConstOf ``String then texts? (mkConst s.toName) else pure none
       let flag ← if ci.type.isConstOf ``Bool then
           match ← withTransparency .all (whnf (mkConst s.toName)) with

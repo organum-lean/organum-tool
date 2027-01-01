@@ -19,7 +19,7 @@ A case says in `about` what it is about, in `kind` and `given` what is asked, an
 | `mark` | a record's `owner`, and somebody's mark that the record is wrong | `verdict`, and whether the mark `counts` for everybody |
 | `tag` | a public key | `tag` |
 | `signed` | the text of an `entry` and a `signature` | `verdict`: whether its maker signed it, with a key that belongs to their tag |
-| `key` | the keys `known` for a tag, those that some work `offered`, and the `time` when it was signed | `verdict` |
+| `key` | the keys `known` for a tag (one list, or several that part from each other), those that some work `offered`, and the `time` when it was signed. `bySpare` says that the spare key announced a key, and not the key before it | `verdict` |
 | `file` | a published file, in base64, before anybody else has checked it | `verdict`, and the fingerprint of its `entry` |
 
 A verdict is `accept` or `refuse`. An answer is a Lean text that is read after the library and inside its names, and the theorem that answers is called `answer`.

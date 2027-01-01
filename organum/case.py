@@ -1,6 +1,6 @@
 """Whether this tool follows the rules that every Organum program shares: `python -m organum.case CASE` answers one case of the test set
 in `cases/`. It asks the same functions that the commands use, and decides nothing itself."""
-import base64, json, os, sys, tempfile
+import base64, json, os, re, sys, tempfile
 from pathlib import Path
 
 from . import cli, keys, prints, records as rec, share, trust
@@ -21,12 +21,12 @@ def signed(g):
 
 
 def key(g):
-    """Work of a maker whose keys are known already, signed at a certain time by the last of the keys it names."""
+    """Work of a maker whose keys are known already, as one list or as several that part, signed at a certain time by the last of the keys it names."""
     offer = {"tag": "t", "digest": "d", "signed": True, "keys": g["offered"], "attestation": {"check": "c", "computer": "github-hosted", "digest": "d", "repository": "r", "time": g["time"]}}
-    return verdict(shared(policy={"checks": ["c"], "blocked": [], "keys": [["t", g["known"]]], "allowed": ["t"]}, offers=[offer])["unused"][0][0])
+    return verdict(shared(policy={"checks": ["c"], "blocked": [], "keys": [["t", l] for l in (g["known"] if g["known"] and isinstance(g["known"][0], list) else [g["known"]])], "allowed": ["t"]}, offers=[offer])["unused"][0][0])
 
 
-def intake(g): return verdict("it leaves something blank, or names no known way in" if shared(intakes=[g])["incomplete"][0] else None, ran=shared(routes=[g["route"]])["ran"][0])
+def intake(g): return verdict("it leaves something blank" if shared(intakes=[g])["incomplete"][0] else None, ran=shared(routes=[g["route"]])["ran"][0])
 
 
 def run(g): return verdict(shared(run=g)["unrun"])
@@ -44,7 +44,7 @@ def file(g):
 
 def started(folder, text):
     """A project with this one Lean file."""
-    who = keys.start()
+    who = found[1] if (found := re.search(r'submitter := "([0-9a-f]{32})"', text)) else keys.start()
     for f, t in template("Ponds", who, "tester").items(): write(folder / f, t)
     p = Project(folder)
     rec.refresh(p); without_example(p)

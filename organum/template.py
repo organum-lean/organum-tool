@@ -21,7 +21,7 @@ submitter = "{submitter}"      # your tag in Organum: the fingerprint of your ke
 called = {json.dumps(called, ensure_ascii=False)}      # only for people to read
 software = ["analysis.py"]      # Python files whose functions follow Lean definitions
 
-# One entry per data file. `from` is program, instrument, person or paper.
+# One entry per data file. `from` is program, instrument, person, paper or other.
 [[records]]
 name = "counts"
 file = "data/counts.csv"

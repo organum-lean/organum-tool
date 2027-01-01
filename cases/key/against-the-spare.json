@@ -1,0 +1,54 @@
+{
+ "about": "and the other one doesn't",
+ "kind": "key",
+ "given": {
+  "known": [
+   [
+    {
+     "key": "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIP3YMcUv5RIp7wBWLbxpfz0XcWgvEMK3Uujq0gePYIOZ",
+     "spare": "",
+     "since": "2026-12-01T00:00:00Z",
+     "bySpare": false
+    },
+    {
+     "key": "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAII7s1FjqJf9kX55fg/k9EWRfCq8yNzA0a+ZNrDiYybSo",
+     "spare": "",
+     "since": "2026-12-05T00:00:00Z",
+     "bySpare": false
+    }
+   ],
+   [
+    {
+     "key": "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIP3YMcUv5RIp7wBWLbxpfz0XcWgvEMK3Uujq0gePYIOZ",
+     "spare": "",
+     "since": "2026-12-01T00:00:00Z",
+     "bySpare": false
+    },
+    {
+     "key": "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIEvAm5kOQ7gQPThDqGMoc7UMi0AjCb8dnsHl5RKIGMqc",
+     "spare": "",
+     "since": "2026-12-05T00:00:00Z",
+     "bySpare": true
+    }
+   ]
+  ],
+  "offered": [
+   {
+    "key": "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIP3YMcUv5RIp7wBWLbxpfz0XcWgvEMK3Uujq0gePYIOZ",
+    "spare": "",
+    "since": "2026-12-01T00:00:00Z",
+    "bySpare": false
+   },
+   {
+    "key": "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAII7s1FjqJf9kX55fg/k9EWRfCq8yNzA0a+ZNrDiYybSo",
+    "spare": "",
+    "since": "2026-12-05T00:00:00Z",
+    "bySpare": false
+   }
+  ],
+  "time": "2026-12-09T00:00:00Z"
+ },
+ "expect": {
+  "verdict": "refuse"
+ }
+}

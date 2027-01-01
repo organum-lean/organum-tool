@@ -10,12 +10,13 @@
   organum certify NAME       say that a challenge's Lean asks for what its words say; with --explain, your AI puts the Lean in plain words first
   organum answer NAME FILE   check an answer to a challenge, and keep it if it is right; without FILE, your AI tries
   organum find [WORDS]       what is known in your project, and then what others published; with --here, only your project
-  organum show NAME          one statement: whether it holds, who certified what it answers, and the records it rests on.
+  organum show NAME          one statement: whether it holds, who certified what it answers, and the records it rests on. With --verdict, for programs.
                              Also: show claims, show page, show log, show me
   organum check              check everything again: data, proofs, challenges, software and the paper's sentences
   organum publish            publish the project in your own repository on GitHub, where Organum's check runs and GitHub signs that it passed
   organum use OWNER/PROJECT  build on what somebody published; without a name, see whether anything in use changed; with --stop, end it
-  organum withdraw NAME      take a record of yours out; with --wrong "why", it stays and is marked as wrong
+  organum withdraw NAME      take a record of yours out; with --wrong "why", it stays and is marked as wrong. That also works for your certification
+                             of a challenge, and for what somebody else made it is an objection, which readers see
 
 Rarely needed:
   organum set                your name, your key, or the AI you connect: set name, set key, set ai
@@ -30,9 +31,9 @@ import argparse, contextlib, datetime, difflib, io, json, re, shlex, subprocess,
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
-from . import again, ai, base, keys, prints, before as bef, challenges as chal, checkup, claims as cl, drafting, entering as ent, explain as exp, me, page as pg, plugins, records as rec, sentences, share, software, trust, why
+from . import again, ai, base, keys, prints, before as bef, challenges as chal, checkup, claims as cl, drafting, entering as ent, explain as exp, me, page as pg, plugins, records as rec, sentences, share, software, trust, verdicts, why
 from .platform import Log, describe, files_hash, fingerprint, organum, shared
-from .project import OLD, Problem, Project, build, find_lean, short as whose, write
+from .project import OLD, Problem, Project, build, find_lean, script, short as whose, write
 from . import show as showing, signatures as sig
 from .template import example, template, without_example
 
@@ -159,7 +160,7 @@ def seen_again(p, unseen):
 
 def again_named(p, a):
     """Something that has a name here already: a draft that waits for somebody to look, or a record whose file changed."""
-    if a.about or a.run_ or a.origin or a.detail or a.ask or a.ai or a.originals or a.made_by or a.type or a.shape or a.name or a.id and a.file not in ent.waiting(p):
+    if a.about or a.run_ or a.ran or a.made_from or a.origin or a.detail or a.ask or a.ai or a.originals or a.made_by or a.type or a.shape or a.name or a.id and a.file not in ent.waiting(p):
         raise Problem(f"{a.file} is in this project already, so these options have no use. To enter it as it is now: organum record {a.file}. To start over: organum withdraw {a.file}")
     if a.file in ent.waiting(p): return settle(p, ent.draft(p, a.file) | ({"id": a.id} if a.id else {}), a.unseen, a.despite)      # as it is now
     if a.despite:
@@ -268,6 +269,7 @@ def taken_back(p, file):
     try: s = sig.read(json.loads((p.root / file).read_text(encoding="utf-8")))
     except (OSError, ValueError): s = None
     if not s: raise Problem(f"{file} is not a signed statement")
+    if s["says"] in sig.STAY: raise Problem("a certification can't be taken back. Say that it was wrong: organum withdraw NAME --wrong \"why\"" if s["says"] == "certified" else "a mark that something is wrong can't be taken back. If you were wrong, say so where people will read it")
     key = keys.own(p.submitter)
     if not key or s["tag"] != p.submitter: raise Problem("only whoever signed it can take it back, with their key")
     return sig.keep(p, sig.sign(key, p.who, [s["id"]], "back")).relative_to(p.root).as_posix()
@@ -284,13 +286,55 @@ def withdraw(a):
     if a.replaced_by and a.wrong is None: raise Problem("--replaced-by goes with --wrong \"why\"")
     if a.wrong is not None:
         if not a.wrong.strip(): raise Problem("say why, for whoever reads it: --wrong \"the sensor was broken\"")
-        return retract(p, a)
+        if any(r.get("name") == a.name for r in p.records) or any(i.split("@")[0] == a.name for i in Log(p).entered()): return retract(p, a)
+        return object_(p, a)
     if a.name in ent.waiting(p) and not any(r.get("name") == a.name for r in p.records):
         r = ent.draft(p, a.name); ent.drop(p, a.name)
         print(f"dropped the draft {a.name}; {', '.join([r['file'], *r.get('originals', [])])} is still there"); return
     try: left = rec.remove(p, a.name)
     except Problem as e: raise Problem(f"{e}\nIf it is wrong, it can stay and be marked: organum withdraw {a.name} --wrong \"why\"" if "still used" in str(e) else str(e))
     print(f"took {a.name} out of the project; {left} is still there")
+
+
+def object_(p, a):
+    """Say that something other than one's own record is wrong. Whoever gave a certification ends it with that. What is said of anything else is signed, readers see
+    it, and it ends nothing: an objection to somebody else's record or certification, or a notice about a definition or a statement, whoever wrote that."""
+    if a.replaced_by: raise Problem("--replaced-by is for a record of your own")
+    like = lambda n: n.removeprefix("Organum.") == a.name.removeprefix("Organum.") or n.endswith("." + a.name)
+    certs, others, used = {n: cs for n, cs in chal.certifications(p).items() if like(n)}, share.asked(p), share.used(p)
+    theirs = {n: k for k in used.values() for n in [*k.bundle["records"], *k.bundle["challenges"], *(d["name"] for d in k.listing if d["kind"] != "record")] if like(n)}
+    said, lines = {}, {}
+    if not certs and not theirs:
+        build(p.root)
+        lines = {e["name"]: e["kind"] == "claim" for e in p.index(organum() / "scripts" / "Entries.lean") if e["kind"] != "record" and like(e["name"])}
+    there = {*certs, *theirs, *lines}
+    if len(there) != 1: raise Problem(f"there is more than one {a.name}. Give the whole name: {', '.join(sorted(n.removeprefix('Organum.') for n in there))}" if there else f"no {a.name} here: no record, no certified challenge, no definition and no claim")
+    full, reason, day, says = next(iter(there)), " ".join(a.wrong.split()), keys.now(), "wrong"
+    if full in theirs and full in theirs[full].bundle["records"]:
+        about, called = theirs[full].bundle["records"][full]["fingerprint"], f"{full.rsplit('.', 1)[-1]}, a record by {theirs[full].called(80)}"
+    elif full in certs or full in others:
+        cs = [(c, None) for c in chal.given(others[full]["all"], chal.objected(p), full, others[full]["fingerprint"])] if full in others else certs[full]
+        mine = [(c, f) for c, f in cs if c.get("who") == p.submitter and not (c.get("wrong") and not c.get("signed")) and c["ai"] == bool(a.ai) and (not a.ai or c["by"] == a.ai)]
+        if a.ai and not mine and full in certs: raise Problem(f"{chal.brief(full)} has no such certification that still stands")
+        c, f = (mine or [(c, f) for c, f in cs if not c.get("wrong")] or [(None, None)])[0]
+        if not c: raise Problem(f"{chal.brief(full)} has no such certification that still stands")
+        about, called = chal.name_of(c), f"the certification of {chal.brief(full)}, {chal.certifier(c)}"
+        if mine and f and not c.get("signed"):
+            write(f, json.dumps({**c, "wrong": {"reason": reason, "who": p.submitter, "by": p.who, "ai": a.ai or "", "when": day}}, indent=1, ensure_ascii=False) + "\n")
+            print(f"marked as wrong: {called}\n  Answers to it stay proved, and are no longer accepted because of it. This can't be taken back. To certify it anew: organum certify {chal.brief(full)}\n"
+                  f"  kept in {f.relative_to(p.root).as_posix()}. Commit it, and whoever reads the project sees it"); return
+        if mine: said = {"what": "You certified it, so this ends that.", "ask": "Do you say that it was wrong"}
+    else:
+        theorem = lines.get(full, any(d["name"] == full and d["kind"] == "claim" for d in theirs[full].listing) if full in theirs else False)
+        about, called, says = chal.noted(p, {full: theorem})[full], f"the {'statement' if theorem else 'definition'} {chal.brief(full)}", "fails"
+        said = {"what": "This is a notice: it ends nothing, and readers see it with every result whose statement " + ("is this one." if theorem else "uses that definition."), "ask": "Do you say that it does not hold, or is faulty"}
+    at_terminal("signs an objection")
+    if not (key := keys.own(p.submitter)): raise Problem(share.NO_KEY.format(p.submitter))
+    print(f"This is about {called}. {said.get('what', 'You did not make it, so what you say is an objection: readers see it, and it ends nothing.')} It is signed with your key, is public once it is published, and can't be taken back."
+          + (f" Readers see that {a.ai}, an AI, says it, and that you let it use your key." if a.ai else ""))
+    if not person_says(f"{said.get('ask', 'Do you say that it is wrong')}, because: {reason}"): raise Problem("not signed")
+    f = sig.keep(p, sig.sign(key, p.who, [about], says, why=reason, ai=a.ai or ""))
+    print(f"✓ signed, in {f.relative_to(p.root).as_posix()}. It is published with this project. Or send that file to whoever made it, who can put it in their own folder `signatures` and publish again")
 
 
 def retract(p, a):
@@ -417,6 +461,8 @@ def check(a):
         if rest := [n.rsplit(".", 1)[-1] for n in by_name if n not in seen]: print(f"  not yet: {again.names(rest)}")
     if free := [n.rsplit(".", 1)[-1] for n in by_name if not any(r.get("checkup") and n == f"Organum.{p.name}.{r['name']}" for r in p.records)]:
         print(f"\n! The tool didn't check the data of {again.names(free)} when it was entered, since that was written in Lean or with an older version of the tool.")
+    for r in p.records:
+        if old := rec.outdated(p, r, by_name): print(f"\n! {r['name']} was made from {again.names(old)} as it was before a correction. If that changes it, make it again and correct {r['file']}")
     if told_of: print("\nRetracted:\n" + "\n".join(f"  {rec.retracted_as(t)}" for t in told_of.values()))
     for s in asked:
         s["fallen"] = {c["name"]: f"it rests on {again.names([whose(r) for r in bad])}, which " + ("was marked as wrong" if any(by_name.get(r) in told_of for r in bad) else "no longer stands") for c in claims if c["name"] in s["answers"]
@@ -424,6 +470,9 @@ def check(a):
     if asked: print("\nChallenges:\n" + "\n".join(chal.lines(asked)))
     if new := chal.uncertified(p, index, {s["name"] for s in asked} | {s.get("lean") for s in stated}):
         print(f"\nNot certified: {again.names([n.removeprefix(f'Organum.{p.name}.') for n in new], 6)}. If somebody should answer it, read it and certify it: organum certify NAME")
+    if (fails := [s for s in chal.objected(p) if s["says"] == "fails"]) and claims:      # what people say of definitions and conditions that something here uses
+        for n, l in chal.notices(p, p.lean_json(script("Stated"), *p.all_modules(), "--", *(c["name"] for c in claims)), fails).items():
+            for x in l: print(f"! {x['called']} ({x['who']}){', through an AI, ' + x['ai'] + ',' if x['ai'] else ''} says that {chal.brief(x['about'])}{'' if x['about'] == n else ', which ' + chal.brief(n) + ' uses,'} is faulty or doesn't hold, {x['day']}: {x['why']}. This ends nothing: read it, and decide")
     if p.before: print("\nAnswers put to use:\n" + "\n".join(bef.used(p, asked)))
     if stated: print("\n" + cl.tree(stated))
     for c in claims:
@@ -535,6 +584,9 @@ def show_statement(a):
     """One statement or more, for a person or, with --json, for a program that draws it. With --text, an answer in Markdown whose links are checked."""
     if len(a.names) == 1 and not a.json and (part := {"claims": claims, "page": page, "log": history, "me": lambda a: (identity(), connected())}.get(a.names[0])): part(a); return
     p = Project()
+    if a.verdict:
+        if not a.names: raise Problem("say of what: organum show NAME --verdict")
+        print(json.dumps(given if len(given := verdicts.of(p, a.names)) > 1 else given[0], ensure_ascii=False, indent=1)); return
     if a.text: print(json.dumps(showing.linked(p, sys.stdin.read()), ensure_ascii=False)); return
     if not a.names: raise Problem("say which: organum show NAME. Also: show claims, show page, show log, show me")
     views = showing.views(p, a.names)
@@ -578,9 +630,39 @@ def to_certify(p, name):
     return index, ch, by_name, helped
 
 
+def certify_theirs(p, a, full, c):
+    """Say of somebody else's challenge that its Lean asks for what its words say. That is a signed statement, since their file can't speak for others."""
+    at_terminal("signs what you say about somebody else's challenge")
+    if not (key := keys.own(p.submitter)): raise Problem(share.NO_KEY.format(p.submitter))
+    show, told = lambda t: "\n".join("  " + l for l in t.splitlines()), cl.tell(p, [full])[full]
+    limits = trust.limits(p, [{"name": n} for n in c["beside"]], [full]).get(full)
+    print(f"\nIn words, by {c['wrote']}:\n{show(c['says'])}\n\nIn Lean:\n" + "\n\n".join(show(f"{n} : {d}") for n, d in told["meaning"])
+          + (f"\n\nTyped into it, so no record says where it comes from: {', '.join(typed)}" if (typed := chal.typed_in([d for _, d in told["meaning"]])) else "") + "\n\nWhose records count:\n" + "\n".join("  " + l for l in trust.lines(p, limits))
+          + "\n\nWhat you say is signed with your key, is public once it is published, and can't be taken back. If you were mistaken, you can mark it as wrong." + (f" Readers see that {a.ai}, an AI, says it, and that you let it use your key." if a.ai else ""))
+    if not person_says("Does the Lean ask for exactly what the words say"): raise Problem("not certified")
+    f = sig.keep(p, sig.sign(key, p.who, [c["fingerprint"]], "certified", ai=a.ai or ""))
+    print(f"✓ certified and signed, in {f.relative_to(p.root).as_posix()}. It is published with this project. Or send that file to {c['by']}: with `organum certify {full.rsplit('.', 1)[-1]} --signed FILE` it goes into their project")
+
+
+def certified_by(p, a):
+    """Take in what somebody else signed: that a challenge of this project asks for what its words say."""
+    try: item = json.loads(Path(a.signed).read_text(encoding="utf-8")); s = sig.read(item)
+    except (OSError, ValueError): s = None
+    if not s or s["says"] != "certified": raise Problem(f"{a.signed} is not a signed certification, or it was changed")
+    index, ch, by_name, _ = to_certify(p, a.challenge)
+    if ch["fingerprint"] not in s["about"]: raise Problem(f"what is signed there is about something else than {chal.brief(ch['name'])} as it is now")
+    c, = chal.signed_by([s], ch["name"], ch["fingerprint"])
+    f = chal.write_down(p, index, {**c, "by": share.one_line(c["by"], 80)}, ch, by_name)
+    sig.keep(p, item)
+    print(f"✓ {chal.certifier(c)} (tag {c['who']}), signed\n  kept in {f.relative_to(p.root).as_posix()} and in signatures/; commit both")
+
+
 def certify(a):
     p = Project()
     if a.ai is not None and not a.ai.strip(): raise Problem("name the AI: --ai NAME")
+    if a.signed: return certified_by(p, a)
+    others = share.asked(p)
+    if full := next((n for n in others if n.removeprefix("Organum.") == a.challenge.removeprefix("Organum.")), None): return certify_theirs(p, a, full, others[full])
     earlier = None
     if a.earlier:
         try: day = datetime.date.fromisoformat(a.earlier)
@@ -722,18 +804,21 @@ def marked(p, by_name):
 def put(p, a, file, stem, place):
     """Judge the file, and keep it if it is an answer. True if it was refused."""
     index = p.index(organum() / "scripts" / "Entries.lean")
-    kept, others = chal.saved(p), share.asked(p)
+    kept, others = {n: [c for c, _ in l] for n, l in chal.certifications(p).items()}, share.asked(p)
     their = [n for n in others if n.removeprefix("Organum.") == a.challenge.removeprefix("Organum.")]
     entry = {"name": their[0], "module": others[their[0]]["module"]} if their else chal.find(index, a.challenge)
     full, short = entry["name"], entry["name"].removeprefix("Organum.").removeprefix(p.name + ".")
-    if their: kept[full] = {"ai": others[full]["doubt"]}
+    if their: kept[full] = others[full]["all"]
     if full not in kept: raise Problem(f"nobody has certified {short} yet, so an answer to it would mean nothing: organum certify {short}")
     told = cl.tell(p, [full])
     by_name, _ = record_ids(p, index)
     if their: told[full]["doc"] = others[full]["says"]
     ch = chal.about(told, full, trust.limits(p, [{"name": n} for n in others[full]["beside"]] if their else index, [full]).get(full), None if their else prints.project(p))
-    if not their and chal.old_form(kept[full]): raise Problem(f"{short} was certified with an older version of the tool, whose fingerprints other programs can't make. Certify it again first: organum certify {short}")
-    if not their and not chal.same(kept[full], ch): raise Problem(f"{short} changed since it was {chal.certifier(kept[full])}. Certify it again first")
+    if not their and chal.old_form(kept[full][0]): raise Problem(f"{short} was certified with an older version of the tool, whose fingerprints other programs can't make. Certify it again first: organum certify {short}")
+    if not their:
+        first, kept[full] = kept[full][0], [c for c in kept[full] if chal.same(c, ch)]
+        if not kept[full]: raise Problem(f"{short} changed since it was {chal.certifier(first)}. Certify it again first")
+    if all(c.get("wrong") for c in kept[full]): raise Problem(f"whoever certified {short} marked that as wrong: {kept[full][0]['wrong']['reason']}. An answer would mean nothing until it is certified again")
     try: text = file.read_text(encoding="utf-8-sig")
     except UnicodeDecodeError: raise Problem(f"{a.file} is not saved as UTF-8")
     r, whole, seal = chal.judge(p, file, text, entry["module"], full, stem, a.ai)
@@ -753,13 +838,13 @@ def put(p, a, file, stem, place):
     write(place, chal.described(whole, r["answers"], short))
     try:
         build(p.root)
-        no, behind = chal.decide(p, [(x["theorem"], full) for x in r["answers"]], {full: (others[full]["fingerprint"] if their else ch["fingerprint"], kept[full] if not their else others[full], ch["limits"])}, marked(p, by_name))
-        no = {n: w for n, w in no.items() if w}
+        said, behind = chal.weighed(p, [(x["theorem"], full) for x in r["answers"]], {full: (others[full]["fingerprint"] if their else ch["fingerprint"], kept[full], ch["limits"])}, marked(p, by_name))
+        no = {n: x["why"] for n, x in said.items() if x["why"]}
     except Problem:
         place.unlink(); raise
     if no:
         place.unlink()
-        more = "" if chal.trust.open_to_all(ch["limits"]) else f"\n  Whose records count is up to whoever asks. To allow more, they change {short}_people or {short}_sources and certify it again"
+        more = "" if chal.trust.open_to_all(ch["limits"]) else f"\n  Whose records count is up to whoever asks. To allow more, they change {short}_people, {short}_sources or {short}_compared_by and certify it again"
         print(f"✗ refused: {'; '.join(dict.fromkeys(no.values()))}{more}")
         return 1
     index = p.index(organum() / "scripts" / "Entries.lean") if any(x["defined"] for x in r["answers"]) else index
@@ -778,7 +863,8 @@ def put(p, a, file, stem, place):
         if not ch["records"] and x["about"]: print("  measured: this is true of what was recorded there. It isn't proved for other cases")
         elif not ch["records"]: print("  ! If the challenge is about results, this shows nothing about them: no source is kept for its data")
     for line in theirs: print(f"  {line}")
-    if chal.doubt(kept[full]): print(f"  ! the challenge was {others[full]['certified'] if their else chal.certifier(kept[full])}")
+    if chal.doubt(kept[full][0]): print(f"  ! the challenge was {others[full]['certified'] if their else chal.certifier(kept[full][0])}")
+    for line in chal.of({"certifications": chal.told(kept[full], chal.objected(p), p.known)}): print(f"  {line}")
     if their: print(f"  the challenge was {others[full]['certified']}. When you publish this project, the answer is found with it")
     if a.ai: print(f"  made with an AI: {a.ai}")
     elif not sys.stdin.isatty(): print("  if an AI helped to make it, say so with --ai NAME, so that readers know")
@@ -827,9 +913,12 @@ def main():
     c("--originals", action="append", help="the files the table was made from, such as \"data/originals/*.json\"; may be repeated")
     c("--made-by", help="the program that makes the table: it gets their paths, one per line, and prints CSV")
     c("--run", dest="run_", metavar="COMMAND", help="run a program now, and enter the table it prints with the details of the run: \"python dice.py 100\"")
-    c("--with", dest="with_", metavar="LANGUAGE VERSION", help="with --run: what ran it, the version last, such as \"C, gcc 14.2.0\"; Python is found by itself")
+    c("--with", dest="with_", metavar="LANGUAGE VERSION", help="with --run or --ran: what ran it, the version last, such as \"C, gcc 14.2.0\"; --run finds Python by itself")
     c("--code", action="append", metavar="FILE", help="with --run: a file of the program, if not the first one the command names; may be repeated")
     c("--inputs", action="append", metavar="FILE", help="with --run: a file it reads, if the command doesn't name it; may be repeated")
+    c("--ran", metavar="COMMAND", help="a program gave this file before: the command, or unknown. --with, --code and --inputs say more, and what you leave out is written down as unknown")
+    c("--ran-on", metavar="DAY", help="with --ran: on which day, such as 2026-12-25")
+    c("--made-from", action="append", metavar="NAME", help="a record or a result that this was made from; may be repeated. If that is ever marked as wrong, so is what rests on this")
     c("--again", action="store_true", help="run the program of this record again, and say whether it still gives the same")
     c("--typed", action="store_true", help="type the rows yourself")
     c("--ask", metavar="WHAT", help="have your AI read the file, and say what to look for: \"each group's size and mean, from table 2\"")
@@ -848,16 +937,18 @@ def main():
     c("--explain", action="store_true", help="have your AI say in plain words what the Lean asks for, before you answer")
     c("--earlier", metavar="DAY", help="it was certified before, on this day (2026-12-25); it keeps that day")
     c("--by", help="with --earlier: who certified it, if not you"); c("--evidence", help="with --earlier: where that can be seen, such as a commit")
+    c("--signed", metavar="FILE", help="take in what somebody else signed: that they certify this challenge")
     c = command("answer", answer, ("challenge", None), ("file", "?"))
     c("--name", help="what to call the answer in the project; by default, the name of its file")
     c("--ai", metavar="NAME", help="the AI that helped to make it; readers will see it. Without a file: which of your AIs tries")
     c = command("find", find, ("words", "*")); c("--here", action="store_true", help="only in this project"); c("--no-ai", action="store_true", help="leave out what was made with an AI")
     c = command("show", show_statement, ("names", "*"))
-    c("--json", action="store_true", help="for a program that draws it"); c("--text", action="store_true", help="read an answer in Markdown and check its links to statements")
+    c("--json", action="store_true", help="for a program that draws it"); c("--verdict", action="store_true", help="what may be said of a result, with everything that this rests on, as JSON for other programs"); c("--text", action="store_true", help="read an answer in Markdown and check its links to statements")
     command("check", check)("--claims", action="store_true", help="list every claim, however many")
     command("publish", publish)
     command("use", use, ("project", "?"))("--stop", action="store_true", help="take somebody's work out of this project again")
     c = command("withdraw", withdraw, ("name", "?")); c("--wrong", metavar="WHY", help="keep it, marked as wrong, with the reason"); c("--replaced-by", metavar="NAME", help="with --wrong: the record that holds the right data")
+    c("--ai", metavar="NAME", help="with --wrong: it is this AI that says so, or whose certification it is")
     c("--example", action="store_true", help="take out the example a new project starts with")
     c = sub.add_parser("set"); c.set_defaults(run=set_); c.add_argument("what", choices=("name", "key", "ai")); c.add_argument("value", nargs="?"); c = c.add_argument
     c("--replace", action="store_true", help="make a new key, announced by the key in FILE: yours, or your spare key if yours is lost or stolen"); c("--since", metavar="DAY", help="with --replace: the day from which the old key no longer counts, if it was stolen")

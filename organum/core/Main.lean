@@ -3,7 +3,7 @@ import Organum.PlatformShown
 import Organum.PlatformEntry
 import Organum.PlatformTrust
 import Organum.PlatformShared
-import Organum.PlatformDecide
+import Organum.PlatformVerdict
 import Organum.Standard
 import Lean.Data.Json
 import Std.Data.HashMap
@@ -19,10 +19,11 @@ and `lean`, the public steps written as Lean. With `"shown": [found, ...]` or `"
 question, also what a reader is told about each, in `shown` and `asked`: a name, the words, and whether it holds.
 With `"drafts": [draft, ...]`, what the record of each says about how it came in, and why it may not be entered yet (or null).
 With `"limits"`, `"ais"` and `"origins"`, in `refusals`, why an answer that these AIs helped to make and that rests on these records is refused.
-With `"answer"`, in `unaccepted`, why it is not accepted; with `"run"`, in `unrun`, why that run may not be entered; with `"mark"`, in `unmarked`, why that mark may not
+With `"answer"`, in `unaccepted`, why it is not accepted; with `"run"`, in `unrun`, why that run may not be entered, and in `unknowns` what isn't known of it; with `"mark"`, in `unmarked`, why that mark may not
 be made; with `"marks"`, in `wrong`, the records that count as wrong and in `objections` what others say; with `"intakes"`, in `incomplete`, which of them leave something
-blank; with `"routes"`, in `ran`, which of these ways in are a program's.
-With `"decide"`, in `undecided`, why a theorem isn't accepted as an answer, or null: from everything `behind` it, as Proof.lean read it, and the `question`.
+blank; with `"routes"`, in `ran`, which of these ways in are a program's; with `"keys"`, in `counting`, which of these signatures count as their maker's.
+With `"judge"`, in `outcome`, what may be said of a theorem: whether it is `refused`, `proved` or `accepted`, `why` it isn't more, and which certifications stand. That
+comes from everything `behind` it, as Proof.lean read it, and what is `known`.
 With `"publication"`, why it may not be published; with `"policy"` and `"offers"`, for each, why nobody may use it and why this person may not.
 With `"library"`, the records in `"rests"` that no longer stand, those whose source is gone, and the library after the removals in `"removals"`, or why one is refused.
 Every `shown` counts the records in `"fallen"` as gone too. -/
@@ -57,7 +58,9 @@ deriving instance ToJson, FromJson for Removal
 deriving instance ToJson, FromJson for Notice
 deriving instance ToJson, FromJson for Library
 
-deriving instance ToJson, FromJson for Question
+deriving instance ToJson, FromJson for Certified
+deriving instance ToJson, FromJson for Comparison
+deriving instance ToJson, FromJson for Known
 
 /-- one thing behind a proof, as it was read from the compiled files. -/
 structure Behind where
@@ -67,19 +70,32 @@ structure Behind where
   isRecord : Bool
   deriving ToJson, FromJson
 
-/-- the last decision about an answer. `accepted_follows_the_rules` holds of it, since it is `decided` of what was read. Something that is used and
-    isn't in the list was not found, so nothing is accepted then. -/
-structure Decide where
+/-- the last decision about a result. `proved_means` and `accepted_outcome_means` hold of it, since it is `outcome` of what was read. Something that is
+    used and isn't in the list was not found, so nothing is proved then. -/
+structure Judge where
   «theorem» : String
   behind : List Behind
-  question : Question
+  known : Known
   deriving FromJson
 
-def Decide.answer (d : Decide) : Option String :=
+def Judge.answer (d : Judge) : Outcome :=
   let table := Std.HashMap.ofList (d.behind.map fun b => (b.name, b))
   let names := Std.HashSet.ofList (d.behind.map (·.name))
-  decided { uses := fun n => (table[n]?.map (·.uses)).getD [], isAxiom := fun n => table[n]?.any (·.isAxiom), isRecord := fun n => table[n]?.any (·.isRecord), name := id }
-    d.theorem { all := names.toList, has := names.contains, honest := fun _ h => by simpa using h } d.question
+  outcome { uses := fun n => (table[n]?.map (·.uses)).getD [], isAxiom := fun n => table[n]?.any (·.isAxiom), isRecord := fun n => table[n]?.any (·.isRecord), name := id }
+    d.theorem { all := names.toList, has := names.contains, honest := fun _ h => by simpa using h } d.known
+
+/-- something signed at `time` by the last of the keys `offered`, and the lists of keys that are known for that maker. -/
+structure Signing where
+  known : List (List Key)
+  offered : List Key
+  time : String
+  deriving FromJson
+
+/-- the same, for other programs to read. -/
+def read : Outcome → Json
+  | .refused why => Json.mkObj [("verdict", "refused"), ("why", why), ("certified", toJson ([] : List String))]
+  | .proved why => Json.mkObj [("verdict", "proved"), ("why", why), ("certified", toJson ([] : List String))]
+  | .accepted cs => Json.mkObj [("verdict", "accepted"), ("why", Json.null), ("certified", toJson (cs.map (·.id)))]
 
 /-- one removal, with who asks for it and when. -/
 structure Taking where
@@ -99,11 +115,12 @@ def given [FromJson α] (j : Json) (name : String) : Except String (Option α) :
 def general (j : Json) : Except String (List (String × Json)) := do
   let mut out := []
   if let some a ← given (α := Standard.Answer) j "answer" then out := out ++ [("unaccepted", toJson (a.refusal leansAxioms))]
-  if let some d ← given (α := Decide) j "decide" then out := out ++ [("undecided", toJson d.answer)]
-  if let some r ← given (α := Run) j "run" then out := out ++ [("unrun", toJson r.refusal)]
+  if let some d ← given (α := Judge) j "judge" then out := out ++ [("outcome", read d.answer)]
+  if let some r ← given (α := Run) j "run" then out := out ++ [("unrun", toJson r.refusal), ("unknowns", toJson (unknownsOf r))]
   if let some r ← given (α := Retraction) j "mark" then out := out ++ [("unmarked", toJson (refusalToMark r))]
   if let some l ← given (α := List Mark) j "marks" then out := out ++ [("wrong", toJson (Standard.fallen l)), ("objections", toJson (objections l))]
   if let some l ← given (α := List Intake) j "intakes" then out := out ++ [("incomplete", toJson (l.map (!complete ·)))]
+  if let some l ← given (α := List Signing) j "keys" then out := out ++ [("counting", toJson (l.map fun s => countsAs s.known s.offered s.time))]
   if let some l ← given (α := List String) j "routes" then out := out ++ [("ran", toJson (l.map fun r => ran ⟨"", "", r, ""⟩))]
   return out
 

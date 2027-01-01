@@ -19,11 +19,12 @@ from .project import HERE, Problem, build, run, script, write
 HUB = "https://github.com/"
 # Organum's own check, by the exact commits of the versions that count. Whatever name one is called by, a commit's content can't change.
 WORKFLOW = HUB + "organum-lean/organum-tool/.github/workflows/check-and-attest.yml"
-CHECKS = [f"{WORKFLOW}@{c}" for c in ("74ab231c39e92388bad64e105c94055c45fd9d8e",)]
+CHECKS = [f"{WORKFLOW}@{c}" for c in ("84011ed93dd186425af09975dc72423f3f43b6d6",)]
+FAULTY = {"called": "the list that comes with this version of the tool", "address": HUB + "organum-lean/organum-tool", "day": "2026-12-31", "versions": []}      # versions of Lean that are known to be faulty, each as {"version", "why", "source"}
 BLOCKLIST = "https://raw.githubusercontent.com/organum-lean/organum-tool/main/blocklist.txt"
 OURS = "organum-lean"      # the account of Organum's own projects
 LARGEST = 100 * 2**20      # bytes, of a published file once unpacked
-STANDARD, TAG = "0.1", "organum-"      # the version of the rules that a published file follows, and what the names of versions start with
+STANDARD, TAG = "0.2", "organum-"      # the version of the rules that a published file follows, and what the names of versions start with
 PARTS = ("entry.json", "entry.sig", "check.json", "attestation.json", "signatures.json")
 KEY = re.compile(r"([A-Z]\w*)_([0-9a-f]{32})", re.ASCII)
 MADE = "published/organum.zip"      # where the author's computer puts the signed file
@@ -31,15 +32,30 @@ MADE = "published/organum.zip"      # where the author's computer puts the signe
 
 def chosen():
     """Whose check and whose blocklist count on this computer: Organum's own, unless the person says otherwise in checks.toml, beside me.toml."""
+    return choices()[:2]
+
+
+def faulty():
+    """The versions of Lean that are known to be faulty: those that the tool names, and those that this person does, who may write only the number."""
+    return ["leanprover/lean4:v" + x.rsplit(":", 1)[-1].removeprefix("v") if x.rsplit(":", 1)[0] in (x, "leanprover/lean4") else x for x in [*(v["version"] for v in FAULTY["versions"]), *choices()[2]]]
+
+
+def faulty_list():
+    """Which list of faulty versions a verdict went by."""
+    return {**{k: FAULTY.get(k, "") for k in ("called", "address", "day")}, **({"also": choices()[2]} if choices()[2] else {})}
+
+
+def choices():
     from .me import settings
     f = settings().with_name("checks.toml")
-    if not f.is_file(): return CHECKS, BLOCKLIST
+    if not f.is_file(): return CHECKS, BLOCKLIST, []
     try: t = tomllib.loads(f.read_text(encoding="utf-8"))
     except tomllib.TOMLDecodeError as e: raise Problem(f"{f}: {e}")
-    checks, listed = t.get("checks", CHECKS), t.get("blocklist", BLOCKLIST)
-    if set(t) - {"checks", "blocklist"} or not (isinstance(checks, list) and checks and all(isinstance(c, str) and re.fullmatch(r"https://github\.com/[\w./-]+@[0-9a-f]{40}", c) for c in checks)) or not (isinstance(listed, str) and listed.startswith("https://")):
+    checks, listed, bad = t.get("checks", CHECKS), t.get("blocklist", BLOCKLIST), t.get("faulty", [])
+    if not (isinstance(bad, list) and all(isinstance(x, str) for x in bad)): raise Problem(f'{f}: `faulty` names versions of Lean, such as faulty = ["4.0.0"]')
+    if set(t) - {"checks", "blocklist", "faulty"} or not (isinstance(checks, list) and checks and all(isinstance(c, str) and re.fullmatch(r"https://github\.com/[\w./-]+@[0-9a-f]{40}", c) for c in checks)) or not (isinstance(listed, str) and listed.startswith("https://")):
         raise Problem(f'{f} says whose check and whose blocklist count: checks = ["https://github.com/OWNER/REPOSITORY/.github/workflows/FILE.yml@FULL_COMMIT"], blocklist = "https://..."')
-    return checks, listed
+    return checks, listed, bad
 
 
 def toolchain(): return (HERE / "core" / "lean-toolchain").read_text(encoding="utf-8").strip()
@@ -110,9 +126,13 @@ class Package:
     def by(self): return f"{self.called()} (tag {self.tag}, GitHub account {self.facts['owner'] if self.facts else 'unknown'})"
 
     def certified(self, name):
-        """Who certified a challenge, as the author of this file says it."""
+        """Who certified a challenge first, as the author of this file says it."""
         from .challenges import certifier      # which is above this file
         return one_line(certifier(self.bundle["challenges"][name]))
+
+    def certifications(self, name):
+        c = self.bundle["challenges"][name]
+        return [{"challenge": name, **{k: v for k, v in x.items() if k != "also"}} for x in (c, *c.get("also", []))]
 
     def compared(self, name):
         """What Organum's check found when it compared a record with its source, in words, or None."""
@@ -123,7 +143,7 @@ class Package:
         e = self.bundle["records"].get(name) or self.bundle["challenges"].get(name)
         return sig.about(sig.standing(self.signed, known), e["fingerprint"], self.tag, names) if e else []
 
-    def why_wrong(self): return {n: w["reason"] for n, w in self.bundle["wrong"].items()}
+    def why_wrong(self): return {n: w["reason"] or "it is not known why" for n, w in self.bundle["wrong"].items()}
 
 
 def lacks(k, there):
@@ -154,7 +174,8 @@ def sound(raw):
     def certification(c):
         e = c.get("entered") if isinstance(c, dict) else None
         return has(c, "who", "by", "when", "fingerprint") and isinstance(c.get("ai"), bool) and has(c.get("checker"), "name", "version") and isinstance(c.get("limits"), (dict, type(None))) \
-            and (e is None or has(e, "by", "when", "evidence") and isinstance(e.get("ai"), bool)) and (c.get("explained") is None or has(c["explained"], "by", "says"))
+            and (e is None or has(e, "by", "when", "evidence") and isinstance(e.get("ai"), bool)) and (c.get("explained") is None or has(c["explained"], "by", "says")) \
+            and (c.get("wrong") is None or has(c["wrong"], "reason", "who", "by", "when")) and isinstance(c.get("also", []), list) and all("also" not in x and certification(x) for x in c.get("also", []))
     files = lambda l: isinstance(l, list) and all(has(f, "file", "fingerprint") for f in l)
     def run_(r): return has(r, "command", "language", "version", "output", "who", "day") and files(r.get("code")) and files(r.get("inputs"))
     ok = is_text(b.get("project"), b.get("data")) and has(b.get("maker"), "tag", "called") and has(b.get("checker"), "name", "version") and isinstance(b.get("declared"), dict) \
@@ -223,7 +244,17 @@ def notes(p):
     return {"people": n.get("people", {}), "news": n.get("news", {})}
 
 
-def known(people): return [[t, x["keys"]] for t, x in people.items() if "keys" in x]
+def known(people):
+    """The lists of keys known for each tag: more than one, if somebody's keys part."""
+    return [[t, [{"bySpare": False, **k} for k in l]] for t, x in people.items() if "keys" in x for l in (x["keys"], *x.get("other_keys", []))]
+
+
+def met(person, chain):
+    """Keep the keys that a file names for somebody known. If they part from those kept so far, both lists stay, since which one counts needs both."""
+    first, *more = keys.together([l for _, l in known({"": person})], keys.told(chain))
+    person["keys"] = first
+    if more: person["other_keys"] = more
+    else: person.pop("other_keys", None)
 
 
 def policy(p, blocked, more=()):
@@ -275,7 +306,7 @@ def install(root, packages):
 def asked(p):
     """The challenges in what this project uses, each as its author certified it. They can't have changed since: the file is signed."""
     return {n: {"says": one_line(k.bundle["words"].get(n, "")), "certified": f"{k.certified(n)}, in {k.project} by {k.by()}", "by": k.called(), "doubt": bool(c["ai"] or (c.get("entered") or {}).get("ai")), "fingerprint": c["fingerprint"],
-                "module": f"Used.{k.key}", "beside": [d["name"] for d in k.listing]} for k in used(p).values() for n, c in k.bundle["challenges"].items()}
+                "all": k.certifications(n), "wrote": f"{k.called(80)} ({k.tag})" + (f", written with {', '.join(k.wrote(n))}" if k.wrote(n) else ""), "module": f"Used.{k.key}", "beside": [d["name"] for d in k.listing]} for k in used(p).values() for n, c in k.bundle["challenges"].items()}
 
 
 def standing(p, records):
@@ -283,13 +314,19 @@ def standing(p, records):
     here, news = used(p), notes(p)["news"]
     theirs = [r for r in records if (m := re.match(r"Organum\.([A-Z]\w*_[0-9a-f]{32})\.", r)) and m[1] in here]
     if not theirs: return {}, {}
-    items, why, at = [], {}, {}
+    items, why, at, lists = [], {}, {}, {}
+    for t, l in known(notes(p)["people"]): lists.setdefault(t, []).append(l)
+    unsure = [k for k in here.values() if len(lists.get(k.tag, ())) > 1]
+    lost = {k.key for k, ok in zip(unsure, keys.counting([(lists[k.tag], k.keys, k.facts["time"]) for k in unsure])) if not ok}
+    from .challenges import objected      # which is above this file
+    signed_ = {(s["tag"], f): s["why"] or "it is not known why" for s in objected(p) if s["says"] == "wrong" for f in s["about"]}
     for key, k in here.items():
         n = news.get(key, {})
         for d in k.listing:
             if d["kind"] != "record": continue
-            wrong = {**k.why_wrong(), **n.get("wrong", {})}.get(d["name"])
-            why[d["name"]] = "Organum blocks where it was published" if n.get("blocked") else f"its author said it is wrong: {one_line(wrong)}" if wrong else "it isn't there"
+            wrong = {**k.why_wrong(), **n.get("wrong", {})}.get(d["name"]) or signed_.get((k.tag, k.bundle["records"].get(d["name"], {}).get("fingerprint")))
+            if key in lost: wrong = "-"
+            why[d["name"]] = "two new keys of its maker follow the same one, and this is signed with one that doesn't count" if key in lost else "Organum blocks where it was published" if n.get("blocked") else f"its author said it is wrong: {one_line(wrong)}" if wrong else "it isn't there"
             at[d["name"]] = k.facts["at"]
             items.append({"name": d["name"], "owner": k.tag, "on": [], "wrong": wrong, "withdrawn": False, "blocked": bool(n.get("blocked")), "gone": bool(n.get("gone"))})
     said = shared(library={"items": items, "notices": [], "admins": []}, rests=theirs)
@@ -359,12 +396,16 @@ def make(p):
     b = {"used": {n: u.digest for n, u in on.items()}, "data": data}
     said, runs = prints.package(b, on.values(), f"{p.name}_{p.submitter}"), {f"Organum.{p.name}.{r['name']}": rec.run_details(r) for r in p.records if r.get("run")}
     made = {f"Organum.{p.name}.{r['name']}": m for r in p.records if (m := sources.told(p, r))}
+    files = {f"Organum.{p.name}.{r['name']}": {"fingerprint": rec.original_hash(p, r), "kept": True} for r in p.records if r.get("originals") or r.get("fetched_from")}      # the tool keeps every original in the project's folder
     now = {r["id"]: to(r["name"]) for r in own}
-    keep_ = ("who", "by", "ai", "when", "entered", "fingerprint", "checker", "limits", "explained")
+    keep_ = ("who", "by", "ai", "when", "entered", "fingerprint", "checker", "limits", "explained", "wrong", "signed")
+    def certified(cs):
+        first, *more = [{x: c[x] for x in keep_ if x in c} for c, _ in cs]
+        return {**first, **({"also": more} if (more := [c for c in more if c["fingerprint"] == first["fingerprint"]]) else {})}
     return {"standard": STANDARD, "project": p.name, "maker": {"tag": p.submitter, "called": p.who, "keys": k["keys"]}, "checker": {"name": "Lean", "version": toolchain()},
             "declared": publication(p)["declared"], **({"mathlib": {"rev": base.REV, "modules": of}} if of else {}), "words": words,
-            "records": {to(r["name"]): {"fingerprint": said.record(to(r["name"]), r["doc"]), **({"run": runs[r["name"]]} if r["name"] in runs else {}), **({"made": made[r["name"]]} if r["name"] in made else {})} for r in own},
-            "challenges": {to(n): {x: c[x] for x in keep_ if x in c} for n, c in chal.saved(p).items()},
+            "records": {to(r["name"]): {"fingerprint": said.record(to(r["name"]), r["doc"]), **({"run": runs[r["name"]]} if r["name"] in runs else {}), **({"original": files[r["name"]]} if r["name"] in files else {}), **({"made": made[r["name"]]} if r["name"] in made else {})} for r in own},
+            "challenges": {to(n): certified(cs) for n, cs in chal.certifications(p).items()},
             "written": {to(n): ais for n, ais in last["written"].items()},
             "wrong": {to(r["name"]): {"record": to(r["name"]), "reason": w["reason"], "who": w.get("who") or "unknown", "called": w["by"], "day": w["when"][:10],
                                       "replacement": to(f"Organum.{p.name}.{w['replacement']}") if w.get("replacement") else None} for r in own if (w := retracted.get(r["id"]))},
@@ -443,7 +484,8 @@ def untrue(b, on, key, listing):
     """What a file says about itself that isn't so: each fingerprint is made again, and each run and each mark is complete."""
     out, data, routes = [], prints.package(b, on, key), {d["name"]: d["intake"]["route"] for d in listing if "intake" in d}
     for n, c in b["challenges"].items():
-        if data.challenge(n, b["words"].get(n, ""), c.get("limits")) != c["fingerprint"]: out.append(f"{one_line(n)} is not what was certified")
+        if any(data.challenge(n, b["words"].get(n, ""), x.get("limits")) != x["fingerprint"] for x in (c, *c.get("also", []))): out.append(f"{one_line(n)} is not what was certified")
+        if any(x.get("wrong") and x["wrong"]["who"] != x["who"] for x in (c, *c.get("also", []))): out.append(f"a mark on a certification of {one_line(n)} is not by whoever gave that")
     if set(routes) != set(b["records"]): out.append("its records and their fingerprints don't match")
     for n, r in b["records"].items():
         if n in routes and data.record(n, b["words"].get(n, "")) != r["fingerprint"]: out.append(f"the fingerprint of {one_line(n)} is of something else")
@@ -505,7 +547,7 @@ def repository(p):
 def git(p, *a):
     out = run(["git", *a], p.root)
     if out.returncode: raise Problem(f"`git {a[0]}` failed: {(out.stderr or out.stdout).strip()[-400:]}")
-    return out.stdout.strip()
+    return out.stdout.rstrip()
 
 
 def publish(p, ask, yes):
@@ -590,6 +632,10 @@ def use(p, at, yes):
                 if v.key in came and came[v.key].digest != v.digest: raise Problem(f"{u.project}, which you use, needs another version of {v.key}. Update {u.project} first: organum use {u.facts['at']}")
     offers, blocked = [u.offer() for u in came.values()], blocklist()
     doubts = shared(policy=policy(p, blocked), offers=offers)["unused"]
+    before, parted = notes(p), notes(p)
+    for u in came.values():
+        if not u.unsigned and u.facts and (x := parted["people"].get(u.tag)): met(x, u.keys)
+    if parted != before: keep(p, parted)      # also if it is refused below: if somebody's keys part, that is known from now on
     for u, (doubt, _) in zip(came.values(), doubts):
         if doubt: raise Problem(f"{u.project} by {u.by()} can't be used: {doubt}")
     new = [u for u, (_, no) in zip(came.values(), doubts) if no]
@@ -599,9 +645,9 @@ def use(p, at, yes):
               + (f"\n! {u.tag} is your own tag, and it is signed with your key.\n" if u.tag == p.submitter else "")
               + "\nOrganum's check passed on it: Lean accepts every proof. That doesn't show that its records are true.")
         if not yes(f"Use work of {u.called()}, tag {u.tag}, in this project"): raise Problem("nothing was taken in")
-        n["people"][u.tag] = {"called": u.called(80), "keys": keys.told(u.keys), "github": u.facts["owner"]}
-    for u in came.values():      # a key that took over since is the one that counts from now on
-        if len(u.keys) > len(n["people"][u.tag].get("keys", [])): n["people"][u.tag]["keys"] = keys.told(u.keys)
+        n["people"][u.tag] = {**n["people"].get(u.tag, {}), "called": u.called(80), "github": u.facts["owner"]}
+        n["people"][u.tag].setdefault("keys", keys.told(u.keys))
+    for u in came.values(): met(n["people"][u.tag], u.keys)      # a key that took over since is the one that counts from now on
     install(p.root, came.values())
     for u in came.values():
         (p.root / "used" / f"{u.key}.zip").write_bytes(u.alone())
@@ -632,6 +678,9 @@ def look(p):
         if not news.get("blocked") and not now: news["gone"] = True
         elif now and now.key == key and now.facts and not shared(policy=policy(p, []), offers=[now.offer()])["unused"][0][0]:
             news["wrong"] = {**news.get("wrong", {}), **now.why_wrong()}      # a mark can't be taken back
+        if now and now.key == key and now.facts and not now.unsigned and key.rpartition("_")[2] in n["people"]:
+            met(n["people"][now.tag], now.keys)
+            if n["people"][now.tag].get("other_keys"): told.append(f"! The keys of {k.called(80)} ({now.tag}) part: two new ones follow the same key. Only one that the spare key announced counts, and otherwise neither. Ask them which one is theirs")
         n["news"][key], found[key] = news, now
         if now and now.key == key and now.digest == k.digest and len(now.signed) > len(k.signed):      # the same entries, and more people signed them
             if not shared(policy=policy(p, []), offers=[now.offer()])["unused"][0][0]: (p.root / "used" / f"{key}.zip").write_bytes(now.alone())
