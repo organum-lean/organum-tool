@@ -762,7 +762,7 @@ def Stricter (log : List Step) (work : Work) : Prop := KeptRules "Stricter" log 
     expect("a question asked after its values were seen is named", doors(P, ("finish", {})), 0, "HowIWorked holds", "values of its own table were shown: Again")
     expect("and the check still holds", tool("check", cwd=P), 0, "answered by Good.Answers.Work")
     edit(P / "trace/trace.jsonl", '"asked": "Total"', '"asked": "Other"')
-    expect("a changed log", doors(P, ("finish", {})), 0, "the log is broken at step")
+    expect("a changed log", doors(P, ("finish", {})), 0, "the log is broken at step"); edit(P / "trace/trace.jsonl", '"asked": "Other"', '"asked": "Total"')
 
     # what is in a record can't be looked at in its source before a person certified, nor the other way round
     P = closed_project("Hidden")
@@ -960,8 +960,67 @@ theorem answer : WholeText tree [⟨"no immigration", "No frogs came from other 
     expect("a log that an older version began", doors(P, ("finish", {})), 0, "begun by an older version", never=("HowIWorked holds",))
 
     P = closed_project("Late")
-    doors(P, enter, ask(P, "Total")); certify(P, "Total"); doors(P, look); certify(P, "HowIWorked")
-    expect("rules certified after the values were seen", doors(P, ("finish", {})), 0, "Lean refuses it: the log", never=("HowIWorked holds",))
+    doors(P, enter, ask(P, "Total")); certify(P, "Total")
+    expect("no value is shown before the rules are certified", doors(P, look), 0, "hidden until a person certifies HowIWorked", never=("Marshwood",)); certify(P, "HowIWorked")
+    expect("then they open, and the rules were kept", doors(P, look, ("finish", {})), 0, "Marshwood", "HowIWorked holds")
+
+    # the gate: whatever the software asks for, no step happens that breaks a rule
+    from organum import closed, gate
+    P = closed_project("Gate"); doors(P, enter)
+    def tried(name, *steps, last):
+        """The first steps are taken, and the last one is refused, for the reason of this rule. Asked of `note` itself, as if every check of its own in the software were gone."""
+        shutil.rmtree(P / "trace", ignore_errors=True); shutil.rmtree(P / "challenges", ignore_errors=True); closed.at(P)
+        for s in steps: closed.note(s[0], s[1], b"", *s[2:])
+        before = closed.T.read_bytes() if closed.T.exists() else b""
+        try: closed.note(last[0], last[1], b"", *last[2:]); said = "it happened"
+        except gate.Refused as e: said = str(e)
+        expect(f"{name} can't be broken", (int((closed.T.read_bytes() if closed.T.exists() else b"") != before), said), 0, gate.WHY[name])
+    R, C, O = ("certified", "HowIWorked", "person", "rules"), ("certified", "Q", "person"), ("opens", "t", "person", "Q")
+    tried("valuesAfterCertifying", R, C, last=("values", "t"))
+    tried("rulesComeFirst", C, O, last=("values", "t"))
+    tried("rulesComeFirst", R, C, O, ("values", "t"), last=("certified", "Stricter", "person", "rules"))
+    tried("rulesComeFirst", last=("certified", "HowIWorked", "AI", "rules"))
+    tried("onlyIfLeft", ("left", "Q", "person"), last=("certified", "Q2", "AI"))
+    tried("allFixedFirst", R, ("method", "Q"), ("method", "Q2"), ("list", "1"), ("listed", "Q", "AI", "1"), ("listed", "Q2", "AI", "1"), C, O, last=("values", "t"))
+    tried("methodFirst", ("list", "1"), last=("listed", "Q", "AI", "1"))
+    tried("testedBeforeReal", ("program", "v1", "AI", "p"), ("tested", "v1", "software", "p"), last=("real run", "v2", "software", "p"))
+    tried("sameAfterReal", ("tested", "v1", "software", "p"), ("real run", "v1", "software", "p"), ("finished", "v1", "software", "p"), last=("program", "v2", "AI", "p"))
+    tried("samplesStayOut", ("sample", "f"), last=("used", "f", "software", "p"))
+    tried("samplesStayOut", ("used", "f", "software", "p"), last=("sample", "f"))
+    subprocess.run([sys.executable, "-c", "from organum.connect_mcp import main; main()", "--closed", str(P), "team"], capture_output=True)
+    N, W = ("paper", "A", "AI", "a.org"), ("begins", "w1", "software", "A")
+    tried("onePaperEach", N, ("paper", "B", "AI", "b.org"), W, last=("begins", "w1", "software", "B"))
+    tried("onePaperEach", last=("open", "a.org", "w1"))
+    tried("leadOnlyDirects", N, last=("open", "a.org", "AI"))
+    tried("ownQuestions", N, W, ("method", "Q", "w1"), last=("answer", "Q", "AI"))
+    tried("treeByPapers", N, W, last=("in tree", "B", "software"))
+    tried("checkerIsFresh", N, W, last=("checks", "w1", "software"))
+    tried("onlyCheckersCertify", N, W, last=("certify", "Q", "w1"))
+    tried("objectionsHold", ("checks", "c1", "software"), ("objects", "Q", "c1"), ("checks", "c2", "software"), last=("certify", "Q", "c2"))
+    tried("allFixedFirst", ("certified", "OneWorkerEach", "person", "rules"), N, W, ("left", closed.ALL, "person"), ("method", "Q", "w1"), ("method", "Q2", "w1"), ("list", "1"), ("listed", "Q", "AI", "1"), ("listed", "Q2", "AI", "1"), ("checks", "c1", "software"), ("certify", "Q", "c1"), ("certified", "Q", "AI"), O, last=("values", "t"))
+    (P / "Gate/Team.lean").unlink(); closed.at(P)
+    entry = closed.entry
+    closed.entry = lambda s, *a: entry(s[:-1], *a)
+    tried("nothingMissing", ("read", "a"), last=("read", "b"))
+    closed.entry = entry; closed.at(P)
+    closed.note("read", "a", b""); other = [subprocess.Popen([sys.executable, "-c", "import sys; from organum import closed; closed.at(sys.argv[1]); [closed.note('read', str(i), b'') for i in range(20)]", str(P)]) for _ in range(3)]
+    for i in range(20): closed.note("read", str(i), b"")
+    expect("several programs write one log", (sum(o.wait() for o in other), f"{len(closed.steps())} {closed.broken()}"), 0, "None"); closed.at(P)
+    text = closed.T.read_text(encoding="utf-8")
+    for kind, files, names in (("one AI", ("Workflow", "Gate", "AloneGate"), ("kept", "rules_kept", "yes_iff_added", "no_values_without_rules")), ("a team", ("Workflow", "Team", "Gate", "TeamGate"), ("team_kept",))):
+        lean = re.sub(r"(?m)^import .*\n", "", "\n".join((Path(gate.__file__).parent / f"{f}.lean").read_text(encoding="utf-8") for f in files)).replace("PROJECT", "Gate")
+        (P / "Axioms.lean").write_text(lean + "".join(f"\n#print axioms Organum.Gate.{t}" for t in names), encoding="utf-8")
+        out = subprocess.run(["lean", "Axioms.lean"], cwd=P, capture_output=True, text=True, encoding="utf-8")
+        expect(f"Lean checks the proofs of the gate for {kind}, and they assume nothing of their own", (out.returncode, out.stdout), 0, f"Gate.{names[0]}' depends on axioms: [propext, Classical.choice, Quot.sound]", never=("sorry", "warning"))
+    here, gate.HERE = gate.HERE, Path(d) / "broken"; gate.HERE.mkdir()
+    for f in ("Workflow", "Gate", "AloneGate"): (gate.HERE / f"{f}.lean").write_text((here / f"{f}.lean").read_text(encoding="utf-8").replace('("samplesStayOut", samplesStayOut)', '("samplesStayOut", fun _ _ => true)'), encoding="utf-8")
+    try: closed.note("read", "z", b""); said = "it went on"
+    except gate.Down as e: said = str(e)
+    expect("a gate whose proof fails lets nothing through", (int(closed.T.read_text(encoding="utf-8") != text), said), 0, "the gate gives no answer, so nothing can be done here"); gate.HERE = here; closed.at(P)
+    closed.T.write_text(text.replace('"asked": "7"', '"asked": "8"', 1), encoding="utf-8", newline="\n")
+    expect("nor does it go on with a changed log", doors(P, ("read", {"file": "organum.toml"})), 0, "the log is broken at step", never=("submitter",))
+    P = closed_project("Before"); closed.at(P); doors(P); certify(P, "HowIWorked"); closed.unfit = lambda: None; closed.note("certified", "HowIWorked", b"", "person")
+    expect("nor with one that was begun without it", doors(P, ("read", {"file": "organum.toml"})), 0, "begun by an older version of organum, which had no gate", never=("submitter",)); gate.forget()
 
 with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as d:
     # an answer put to use
