@@ -529,6 +529,32 @@ def judge(p, file, text, module, challenge, stem, ai=None):
     except Stopped as e: return {"ok": False, "why": f"it wasn't checked to the end: {e}. Try a proof that takes less"}, "", None
 
 
+def reread(program, text, theorems):
+    """An independent check of proofs in the compiled file: they are written out as text, with everything they rest on down to Lean's own
+    library, and Lean's kernel checks that text from nothing. Gives why it refuses them, or nothing."""
+    with text.open("wb") as f: out = program("leanexport", STEM, "--", *theorems, into=f)
+    if out.returncode: return "the proof can't be written out to be checked independently:\n" + out.stderr.strip()[:400]
+    proved, axioms = written_out(text)
+    if left := [t for t in theorems if re.sub("[«»]", "", t) not in proved]: return f"{left[0]} is missing from the proof as it was written out"      # the check says yes to a text that lacks it
+    if extra := axioms - STANDARD: return f"written out, its proof isn't from Lean's three axioms alone: it uses {', '.join(sorted(extra))}"
+    out = program("leanchecker-paranoid", "--from-export", text)
+    return "Lean's kernel does not accept the proof when it checks it independently, from its text:\n" + (out.stdout + out.stderr).strip()[:400] if out.returncode else None
+
+
+def written_out(text):
+    """The names of the theorems and of the axioms in what `leanexport` wrote. Each name there is a part added to an earlier one."""
+    names, theorems, axioms = {0: ""}, set(), set()
+    with text.open(encoding="utf-8", errors="replace") as f:
+        for l in f:
+            if l.startswith('{"in":'):
+                x = json.loads(l)
+                part = x.get("str") or x["num"]
+                names[x["in"]] = ".".join(filter(None, [names[part["pre"]], str(part.get("str", part.get("i")))]))
+            elif l.startswith('{"thm":'): theorems.add(names[json.loads(l)["thm"]["name"]])
+            elif l.startswith('{"axiom":'): axioms.add(names[json.loads(l)["axiom"]["name"]])
+    return theorems, axioms
+
+
 def judged(p, file, text, module, challenge, stem, ai=None):
     """Without a challenge, for whatever the file proves. ({"ok", "why" or "answers"}, the file as one of the project, whether it was compiled in a sealed space)."""
     title = challenge and challenge.rsplit(".", 1)[-1]
@@ -542,7 +568,7 @@ def judged(p, file, text, module, challenge, stem, ai=None):
         seal, env = sealed(d), lean_env(p)
         env["LEAN_PATH"] = os.pathsep.join([env["LEAN_PATH"], str(d)])
         tools = Path(env["LEAN_SYSROOT"]) / "bin"
-        program = lambda name, *a: watched([*(seal or []), str(tools / name), *map(str, a)], d, {**os.environ, **env}, SECONDS, MEMORY)
+        program = lambda name, *a, into=None: watched([*(seal or []), str(tools / name), *map(str, a)], d, {**os.environ, **env}, SECONDS, MEMORY, into)
         def lean(f, *a):
             if not seal or f.parent == d: return program("lean", *a, f)
             shutil.copy(f, d / "Why.lean")                      # only this folder is open to a sealed command
@@ -568,4 +594,5 @@ def judged(p, file, text, module, challenge, stem, ai=None):
         r = json.loads(line)
         for a in r.get("answers", []):
             if extra := set(a["axioms"]) - STANDARD: return no(f"it is not proved from Lean's three axioms alone: it uses {', '.join(sorted(extra))}", bool(seal))
+        if r["ok"] and (bad := reread(program, d / "answer.txt", [a["theorem"] for a in r["answers"]])): return no(bad, bool(seal))
     return r, full, bool(seal)

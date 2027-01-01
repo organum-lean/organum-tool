@@ -152,7 +152,7 @@ def smart_app_control():
 
 
 def blocked(name):
-    what = "Lean" if Path(name).stem in ("lake", "lean", "leanchecker") else Path(name).name
+    what = "Lean" if Path(name).stem in ("lake", "lean", "leanchecker", "leanchecker-paranoid", "leanexport") else Path(name).name
     who = ("Smart App Control, a protection of Windows, is on and doesn't know all the files of this program" if smart_app_control() else
            "A protection of Windows, such as Smart App Control or a rule of your organization, doesn't allow all the files of this program")
     return f"Windows doesn't let {what} start on this computer, so nothing was checked. {who}. Your project isn't the cause. Leave the protection on: Organum needs another computer for now"
@@ -164,9 +164,10 @@ def starts(cwd):
     if out.returncode: raise Problem(f"Lean can't start on this computer, so nothing was checked (it ended with code {out.returncode}). Your project isn't the cause.\n" + (out.stderr + out.stdout).strip()[-600:])
 
 
-def watched(cmd, cwd, env, seconds, memory):
-    """Run it, and stop it when it takes longer than so many seconds or more than so many MB of memory."""
-    it = subprocess.Popen(cmd, cwd=cwd, env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, encoding="utf-8", errors="replace")
+def watched(cmd, cwd, env, seconds, memory, into=None):
+    """Run it, and stop it when it takes longer than so many seconds or more than so many MB of memory. What it prints goes to the
+    open file `into`, if there is one."""
+    it = subprocess.Popen(cmd, cwd=cwd, env=env, stdout=into or subprocess.PIPE, stderr=subprocess.PIPE, text=True, encoding="utf-8", errors="replace")
     end, wait = time.monotonic() + seconds, 0.2
     try:
         while True:

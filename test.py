@@ -499,6 +499,24 @@ end Organum.Ponds""")
         expect("a person who does", typed("yes", "certify", "LivelyPond"), 0, "certified by tester")
     expect("a right answer", answer("north", north), 0, '✓ accepted: LivelyPond "north"', "rests on: counts", "Ponds/Answers/North.lean")
     expect("the check lists it", tool("check", cwd=P), 0, "answered by Ponds.Answers.North.answer")
+    # the independent check of a proof, from its text: a changed text and one that lacks the proof are both refused
+    def reread(change, name="answer"):
+        from organum import challenges as chal
+        from organum.project import Project, watched
+        with tempfile.TemporaryDirectory() as w:
+            w, env = Path(w), chal.lean_env(Project(P))
+            env["LEAN_PATH"] += os.pathsep + str(w)
+            def program(x, *args, into=None):
+                out = watched([str(Path(env["LEAN_SYSROOT"]) / "bin" / x), *map(str, args)], w, {**os.environ, **env}, 300, 8192, into)
+                if into: into.close(); (w / "text").write_bytes(change((w / "text").read_bytes()))
+                return out
+            (w / f"{chal.STEM}.lean").write_text("theorem answer : 2 + 2 = 4 := rfl\n", encoding="utf-8")
+            program("lean", f"{chal.STEM}.lean", "-o", f"{chal.STEM}.olean")
+            return 0, chal.reread(program, w / "text", [name]) or "accepted"
+    expect("a proof read again from its text", reread(lambda b: b), 0, "accepted")
+    expect("and the text of another one", reread(lambda b: b.replace(b'"natVal":"4"', b'"natVal":"5"')), 0, "does not accept the proof when it checks it independently")
+    expect("a proof that isn't in the text", reread(lambda b: b"\n".join(l for l in b.split(b"\n") if b'"thm"' not in l)), 0, "is missing from the proof as it was written out")
+    expect("or never was", reread(lambda b: b, "another"), 0, "another is missing")
     expect("the same name twice", answer("north", north), 1, "there is an answer named North already")
     expect("a wrong answer", answer("south", f'\ntheorem answer : LivelyPond "south" := {proof}\n'), 1, "✗ refused", "answer is false (south.lean, line 2)")
     expect("a file that Lean doesn't accept", answer("typo", f'theorem answer : LivelyPond "north" := by nonsense\n'), 1, "✗ refused", "typo.lean, line 1")
