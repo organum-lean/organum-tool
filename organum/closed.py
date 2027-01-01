@@ -779,12 +779,8 @@ def finish(challenge=""):
         began, there = [s for s in steps()[:upto] if s["door"] == "begins"], list(dict.fromkeys(s["asked"] for s in steps()[:upto] if s["door"] == "in tree"))
         if not there: return "no tree was accepted yet, and this is about the papers in it. Hand in the tree first"
         work += f" [{', '.join(f'({q(p)}, [{', '.join(q(s['asked']) for s in began if s['about'] == p)}])' for p in dict.fromkeys(s['about'] for s in began))}] [{', '.join(map(q, there))}]"
-    text = f"""import {NAME}.Data.{name[0].upper() + name[1:]}
-import {home_of(challenge)}
-
-theorem answer : {challenge} ({name}.value.map fun r => ⟨r.n, r.who, r.did, r.what, r.about, r.before, r.mark⟩) {work} := by
-  unfold {challenge}; decide +kernel
-"""
+    log = f"({name}.value.map fun r => ⟨r.n, r.who, r.did, r.what, r.about, r.before, r.mark⟩)"
+    text = f"import {NAME}.Data.{name[0].upper() + name[1:]}\nimport {home_of(challenge)}\n\n" + (in_parts(challenge, log, work) or f"theorem answer : {challenge} {log} {work} := by\n  unfold {challenge}; decide +kernel\n")
     with tempfile.TemporaryDirectory() as d:
         f = Path(d) / f"Work{upto}.lean"
         f.write_text(text, encoding="utf-8")
@@ -798,6 +794,37 @@ theorem answer : {challenge} ({name}.value.map fun r => ⟨r.n, r.who, r.did, r.
         "".join(f"- program {c}: {a} versions, {b} real runs, {d} finished\n" for c, a, b, d in made) + "".join(f"- can't be done: {s}\n" for s in stopped) + \
         (f"NOT FINISHED: no answer to {', '.join(open_)} was accepted. This shows only that the rules were kept so far. Tell the person so first.\n" if open_ else "") + \
         "It rests on this software having written down every step. Someone with access to this computer could rewrite the whole log. What you do from now on isn't in it: use `finish` again."
+
+
+def in_parts(challenge, log, work):
+    """The proof about a long log, each rule as a theorem of its own, so that Lean needs little memory at a time. None for a challenge of another form than the usual two: that is proved in one piece."""
+    lean = "".join((P / NAME / f"{m}.lean").read_text(encoding="utf-8") for m in ("Workflow", "Team") if (P / NAME / f"{m}.lean").exists())
+    body = lambda n: re.sub(r"\s+", " ", m[1]) if (m := re.search(rf"(?ms)^def {n} .*?: Prop :=(.*?)(?=^(?:def|theorem|instance|/--|/-!|end)|\Z)", lean)) else ""
+    usual, mine = body("KeptRules"), body(challenge)
+    tail = "papers ≠ [] ∧ papers = papersIn log ∧ team = teamIn log"
+    if not mine.strip().startswith(f'KeptRules "{challenge}" log work') or re.sub(r'KeptRules "\w+" log work|Always \w+ log|∧|\s|' + re.escape(tail), "", mine): return None
+    rules = lambda t: [x.replace("(rulesComeFirst rules)", f'(rulesComeFirst "{challenge}")') for x in re.findall(r"Always (\w+|\(rulesComeFirst rules\)) log", t)]
+    parts, names = [], []
+    def part(says, first=""):
+        names.append(f"part{len(names) + 1}"); parts.append(f"theorem {names[-1]} : {says} := by {first}decide +kernel\n"); return names[-1]
+    kept = [part(f"Always {r} theLog") for r in rules(usual)]
+    w = "theWork"
+    told = [part(f"{w}.steps = theLog.length"), part(f"{w}.questions = (certifiedIn theLog).map (fun c => (c, triesIn theLog c))", "simp only [tries_fast]; "), part(f"{w}.late = lateIn theLog", "rw [late_fast]; "),
+            part(f'{w}.byAI = once ((theLog.filter fun s => s.did == "certified" && s.who == "AI").map (·.what))'), part(f"{w}.programs = programsIn theLog", "rw [programs_fast]; "),
+            part(f'{w}.cannot = (theLog.filter (·.did == "cannot")).map (·.what)'), part(f'{w}.lastMark = (theLog.getLast?.map (·.mark)).getD ""')]
+    close = lambda l: f"⟨{', '.join(l)}⟩"
+    own, rest = work[:work.rindex("⟩") + 1], work[work.rindex("⟩") + 1:].strip()
+    proof = close([*kept, f"work_parts {close(told)}"])
+    if tail in mine:
+        lists = re.match(r"(\[.*\]) (\[[^\]]*\])$", rest, re.S)
+        proof = close([proof, *[part(f"Always {r} theLog") for r in rules(mine)], part(f"{lists[2]} ≠ ([] : List String)"), part(f"{lists[2]} = papersIn theLog"), part(f"{lists[1]} = teamIn theLog")])
+    return f"{fast()}\nabbrev theLog : List Step := {log}\nabbrev theWork : Work := {own}\n\n" + "".join(parts) + f"\ntheorem answer : {challenge} {log} {work} := by\n  unfold {challenge} KeptRules; exact {proof}\n"
+
+
+def fast():
+    """What lets Lean check a long log, with the proofs that it means the same: for one AI, or also for a team."""
+    t = (Path(__file__).parent / "Fast.lean").read_text(encoding="utf-8")
+    return t if team.on() else t.split("/-! And the rules for a team. -/")[0]
 
 
 def broke(challenge, name):
@@ -926,11 +953,13 @@ def logs(transcript):
     place, begun = Path(transcript).parent, datetime.datetime.fromisoformat(first["at"].replace("Z", "+00:00")).timestamp() if first else 0
     if not first: return None, "nothing was used yet"
     files = sorted(f for f in place.rglob("*.jsonl") if f.stat().st_mtime >= begun - 1)      # other sessions in this folder and sub-agents too
-    used, refused, typed, talked = {}, set(), 0, 0
+    used, refused, typed, talked, since = {}, set(), 0, 0, "9"
     try:
         for f in files:
             for l in f.read_text(encoding="utf-8").splitlines():
-                c = (json.loads(l).get("message") or {}).get("content") or []
+                line = json.loads(l)
+                since = min(since, line.get("timestamp") or "9")
+                c = (line.get("message") or {}).get("content") or []
                 if isinstance(c, str): typed += "<bash-input>" in c; continue
                 for b in c:
                     if b["type"] == "tool_result":
@@ -943,7 +972,7 @@ def logs(transcript):
     done = [v for k, v in used.items() if k not in refused]
     other = sorted({n for n, _ in done if gate(n)})
     seen = Counter(call_of(n[len(TOOLS):], a) for n, a in done if n.startswith(TOOLS))
-    wrote = Counter(s["call"] for s in steps() if s.get("call"))
+    wrote = Counter(s["call"] for s in steps() if s.get("call") and s["at"] >= since[:19])      # what an earlier session did, on another machine, isn't in this log
     said = []
     if other: said.append("Other tools were used: " + ", ".join(other) + ".")
     if typed: said.append(f"{typed} command(s) were typed into the session with an exclamation mark, and Claude saw what they gave.")

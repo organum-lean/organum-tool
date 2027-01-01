@@ -125,9 +125,10 @@ def hook(event):
     say = lambda t: {"hookSpecificOutput": {"hookEventName": kind, "additionalContext": t}}
     if kind == "UserPromptSubmit":
         if (done := typed(event.get("prompt", ""))) is None:
+            if not team.persons(event.get("prompt", "")): return {}
             f = closed.P / "trace" / "said.md"      # for a checker, which gets the person's words from here and not from the lead
             f.parent.mkdir(exist_ok=True)
-            with f.open("a", encoding="utf-8", newline="\n") as o: o.write(event.get("prompt", "").strip() + "\n\n")
+            with f.open("a", encoding="utf-8", newline="\n") as o: o.write(team.persons(event["prompt"]) + "\n\n")
             return {}
         left = wanted()
         return say("The software read this message before you, and did this:\n" + "\n".join(done) + (f"\nStill waiting for the person: {', '.join(left)}." if left else "\nNothing waits for the person any more, so go on.")

@@ -330,7 +330,7 @@ namespace Organum.{p.name}
 
 {rows_as}
 
-/-- {comment(r['about'])} ({len(rows)} rows). {came(p, r)}.{by}{kept_from(p, r)}{checkup.told(r)} -/
+{"set_option maxRecDepth 1000000 in" + chr(10) if the_log(r) and len(rows) > 800 else ""}/-- {comment(r['about'])} ({len(rows)} rows). {came(p, r)}.{by}{kept_from(p, r)}{checkup.told(r)} -/
 def {r['name']} : Record (List {shape or row}) :=
   {{ value :=
    {value},
@@ -339,10 +339,15 @@ def {r['name']} : Record (List {shape or row}) :=
 
 end Organum.{p.name}
 """
-    if len(text.encode()) > MAX_BYTES:
+    if len(text.encode()) > MAX_BYTES and not the_log(r):
         raise Problem(f"{r['name']}: {len(text.encode()) // 1000} KB as Lean, and Organum takes files under 100 KB. "
                       "Split the table into several files, one [[records]] entry each.")
     return text
+
+
+def the_log(r):
+    """Whether this is the log of a closed project, which can't be split: one proof is about all of it."""
+    return (r.get("run") or {}).get("command", "").startswith("organum-mcp --closed . log ")
 
 
 def buildable(p, r, text):
