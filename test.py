@@ -502,7 +502,8 @@ end Organum.Ponds""")
     # the independent check of a proof, from its text: a changed text and one that lacks the proof are both refused
     def reread(change, name="answer"):
         from organum import challenges as chal
-        from organum.project import Project, watched
+        from organum.project import Project, find_lean, watched
+        find_lean()
         with tempfile.TemporaryDirectory() as w:
             w, env = Path(w), chal.lean_env(Project(P))
             env["LEAN_PATH"] += os.pathsep + str(w)
