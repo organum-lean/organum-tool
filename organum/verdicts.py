@@ -75,9 +75,7 @@ def of(p, names):
         records = [record(r, who) for r in sorted(found[n]["records"], key=lambda r: r["name"])]
         days = [share.looks(p).get(k.key) for k in theirs.values() if any(owner(r["name"]) is k for r in records)]      # one for each work that a record is from
         certified = chal.told(about_[c][1], statements, p.known, chal.makers(p, c)) if c else []
-        used, todo, come = set(), [d["name"] for d in s["definitions"] if d["record"]], {r["name"]: r["from"] for r in found[n]["records"]}
-        while todo:      # what the statement uses, and what those records were made from
-            if (r := todo.pop()) not in used: used.add(r); todo += come.get(r, [])
+        used = {*s["records"]}      # what the statement uses, and what those records were worked out or made from
         stand = [y for y in certified if y["id"] in x["certified"]] if x["verdict"] == "accepted" else [y for y in certified if y["signed"] and not y["wrong"] and next(z for z in about_[c][1] if chal.name_of(z) == y["id"])["fingerprint"] == about_[c][0]]
         module = entry[n]["module"] if n in entry else None
         challenge = c and {"name": c, "words": doc(c), "written_by": authors.get(c, "unknown"), "certifications": certified, "limits": about_[c][2] or None}
