@@ -215,7 +215,7 @@ def build(cwd, explain=None, instead=None):
 
 @contextlib.contextmanager
 def alone(root):
-    """One command at a time in this project: the others wait. Whatever this one starts belongs to it. The system frees it if a program dies."""
+    """One command at a time in this project or folder: the others wait. Whatever this one starts belongs to it. The system frees it if a program dies."""
     f = Path(root).resolve() / ".organum" / "busy"
     if os.environ.get("ORGANUM_BUSY") == str(f): yield; return
     f.parent.mkdir(exist_ok=True)
@@ -232,11 +232,15 @@ def alone(root):
         while True:
             try: take(); break
             except OSError:
-                if not said and sys.stderr.isatty(): print("another command is at work in this project, so this one waits", file=sys.stderr)
+                if not said and sys.stderr.isatty(): print("another command is at work here, so this one waits", file=sys.stderr)
                 said = True; time.sleep(0.1)
+        outer = os.environ.get("ORGANUM_BUSY")
         os.environ["ORGANUM_BUSY"] = str(f)
         try: yield
-        finally: os.environ.pop("ORGANUM_BUSY", None); leave()
+        finally:
+            if outer: os.environ["ORGANUM_BUSY"] = outer
+            else: del os.environ["ORGANUM_BUSY"]
+            leave()
 
 
 def write(path, text):
