@@ -1071,6 +1071,7 @@ def logs(transcript):
                         if b.get("is_error") and (CLOSED in why or why.startswith("<tool_use_error>Error: No such tool available")): refused.add(b["tool_use_id"])
                     if b["type"].endswith("tool_use"): used[b["id"]] = b["name"], b["input"]
     except (ValueError, KeyError, TypeError, AttributeError, OSError) as e: return None, f"Claude Code's own log has a form that can't be read here ({type(e).__name__})"
+    if since == "9": since = ""      # a log without times is compared with every step
     if not used or not talked: return None, "no use of any tool was found in Claude Code's own log, so its form has probably changed"
     done = [v for k, v in used.items() if k not in refused]
     other = sorted({n for n, _ in done if gate(n)})
