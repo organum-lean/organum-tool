@@ -127,9 +127,10 @@ def hook(event):
     if kind == "UserPromptSubmit":
         try:
             if (done := typed(event.get("prompt", ""))) is None:
+                if not team.persons(event.get("prompt", "")): return {}
                 f = closed.P / "trace" / "said.md"      # for a checker, which gets the person's words from here and not from the lead
                 f.parent.mkdir(exist_ok=True)
-                with f.open("a", encoding="utf-8", newline="\n") as o: o.write(event.get("prompt", "").strip() + "\n\n")
+                with f.open("a", encoding="utf-8", newline="\n") as o: o.write(team.persons(event["prompt"]) + "\n\n")
                 return {}
             left = wanted()
         except Down as e: return say(f"The software read this message before you, and could enter nothing: {e}. Tell the person exactly this, and stop.")

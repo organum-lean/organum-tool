@@ -186,17 +186,17 @@ theorem still_stands {deepest known tree} (order : tree.all (·.inOrder deepest 
 
 /-! For the page that the software makes: the tree as text. -/
 
-def line (l : List String) : String := "[" ++ ", ".intercalate (l.map String.quote) ++ "]"
+def pageLine (l : List String) : String := "[" ++ ", ".intercalate (l.map String.quote) ++ "]"
 def refText (r : Ref) : String := s!"{r.1} {r.2}"
 
 def Place.text (x : Place) : String :=
   let (kind, why) := match x.ending with | .tested .. => ("tested", "") | .derived _ => ("derived", "") | .follows => ("follows", "") | .printed w => ("printed", w) | .cannot w => ("cannot", w) | .noClaim w => ("noClaim", w)
-  "[\"place\", " ++ ", ".intercalate [line [x.sentence.source, toString x.sentence.n, x.sentence.words, toString x.depth, kind, why, x.says], line x.assumes, line (x.needs.map refText)] ++ "]"
+  "[\"place\", " ++ ", ".intercalate [pageLine [x.sentence.source, toString x.sentence.n, x.sentence.words, toString x.depth, kind, why, x.says], pageLine x.assumes, pageLine (x.needs.map refText)] ++ "]"
 
 /-- the tree, the assumptions and what is lost without them, taken from an accepted answer. -/
 def pageOf {text deepest named tree assumptions whatIf} (_ : Formalizes text deepest named tree assumptions whatIf) : String :=
-  "\n".intercalate (tree.map Place.text ++ assumptions.map (fun a => "[\"assumption\", " ++ line [a.name, a.words] ++ "]") ++
-    whatIf.map fun w => "[\"without\", " ++ line [match w.1 with | .assumption a => a | .sentence r => refText r] ++ ", " ++ line (w.2.map refText) ++ "]")
+  "\n".intercalate (tree.map Place.text ++ assumptions.map (fun a => "[\"assumption\", " ++ pageLine [a.name, a.words] ++ "]") ++
+    whatIf.map fun w => "[\"without\", " ++ pageLine [match w.1 with | .assumption a => a | .sentence r => refText r] ++ ", " ++ pageLine (w.2.map refText) ++ "]")
 
 /-! Made-up texts: a good tree is accepted and bad ones are refused. -/
 
