@@ -4,23 +4,26 @@ import datetime, functools, hashlib, json, os, re, shutil, sys
 from pathlib import Path
 
 from . import plugins, records
-from .project import HERE, Problem, build, run
+from .project import HERE, Problem, alone, build, run
 
 CORE = HERE / "core"
 FILES = ("Main.lean", "lakefile.toml", "lean-toolchain")
 
 
 def program():
-    """The compiled Lean program; built on first use, once per version of its source."""
+    """The compiled Lean program; built on first use, once per version of its source. Others that start meanwhile wait for it."""
     version = hashlib.sha256(b"".join((CORE / f).read_bytes() for f in FILES)).hexdigest()[:12]
     home = Path.home() / ".organum" / f"platform-{version}"
     exe = home / ".lake" / "build" / "bin" / ("organum-platform.exe" if os.name == "nt" else "organum-platform")
-    if not exe.is_file():
-        print("Building the platform (first use only) ...", file=sys.stderr, flush=True)
-        home.mkdir(parents=True, exist_ok=True)
-        for f in FILES:
-            shutil.copy(CORE / f, home / f)
-        build(home)
+    if exe.is_file() and (home / "built").is_file(): return str(exe)
+    home.mkdir(parents=True, exist_ok=True)
+    with alone(home):
+        if not (exe.is_file() and (home / "built").is_file()):
+            if not exe.is_file(): print("Building the platform (first use only) ...", file=sys.stderr, flush=True)
+            for f in FILES:
+                shutil.copy(CORE / f, home / f)
+            build(home)
+            (home / "built").touch()
     return str(exe)
 
 
