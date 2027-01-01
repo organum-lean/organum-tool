@@ -69,17 +69,29 @@ def left_to_ai():
     return lambda name: name in l or ALL in l
 
 
+def plain(stem):
+    """A challenge's name as the AIs use it: without the namespace inside the project in which it stands, such as `Range` for `Smith2020.Range`, unless two would be called the same."""
+    short = stem.rsplit(".", 1)[-1]
+    return short if sum(f.stem.rsplit(".", 1)[-1] == short for f in (P / "challenges").glob("*.json")) < 2 else stem
+
+
+def kept_as(name):
+    """The file that holds a certification, found by either name."""
+    f = P / "challenges" / f"{name}.json"
+    return f if f.exists() else next((x for x in (P / "challenges").glob(f"*.{name}.json") if plain(x.stem) == name), f)
+
+
 def certified():
     """The challenges that count as certified: by a person, or by the AI where a person left that one to it. The first time each is seen, that is written down too."""
     out, left = [], left_to_ai()
     for f in sorted((P / "challenges").glob("*.json")):
         d = json.loads(f.read_text(encoding="utf-8"))
-        if d.get("ai") and (not left(f.stem) or first_kind("\n".join(d["lean"]))): continue
+        if d.get("ai") and (not left(plain(f.stem)) or first_kind("\n".join(d["lean"]))): continue
         if not any(s["door"] == "certified" and s["got"] == sha(f.read_bytes()) for s in steps()):
-            note("certified", f.stem, f.read_bytes(), "AI" if d.get("ai") else "person")
-            for table in opened_by(d): note("opens", table, b"", "person", f.stem)
+            note("certified", plain(f.stem), f.read_bytes(), "AI" if d.get("ai") else "person")
+            for table in opened_by(d): note("opens", table, b"", "person", plain(f.stem))
             if team.on() and f.stem == team.CHALLENGE and not d.get("ai"): note("left", ALL, b"", "person")      # its words say so
-        out.append(f.stem)
+        out.append(plain(f.stem))
     return out
 
 
@@ -130,7 +142,7 @@ def print_of(name):
 
 def hidden(mark):
     """A table is hidden until a person has certified a challenge whose Lean names its fingerprint."""
-    return not mark or bool(waiting()) or not any(mark in (P / "challenges" / f"{c}.json").read_text(encoding="utf-8") for c in certified())
+    return not mark or bool(waiting()) or not any(mark in kept_as(c).read_text(encoding="utf-8") for c in certified())
 
 
 def kept_back(stem):
@@ -138,7 +150,7 @@ def kept_back(stem):
     if (mark := print_of(stem)) and not hidden(mark): return False
     if quoted(stem): return False
     if waiting(): return True
-    about = [json.loads((P / "challenges" / f"{c}.json").read_text(encoding="utf-8")).get("records", {}) for c in certified()]
+    about = [json.loads(kept_as(c).read_text(encoding="utf-8")).get("records", {}) for c in certified()]
     return not any(f"Organum.{NAME}.{stem[:1].lower() + stem[1:]}" in r for r in about)
 
 
@@ -700,7 +712,7 @@ def home_of(challenge):
 
 def about_work(challenge):
     """Whether a challenge is about the log of the work. Its log may only come from here."""
-    return "structure Step where" in "\n".join(json.loads((P / "challenges" / f"{challenge}.json").read_text(encoding="utf-8"))["lean"])
+    return "structure Step where" in "\n".join(json.loads(kept_as(challenge).read_text(encoding="utf-8"))["lean"])
 
 
 HANGS = [], []      # the papers of the tree that was read last, and each of its questions with the paper from which it hangs
@@ -708,7 +720,7 @@ HANGS = [], []      # the papers of the tree that was read last, and each of its
 
 def about_task(challenge):
     """Whether a challenge says what formalizing a whole text means."""
-    return "def Formalizes" in "\n".join(json.loads((P / "challenges" / f"{challenge}.json").read_text(encoding="utf-8"))["lean"])
+    return "def Formalizes" in "\n".join(json.loads(kept_as(challenge).read_text(encoding="utf-8"))["lean"])
 
 
 # Lean itself says which questions the certified challenges ask, and which one each place of the tree names, by their whole names and in the tree's order.
@@ -732,7 +744,7 @@ partial def placesOf (tree : Expr) : MetaM Unit := do
 open Lean Meta Elab Term in
 #eval show TermElabM Unit from do
   for c in ([CHALLENGES] : List Name) do
-    if let some v := ((← getEnv).find? c).bind (·.value?) then for q in ← questionsIn v do IO.println s!"ASKS {q} {c.getString!}"
+    if let some v := ((← getEnv).find? c).bind (·.value?) then for q in ← questionsIn v do IO.println s!"ASKS {q} {c}"
   let e ← elabTerm (← `(show Organum.PROJECT.Formalizes _ _ _ _ _ _ from answerWAY)) none
   synthesizeSyntheticMVarsNoPostponing
   let t ← whnfR (← instantiateMVars (← inferType e))
@@ -749,25 +761,25 @@ def tree_of(challenge, text):
         if re.fullmatch(rf"{NAME}\.(?:Task|Workflow|Team|(?:Data|Answers)\..*)", m) or not (f := P / (m.replace(".", "/") + ".lean")).exists(): continue
         if line := places_in(f.read_text(encoding="utf-8")): return f"the tree has to stand in the answer itself, and {m} holds a part of it: `{line}`. Copy it into the answer"
     if re.search(r"\b(?:Question|Argument)\b", bare): return "a question can't be made in the answer: write it with `draft`, and have it certified"
-    who = {c: "a person" if not json.loads((P / "challenges" / f"{c}.json").read_text(encoding="utf-8")).get("ai") else f"another AI, {team.CHECKER}" if team.on() else "the AI" for c in certified()}
+    who = {c: "a person" if not json.loads(kept_as(c).read_text(encoding="utf-8")).get("ai") else f"another AI, {team.CHECKER}" if team.on() else "the AI" for c in certified()}
     if (way := way_to(P, challenge, home_of(challenge))[0]) is None: return f"no tree can be read from {challenge}: `Formalizes` has to be joined to the rest with `∧` alone. Write it anew with `draft`, and ask the person to certify it"
     with tempfile.TemporaryDirectory() as d:
         f = Path(d) / "Page.lean"
         last = max((m.end() for m in re.finditer(r"(?m)^import .*$", text)), default=0)
         f.write_text(text[:last] + f"\nimport Lean\nnamespace Organum.{NAME}.Answers.Page\n" + text[last:] + f"\n\n#eval IO.println (\"PAGE\\n\" ++ Organum.{NAME}.pageOf (show Organum.{NAME}.Formalizes _ _ _ _ _ _ from answer{way}))\n"
-                     + ASKED.replace("PROJECT", NAME).replace("WAY", way).replace("CHALLENGES", ", ".join(f"`Organum.{NAME}.{c}" for c in who)), encoding="utf-8")
+                     + ASKED.replace("PROJECT", NAME).replace("WAY", way).replace("CHALLENGES", ", ".join(f"`Organum.{NAME}.{kept_as(c).stem}" for c in who)), encoding="utf-8")
         ran(["lake", "build", *sorted(set(re.findall(r"(?m)^\s*import\s+(\S+)", text)))], timeout=1200, cwd=P)
         r = ran(["lake", "env", "lean", str(f)], timeout=1200, cwd=P)
     if r.returncode or "PAGE\n" not in r.stdout: return "Lean doesn't take it:\n" + (r.stdout + r.stderr).replace(d, "")[-2500:]
     lines, found = tree.read(r.stdout.split("PAGE\n", 1)[1]), re.findall(r"(?m)^(ASKS|USES) (\S+)(?: (\S+))?$", r.stdout)
-    by = {q: c for k, q, c in reversed(found) if k == "ASKS"}      # each question by its whole name, with the challenge that asks it
+    by = {q: plain(c.removeprefix(f"Organum.{NAME}.")) for k, q, c in reversed(found) if k == "ASKS"}      # each question by its whole name, with the challenge that asks it
     used = [q for k, q, _ in found if k == "USES"]
     if odd := [q for q in dict.fromkeys(used) if q not in by]: return "no certified challenge asks this question or argument: " + ", ".join("one that has no name of its own" if q == "unnamed" else q.removeprefix(f"Organum.{NAME}.") for q in odd)
     if sum(k == "place" and x[4] in ("tested", "derived") for k, x, *_ in lines) != len(used): return "the places of the tree couldn't be read"
     there = {(x["source"], x["n"], x["words"]) for e in steps() if e["door"] == "sentences" for x in csv.DictReader(io.StringIO((P / "data" / f"{e['asked'].split(':')[0]}.csv").read_text(encoding="utf-8")))}
     if odd := [f"{x[0]} {x[1]}" for k, x, *_ in lines if k == "place" and tuple(x[:3]) not in there]: return f"these sentences don't stand in any text that `sentences` saved: {', '.join(odd[:10])}"
     global HANGS
-    HANGS = [x[0] for k, x, *_ in lines if k == "place"], [(by[q].removeprefix(f"Organum.{NAME}."), x[0]) for q, x in zip(used, [x for k, x, *_ in lines if k == "place" and x[4] in ("tested", "derived")])]
+    HANGS = [x[0] for k, x, *_ in lines if k == "place"], [(by[q], x[0]) for q, x in zip(used, [x for k, x, *_ in lines if k == "place" and x[4] in ("tested", "derived")])]
     if team.on() and (no := team.tree(HANGS[1])): return no
     md, page = tree.show(NAME, lines, [(by[q], who[by[q]]) for q in used])
     (P / "tree.md").write_text(md, encoding="utf-8", newline="\n"); (P / "tree.html").write_text(page, encoding="utf-8", newline="\n")
@@ -776,7 +788,9 @@ def tree_of(challenge, text):
 def log_table(upto):
     """The first steps as the table that Lean checks."""
     o = io.StringIO(); w = csv.writer(o, lineterminator="\n"); w.writerow(["n", "who", "did", "what", "about", "before", "mark"])
-    for e in steps()[:int(upto)]: w.writerow([e["n"], e.get("who", "AI"), e["door"], " ".join(e["asked"].split())[:200].strip() or "-", e.get("about") or "-", e["before"][:16], e["mark"][:16]])
+    # an earlier version wrote a challenge inside a namespace down by its long name when it was certified, and by its short one everywhere else
+    name = lambda e, k, door: plain(e[k]) if e.get(k) and e["door"] == door else e.get(k)
+    for e in steps()[:int(upto)]: w.writerow([e["n"], e.get("who", "AI"), e["door"], " ".join(name(e, "asked", "certified").split())[:200].strip() or "-", name(e, "about", "opens") or "-", e["before"][:16], e["mark"][:16]])
     return o.getvalue()
 
 
