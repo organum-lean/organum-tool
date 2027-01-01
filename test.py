@@ -163,6 +163,12 @@ with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as d:
     data, claims, code, toml = P / "data/counts.csv", P / "Ponds/Claims.lean", P / "analysis.py", P / "organum.toml"
     expect("push before a check is refused", push(cwd=P), 1, "nothing has been checked yet")
     expect("the example checks", tool("check", cwd=P), 0, "mean_frogs: counts", "1 recorded and 200 made-up")
+    if os.name != "nt" and os.geteuid():      # an administrator may write everywhere
+        (Path(d) / "theirs").mkdir(); (Path(d) / "theirs").chmod(0o555)
+        expect("a folder that isn't yours", tool("new", "Ponds", cwd=Path(d) / "theirs"), 1, "can't be made in this folder", "cd ~", never=["Traceback"])
+    (P / "Ponds/Other.lean").write_bytes("/-! caf\u00e9 -/\n".encode("latin-1"))
+    expect("a file in another encoding", tool("check", cwd=P), 1, "Ponds/Other.lean is not saved as UTF-8", never=["Traceback"])
+    (P / "Ponds/Other.lean").unlink(); tool("check", cwd=P)
     expect("the example itself is not pushed", push(cwd=P), 1, "organum withdraw --example")
     edit(Path(d) / "Ponds/organum.toml", " (made-up example)", "")      # as if it were the person's own, since a push refuses the example
     tool("record", "--unseen", cwd=Path(d) / "Ponds")
