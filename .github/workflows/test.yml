@@ -29,6 +29,22 @@ jobs:
           CONNECTOR: ../claude-connector
       - run: python cases/run.py python -m organum.case      # the cases that any program following the same rules must answer
 
+  large:      # projects as large as real work becomes, within limits of time, memory and length
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - uses: leanprover/lean-action@v1
+        with:
+          auto-config: false
+          build: false
+          lake-package-directory: organum/core      # only to install the Lean version named there
+      - run: pip install '.[mcp,closed]'
+      - run: python large.py
+
   newcomer:      # a computer without Lean or uv, set up with one line and then used once
     strategy:
       fail-fast: false
