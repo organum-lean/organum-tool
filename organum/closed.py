@@ -1609,6 +1609,27 @@ open Lean Meta Elab Term in
 """
 
 
+def first_errors(out, imports):
+    """What Lean found wrong with a tree, the first first, since the later ones often only follow from it. With the line numbers of the answer, not of the page made from it, which has three lines more after the imports."""
+    told = [
+        m
+        for m in re.split(r"(?m)^(?=\S*Page\.lean:\d+:\d+: )", out)
+        if re.match(r"\S*Page\.lean:\d+:\d+: error", m)
+    ]
+    line = lambda m: f"line {int(m[1]) - 3 if int(m[1]) > imports else m[1]}, column {m[2]}: "
+    told = [
+        re.sub(
+            r"(?m)^(?:ASKS|USES|PAGE|\[\").*\n?",
+            "",
+            re.sub(r"^\S*Page\.lean:(\d+):(\d+): ", line, m),
+        )[:600].strip()
+        for m in told
+    ]
+    return (
+        f"{len(told)} error(s), the first ones:\n" + "\n".join(told)[:2500] if told else out[-2500:]
+    )
+
+
 def tree_of(challenge, text):
     """Why a tree can't be handed in, or None. Its questions have to be those of certified challenges, and its sentences those of saved texts. Makes the page for the person."""
     from . import tree
@@ -1656,7 +1677,8 @@ def tree_of(challenge, text):
         )
         r = ran(["lake", "env", "lean", str(f)], timeout=1200, cwd=P)
     if r.returncode or "PAGE\n" not in r.stdout:
-        return "Lean doesn't take it:\n" + (r.stdout + r.stderr).replace(d, "")[-2500:]
+        said = (r.stdout + r.stderr).replace(d, "")
+        return "Lean doesn't take it:\n" + first_errors(said, text[:last].count("\n") + 1)
     lines, found = (
         tree.read(r.stdout.split("PAGE\n", 1)[1]),
         re.findall(r"(?m)^(ASKS|USES) (\S+)(?: (\S+))?$", r.stdout),
