@@ -770,8 +770,11 @@ are false now, and which need a new proof:
 ```
 ✗ counts was corrected. Of the 4 claims resting on it:
   ✓ 2 still hold: Ponds.visits, Ponds.Answers.North.answer
+        in words: four visits.
+        in words: a pond where at least 4 frogs were heard at every visit.
   ✗ 1 is false now:
     Ponds.mean_frogs (Ponds/Claims.lean, line 14) says:
+        in words: five frogs were heard per visit on average.
         mean frogs = 5
       but
         mean frogs is 21/4
@@ -779,6 +782,7 @@ are false now, and which need a new proof:
     Ponds.not_four (Ponds/Claims.lean, line 22). It is true when run. It was proved from something that no longer holds
 ```
 
+The sentence after "in words" is the one its author wrote above the claim. Nothing checks that it says the same as the Lean.
 Change what a false claim says, or take it out. "False" and "true when run" come from running the statement, and
 Lean checks the new proof as always. When Lean can't run a statement, the claim is listed as needing a new proof.
 

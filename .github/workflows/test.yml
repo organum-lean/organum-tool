@@ -80,6 +80,13 @@ jobs:
           organum new Ponds --called "Ann Lee"; if ($LASTEXITCODE) { exit 1 }
           cd Ponds
           organum check; if ($LASTEXITCODE) { exit 1 }
+          (Get-Content data\counts.csv) -replace "south,3", "south,4" | Set-Content -Encoding ascii data\counts.csv      # the first use in README.md
+          organum record; if ($LASTEXITCODE) { exit 1 }
+          $said = organum check | Out-String; $said
+          if (-not ($said -match "2 are false now" -and $said -match "1 still holds")) { exit 1 }
+          (Get-Content data\counts.csv) -replace "south,4", "south,3" | Set-Content -Encoding ascii data\counts.csv
+          [IO.File]::WriteAllText("$PWD\data\counts.csv", [IO.File]::ReadAllText("$PWD\data\counts.csv").Replace("`r`n", "`n"))
+          organum record; if ($LASTEXITCODE) { exit 1 }
           organum withdraw --example; if ($LASTEXITCODE) { exit 1 }
           Set-Content -Encoding utf8 ..\book.csv "pond,frogs`nnorth,4"
           organum record ..\book.csv --about "one visit" --from person --unseen; if ($LASTEXITCODE) { exit 1 }
@@ -91,6 +98,14 @@ jobs:
           organum new Ponds --called "Ann Lee"
           cd Ponds
           organum check
+          cp data/counts.csv ../counts.csv
+          sed 's/south,3/south,4/' ../counts.csv > data/counts.csv      # the first use in README.md
+          organum record
+          organum check > ../said || true
+          cat ../said
+          grep "2 are false now" ../said && grep "1 still holds" ../said
+          cp ../counts.csv data/counts.csv
+          organum record
           organum withdraw --example
           printf 'pond,frogs\nnorth,4\n' > ../book.csv
           organum record ../book.csv --about "one visit" --from person --unseen
