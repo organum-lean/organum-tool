@@ -1042,6 +1042,7 @@ claude plugin install organum-closed@organum --scope project
 * **The rows of a table stay hidden** from Claude until you certify a challenge about it. Before that it sees the columns and the number of rows.
 * **Claude Code's own log is compared** with the trace each time Claude finishes, and you are told if they differ.
 
+* **Values are shown, and then proved.** Once the tables behind it are open, Claude can ask for the value of a definition with `value`. The log says that these tables were shown. Lean proves the value, and the theorem is kept in the folder `Values`, so that later proofs take the value from there and needn't work it out again.
 * **How the work was done is proved too.** Each closed project has the challenge `HowIWorked` in its file `Workflow.lean`. Certify it before the others. At the end Claude uses `finish`: the software enters the log as a record, and
   Lean checks that no step is missing, that no table's values were shown before you certified a challenge about it, and that you certified these rules first. It also lists every try, and every challenge you certified after its values were
   seen. Claude can add stricter rules for a claim, and can't hand in a log of its own.
