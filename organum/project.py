@@ -53,6 +53,16 @@ class Problem(Exception):
     """Something the person has to fix; printed without a traceback."""
 
 
+def nearest(folder):
+    """The project's folder: this one, one above it, or the only one directly inside it. None if there is none."""
+    here = Path(folder).resolve()
+    for d in [here, *here.parents]:
+        if (d / "organum.toml").is_file():
+            return d
+    inside = [f.parent for f in here.glob("*/organum.toml")]
+    return inside[0] if len(inside) == 1 else None
+
+
 class Project:
     def __init__(self, root=None):
         here = Path(root or ".").resolve()

@@ -748,6 +748,14 @@ a word that doesn't mean what you think.
 
 Names on it look like `yourlogin/ponds/mean_frogs`: the person, the project, the claim. This form may still change.
 
+## Draw an answer
+
+`organum show --answer FILE` draws an answer written in Markdown as one page, `.organum/answer.html`, and opens it. Where a sentence says what a statement says, link it: `[the sentence](organum:NAME)`.
+Each linked sentence opens onto its range, what it assumes, and the records it rests on, with where they came from. If the files changed since the last check, the project is checked first. Without `FILE` it draws the last answer again, as things stand now.
+The page decides nothing: what holds, and in which words, is what `organum show` says.
+
+Other programs can draw the same. `organum show --pane` reads the answer from standard input and gives all of that as JSON, `organum show NAME --card` gives a small piece of HTML for a chat, and `--in FOLDER` names the project if you aren't in it.
+
 ## What may be said of a result
 
 There are two verdicts, and they say different things:
@@ -1073,7 +1081,8 @@ Then name it in your app's settings, with the full path of your project's folder
 If the app doesn't find `organum-mcp`, give its full path, which `which organum-mcp` shows (`where organum-mcp` on Windows). Start one for each project.
 
 **The AI can** search what is known, read a challenge or a record with all it rests on, get the verdict on a result, check the project, bring in data, and hand in an answer, which Lean accepts or refuses.
-It can also hand in a result that answers no challenge (`prove`), such as a step for others to build on.
+It can also hand in a result that answers no challenge (`prove`), such as a step for others to build on, and draw its answer as a page for you (`show_answer`).
+An app that reaches the project in another way can take that last tool alone: `organum-mcp --answers FOLDER`.
 
 **Several AIs can work in one project,** each with an `organum-mcp` of its own or all with the same. Two that hand in something at the same time wait for each other, so a reply can take minutes: give your app a
 long limit. In OpenAI's Agents SDK for Python that is `client_session_timeout_seconds=300`, since its own limit is 5 seconds.
