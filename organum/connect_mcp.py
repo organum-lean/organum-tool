@@ -5,6 +5,7 @@ What it can't do is left out on purpose: certify a challenge, say that a person 
 publish. Those are the person's, in a terminal of their own. It needs one more package, which `organum[mcp]` brings. The guide says how to install that."""
 
 import hashlib
+import json
 import subprocess
 import sys
 import tempfile
@@ -17,6 +18,58 @@ Only a person can certify a challenge or look at new data: ask them, and say whi
 Never make data up. Always give your own model's name as `ai`. A result about recorded cases says nothing about others."""
 
 NOT_A_WORD = "✗ that isn't a name or a word"
+
+SHOW_ANSWER = """Show the person your final answer as a page in their browser, where every confirmed sentence opens onto its range, what it assumes and the records it rests on.
+Give the whole answer in Markdown. Where a sentence states what a proved answer says, link that whole sentence: [the sentence](organum:NAME), with the name that `answer` kept it under, such as Answers.First.answer.
+Link only what the statement really says. Leave the rest without a link, and never write a check mark yourself. Without `text` it draws your last answer again, as things stand now."""
+
+
+def shown(folder, text=None):
+    """Draw an answer in the project at this folder: what the command said, and whether it failed. In a process of its own, so that it sees the
+    project as it is now. -P: nothing in the project can stand in for a module of Python."""
+    run = [sys.executable, "-P", "-c", "from organum.cli import main; main()", "show"]
+    out = subprocess.run(
+        [*run, f"--in={folder}", "--answer", *(["-"] if text else [])],
+        input=text or "",
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+    )
+    return (out.stdout + out.stderr).strip(), out.returncode != 0
+
+
+def answers_only(folder):
+    """A server with that one tool, for an app that reaches everything else in another way: `organum-mcp --answers FOLDER`. It needs no other package."""
+    sys.stdin.reconfigure(encoding="utf-8")
+    sys.stdout.reconfigure(encoding="utf-8", newline="\n")
+    schema = {"type": "object", "properties": {"text": {"type": "string"}}}
+    tool = {"name": "show_answer", "description": SHOW_ANSWER, "inputSchema": schema}
+
+    def reply(asked):
+        given = asked.get("params", {})
+        match asked["method"]:
+            case "initialize":
+                return {
+                    "protocolVersion": given["protocolVersion"],
+                    "capabilities": {"tools": {}},
+                    "serverInfo": {"name": "view", "version": "1"},
+                }
+            case "tools/list":
+                return {"tools": [tool]}
+            case "tools/call" if given.get("name") == "show_answer":
+                said, failed = shown(folder, given.get("arguments", {}).get("text"))
+                return {"content": [{"type": "text", "text": said}], "isError": failed}
+            case "ping":
+                return {}
+
+    for line in sys.stdin:
+        asked = json.loads(line)
+        if "id" not in asked:
+            continue
+        found = reply(asked)
+        unknown = {"error": {"code": -32601, "message": "not known here"}}
+        said = unknown if found is None else {"result": found}
+        print(json.dumps({"jsonrpc": "2.0", "id": asked["id"], **said}), flush=True)
 
 
 def server(root):
@@ -134,6 +187,10 @@ def server(root):
             "result.lean", lean, lambda f: organum("prove", f, f"--name={name}", f"--ai={ai}")
         )
 
+    @s.tool(description=SHOW_ANSWER)
+    def show_answer(text: str = "") -> str:
+        return shown(root, text)[0]
+
     return s
 
 
@@ -142,6 +199,8 @@ def main():
         from .closed import main as closed
 
         return closed(*sys.argv[2:])
+    if sys.argv[1:2] == ["--answers"]:
+        return answers_only(sys.argv[2] if sys.argv[2:] else ".")
     try:
         p = Project(Path(sys.argv[1]).resolve() if sys.argv[1:] else None)
     except Problem as e:

@@ -47,9 +47,11 @@ from pathlib import Path
 from . import (
     again,
     ai,
+    answers,
     base,
     checkup,
     drafting,
+    drawing,
     keys,
     me,
     plugins,
@@ -71,7 +73,7 @@ from . import records as rec
 from . import show as showing
 from . import signatures as sig
 from .platform import Log, describe, files_hash, fingerprint, organum
-from .project import OLD, Problem, Project, alone, build, find_lean, script, write
+from .project import OLD, Problem, Project, alone, build, find_lean, nearest, script, write
 from .project import short as whose
 from .template import example, template, without_example
 
@@ -1151,6 +1153,7 @@ def checked(a):
                 ],
                 "stated": stated,
                 "challenges": asked,
+                "uncertified": new,
                 "sentences": said,
                 "retracted": sorted({i for _, i in answer["flagged"]}),
                 "retractions": [rec.retracted_as(t) for t in told_of.values()],
@@ -1318,6 +1321,23 @@ def known(p, wanted, no_ai):
 
 def show_statement(a):
     """One statement or more, for a person or, with --json, for a program that draws it. With --text, an answer in Markdown whose links are checked."""
+    if a.answer == "-" or a.pane or a.text:
+        sys.stdin.reconfigure(encoding="utf-8")
+    given = a.answer and (
+        sys.stdin.read() if a.answer == "-" else Path(a.answer).read_text(encoding="utf-8")
+    )
+    if a.inside:
+        root = nearest(a.inside)
+        if not root:
+            raise Problem(f"{a.inside} is not the folder of a project")
+        os.chdir(root)
+    if a.answer is not None:
+        print(drawing.shown(Project(), given or None))
+        return
+    if a.pane:
+        found = answers.pane(Project(), sys.stdin.read(), check=not a.no_check)
+        print(json.dumps(found, ensure_ascii=False))
+        return
     if (
         len(a.names) == 1
         and not a.json
@@ -1348,6 +1368,9 @@ def show_statement(a):
             "say which: organum show NAME. Also: show claims, show page, show log, show me"
         )
     views = showing.views(p, a.names)
+    if a.card:
+        print(drawing.cards(views))
+        return
     print(
         json.dumps(views, ensure_ascii=False)
         if a.json
@@ -2229,6 +2252,25 @@ def main():
         action="store_true",
         help="read an answer in Markdown and check its links to statements",
     )
+    c(
+        "--answer",
+        nargs="?",
+        const="",
+        metavar="FILE",
+        help="draw an answer in Markdown as a page with what each linked sentence rests on, and open it; - reads it from standard input, and without FILE it is the last one again",
+    )
+    c("--card", action="store_true", help="a small piece of HTML, to draw in a chat")
+    c(
+        "--pane",
+        action="store_true",
+        help="read an answer like --text, and say all that the page shows as JSON",
+    )
+    c(
+        "--no-check",
+        action="store_true",
+        help="with --pane: never run `organum check`, and say instead that the last one is too old",
+    )
+    c("--in", dest="inside", metavar="FOLDER", help="the project, if you aren't in its folder")
     command("check", check)("--claims", action="store_true", help="list every claim, however many")
     command("publish", publish)
     command("use", use, ("project", "?"))(

@@ -1761,6 +1761,30 @@ theorem three : two = 3 := by decide +kernel
         "`[x](organum:mean_frogs)`",
         '"sentence": "the mean is right"',
     )
+    os.environ["ORGANUM_VIEW"] = "closed"  # draw the page, and open no browser
+    (P.parent / "said.md").write_text(said, encoding="utf-8")
+    expect(
+        "the answer as a page",
+        tool("show", "--in", str(P), "--answer", "said.md", cwd=P.parent),
+        0,
+        "Ponds.mean_frogs: Proved",
+        "no link: (✗ no such statement here: `toads`)",
+    )
+    expect(
+        "which shows the record and where it came from",
+        (0, (P / ".organum" / "answer.html").read_text(encoding="utf-8")),
+        0,
+        'class="claim good"',
+        "▪ counts",
+        "Not yet compared with its source",
+    )
+    expect(
+        "a statement as a card",
+        tool("show", "mean_frogs", "--card", cwd=P),
+        0,
+        '<p class="success">✓ Proved: ',
+        "▪ counts",
+    )
     before = data.read_text(encoding="utf-8")
     edit(data, "north,5,0", "north,3,0")
     tool("record", cwd=P)

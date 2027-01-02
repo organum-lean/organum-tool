@@ -36,6 +36,7 @@ jobs:
       - run: npm install -g @anthropic-ai/claude-code      # to try the plugin in it
       - run: git clone --depth 1 https://github.com/organum-lean/claude-connector ../claude-connector
       - run: pip install '.[mcp,closed]'
+      - run: python test_answers.py
       - run: python test.py
         env:
           CONNECTOR: ../claude-connector
