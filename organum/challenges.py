@@ -15,7 +15,7 @@ import sys
 import tempfile
 from pathlib import Path
 
-from . import base, prints, trust, why
+from . import base, checked, prints, trust, why
 from .platform import shared
 from .project import Problem, Stopped, run, script, short, watched, write
 
@@ -1074,9 +1074,10 @@ def judge(p, file, text, module, challenge, stem, ai=None):
         )
 
 
-def reread(program, text, modules, theorems):
+def reread(program, text, modules, theorems, before=None):
     """An independent check of proofs in these compiled modules: they are written out as text, with everything they rest on down to Lean's own
-    library, and Lean's kernel checks that text from nothing. Gives why it refuses them, or nothing."""
+    library, and Lean's kernel checks that text from nothing. Gives why it refuses them, or nothing. With `before`, the file of checked.py, what
+    passed this check earlier on this computer, word for word, is granted below these theorems. They themselves are always checked."""
     with text.open("wb") as f:
         out = program("leanexport", *modules, "--", *theorems, into=f)
     if out.returncode:
@@ -1089,7 +1090,20 @@ def reread(program, text, modules, theorems):
         return f"{left[0]} is missing from the proof as it was written out"  # the check says yes to a text that lacks it
     if extra := axioms - STANDARD:
         return f"written out, its proof isn't from Lean's three axioms alone: it uses {', '.join(sorted(extra))}"
-    out = program("leanchecker-paranoid", "--from-export", text)
+    marks, rest = {}, text
+    if before:
+        try:
+            marks, rest = checked.read(text)[0], text.with_name("rest.txt")
+            checked.shorter(
+                text, rest, marks, checked.known(before), {re.sub("[«»]", "", t) for t in theorems}
+            )
+        except (ValueError, KeyError, IndexError):  # a form that isn't known here
+            marks, rest = {}, text
+    out = program("leanchecker-paranoid", "--from-export", rest)
+    if out.returncode and rest != text:  # what is refused is refused for the whole text
+        out = program("leanchecker-paranoid", "--from-export", text)
+    if marks and not out.returncode:
+        checked.keep(before, {m for _, m in marks.values() if m})
     return (
         "Lean's kernel does not accept the proof when it checks it independently, from its text:\n"
         + (out.stdout + out.stderr).strip()[:400]
@@ -1220,7 +1234,16 @@ def judged(p, file, text, module, challenge, stem, ai=None):
                     bool(seal),
                 )
         if r["ok"] and (
-            bad := reread(program, d / "answer.txt", [STEM], [a["theorem"] for a in r["answers"]])
+            bad := reread(
+                program,
+                d / "answer.txt",
+                [STEM],
+                [a["theorem"] for a in r["answers"]],
+                # an answer that wasn't shut in while Lean read it could have written there
+                checked.place([tools / "leanexport", tools / "leanchecker-paranoid"])
+                if seal
+                else None,
+            )
         ):
             return no(bad, bool(seal))
     return r, full, bool(seal)

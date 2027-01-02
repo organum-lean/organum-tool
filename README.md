@@ -121,7 +121,7 @@ Proved in the platform's rules:
 * a retraction reaches every standing claim that rests on the record.
 
 Certifying challenges and comparing records with their sources are not among these rules yet. They are kept as files in the project.
-For answers, Lean's kernel says whether the proof is one (`organum/Judge.lean`), and then checks it independently, written out as text and from nothing (`reread` in `organum/challenges.py`), and `organum/Proof.lean` reads from the compiled files what is behind it.
+For answers, Lean's kernel says whether the proof is one (`organum/Judge.lean`), and then checks it independently, written out as text and from nothing (`reread` in `organum/challenges.py`), and `organum/Proof.lean` reads from the compiled files what is behind it. What passed that independent check before on the same computer, word for word, is granted below a new answer (`organum/checked.py`). `organum check` grants nothing and checks all of it again.
 
 Not proved, and so trusted: the short Lean scripts that read the compiled files; the Python around it, which reads files, hashes them, keeps the log in
 `.organum/log.jsonl`, runs Lean and Git, and prints; Lean's compiler; and your disk, since you can edit
