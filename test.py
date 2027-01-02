@@ -2325,6 +2325,132 @@ T.write_bytes(log); print(said, closed.broken())"""
     expect("a changed log", doors(P, ("finish", {})), 0, "the log is broken at step")
     edit(P / "trace/trace.jsonl", '"asked": "Other"', '"asked": "Total"')
 
+    # a computed value is shown by a door of its own, once every table behind it is open, and is kept as a theorem
+    P = closed_project("Seen")
+    handed_up = lambda plus: (
+        "draft",
+        {
+            "module": "Up",
+            "text": f"import Seen.AskTotal\n\n/-! What is handed up. -/\n\nnamespace Organum.Seen\n\n/-- all frogs and a few more. -/\ndef Up.more : Nat := heard + {plus}\n\n/-- how many that is. -/\ndef More (answer : Nat) : Prop := answer = Up.more\n\nend Organum.Seen\n",
+        },
+    )
+    ask_first = (
+        "draft",
+        {
+            "module": "AskTotal",
+            "text": 'import Organum.Core\nimport Seen.Data.Visits\nimport Seen.Workflow\n\n/-! A question. -/\n\nnamespace Organum.Seen\n\n/-- all frogs. -/\ndef heard : Nat := (visits.value.map (·.frogs)).sum\n\n/-- how many frogs were heard in all. -/\ndef Total (answer : Nat) : Prop := answer = heard\n\n/-- a table of its own. -/\ndef double (n : Nat) : Nat := 2 * n\n\n/-- words with two blanks. -/\ndef words : String := "two  blanks"\n\nend Organum.Seen\n',
+        },
+    )
+    see_value = lambda name: ("value", {"name": name})
+    expect(
+        "no computed value is shown while a table behind it is hidden, also through another file",
+        doors(P, enter, ask_first, handed_up(1), see_value("heard"), see_value("more")),
+        0,
+        "heard can rest on a table that is still hidden",
+        "Up.more can rest on a table that is still hidden",
+        never=("= 83", "= 84"),
+    )
+    certify(P, "HowIWorked", "Total", "More")
+    steps_before = len((P / "trace/trace.jsonl").read_text(encoding="utf-8").splitlines())
+    expect(
+        "after that it is, with a proof",
+        doors(P, see_value("heard")),
+        0,
+        "Organum.Seen.heard = 83",
+        "Proved as Organum.Seen.heard_is",
+    )
+    steps_after = [
+        json.loads(l)["door"]
+        for l in (P / "trace/trace.jsonl").read_text(encoding="utf-8").splitlines()[steps_before:]
+    ]
+    expect(
+        "and the log says that values of the table were shown",
+        (0, str([x for x in steps_after if x in ("value", "values")])),
+        0,
+        "['value', 'values']",
+    )
+    expect(
+        "the next value uses that proof, and a question is told how to",
+        doors(
+            P,
+            see_value("more"),
+            see_value("More"),
+            see_value("double"),
+            see_value("words"),
+            see_value("nobody"),
+            see_value("heard\n#eval 1"),
+        ),
+        0,
+        "Up.more = 84",
+        "delta Organum.Seen.More\n  rw [Organum.Seen.Up.more_is]",
+        "Lean can't show it",
+        "Proved as Organum.Seen.words_is",
+        "no definition nobody",
+        "give the name of one definition",
+    )
+    value_texts = {
+        f.stem.rsplit("_", 1)[0]: f.read_text(encoding="utf-8")
+        for f in (P / "Seen/Values").glob("*")
+    }
+    expect("as a file shows", (0, value_texts["Up_more"]), 0, "rw [Organum.Seen.heard_is]")
+    told_lines = doors(P, see_value("More"))[1]
+    proof_begins = told_lines.split("The proof begins with\n")[1]
+    its_imports = told_lines.split("\n\n")[0]
+    expect(
+        "an answer that begins so is accepted",
+        doors(
+            P,
+            (
+                "answer",
+                {
+                    "challenge": "More",
+                    "text": f"{its_imports}\n\ntheorem answer : More 84 := by\n{proof_begins}\n",
+                },
+            ),
+        ),
+        0,
+        "✓ accepted",
+    )
+    expect("and the whole project passes the check", tool("check", cwd=P), 0, "More")
+    doors(
+        P,
+        handed_up(1),
+        (
+            "draft",
+            {
+                "module": "Side",
+                "text": handed_up(5)[1]["text"]
+                .replace("Up.more", "Up.side")
+                .replace("More", "Side"),
+            },
+        ),
+        see_value("Up.side"),
+    )
+    value_files = lambda: str(
+        sorted(f.stem.rsplit("_", 1)[0] for f in (P / "Seen/Values").glob("*"))
+    )
+    expect(
+        "each value has a file", (0, value_files()), 0, "['Up_more', 'Up_side', 'heard', 'words']"
+    )
+    doors(
+        P,
+        (
+            "draft",
+            {
+                "module": "Side",
+                "text": handed_up(6)[1]["text"]
+                .replace("Up.more", "Up.side")
+                .replace("More", "Side"),
+            },
+        ),
+    )
+    expect(
+        "one that no longer holds is taken out",
+        (0, value_files()),
+        0,
+        "['Up_more', 'heard', 'words']",
+    )
+
     # what is in a record can't be looked at in its source before a person certified, nor the other way round
     P = closed_project("Hidden")
     (P / "data/originals" / f"{'f' * 16}.csv").write_text(

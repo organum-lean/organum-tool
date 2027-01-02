@@ -1247,7 +1247,7 @@ def leave(words):
 
 
 def draft(module, text):
-    """Compile a Lean file with definitions and challenges, and save it if Lean accepts it. A table that is still hidden is empty while it compiles."""
+    """Compile a Lean file with definitions and challenges, and save it if Lean accepts it. A table that is still hidden is empty while it compiles. To see a value, use `value`."""
     if not re.fullmatch(r"[A-Z]\w{0,30}", module) or module in (
         "Data",
         "Answers",
@@ -1257,6 +1257,7 @@ def draft(module, text):
         "Workflow",
         "Task",
         "Team",
+        "Values",
     ):
         raise ValueError("give a module name such as Challenge")
     note("draft", module, text.encode())
@@ -1270,6 +1271,8 @@ def draft(module, text):
     kept = False
     try:
         said, kept = compiled(module, text)
+        if kept and before != text.encode():
+            outdated(f"{NAME}.{module}")
         return said
     finally:
         # a file that Lean doesn't accept would be compiled again with every later answer, whoever gives it
@@ -1548,6 +1551,159 @@ def read(file, start=0):
         shown(called(f.stem))
     t = readable(b)
     return f"characters {start} to {min(len(t), start + 40000)} of {len(t)}\n{t[start : start + 40000]}"
+
+
+def named(name):
+    """The definitions of the project with this name, in full or only its end: module and full name."""
+    out = []
+    for f in sorted((P / NAME).glob("*.lean")):
+        inside = []
+        for m in re.finditer(
+            r"(?m)^(?:(namespace|section|end)\b[ \t]*([\w.]*)|(?:@\[[^\]]*\]\s*)?(?:def|abbrev)\s+([\w.]+))",
+            re.sub(r"(?s)/-.*?-/|--[^\n]*", " ", f.read_text(encoding="utf-8")),
+        ):
+            if m[3]:
+                full = ".".join([*(n for kind, n in inside if kind == "namespace"), m[3]])
+                if f".{full}".endswith(f".{name}"):
+                    out.append((f"{NAME}.{f.stem}", full))
+            elif m[1] == "end":
+                del inside[-1:]
+            else:
+                inside.append((m[1], m[2]))
+    return out
+
+
+def value_file(full):
+    """Where the proved value of a definition is kept. Two names that differ only in a dot or a capital don't share one."""
+    short = full.removeprefix(f"Organum.{NAME}.").replace(".", "_")
+    return P / NAME / "Values" / f"{short}_{sha(full.encode())[:6]}.lean"
+
+
+def module_of(f):
+    return ".".join(f.relative_to(P).with_suffix("").parts)
+
+
+def proved_values(but=None):
+    return [module_of(f) for f in sorted((P / NAME / "Values").glob("*.lean")) if f != but]
+
+
+def outdated(module):
+    """A definition was written anew: proved values that no longer hold are taken out, since they would be compiled again with everything else."""
+    answers = "".join(f.read_text(encoding="utf-8") for f in (P / NAME / "Answers").glob("*.lean"))
+    used = behind(answers)
+    for f in sorted((P / NAME / "Values").glob("*.lean")):
+        if module not in (mods := behind(f.read_text(encoding="utf-8"))):
+            continue
+        if any(".Data." in m and kept_back(m.rsplit(".", 1)[-1]) for m in mods):
+            # whether it still holds would tell something about the hidden table, so that isn't tried
+            if module_of(f) not in used:
+                f.unlink()
+            continue
+        try:
+            holds = not ran(["lake", "build", module_of(f)], timeout=600, cwd=P).returncode
+        except subprocess.TimeoutExpired:
+            holds = False
+        if not holds:
+            f.unlink()
+
+
+def value(name):
+    """Show what Lean works out for a definition that takes nothing, such as your own number, once every table behind it is open. Use it instead of guessing a value in drafts. Lean also proves the value and keeps the proof, so later proofs, also those of other papers, needn't work it out again. For a question that is certified: the lines with which its proof begins so that it uses the values proved so far."""
+    if not re.fullmatch(r"[^\W\d][\w']*(\.[^\W\d][\w']*)*", name):
+        raise ValueError("give the name of one definition")
+    found = named(name)
+    if len(found) != 1:
+        raise ValueError(
+            f"more than one definition is called so: {', '.join(n for _, n in found)}. Give the whole name"
+            if found
+            else f"no definition {name} stands in the project's own Lean files. A table is shown by `read`"
+        )
+    module, full = found[0]
+    note("value", full, b"")
+    return worked_out(module, full)
+
+
+def worked_out(module, full):
+    mods = behind(f"import {module}")
+    if any(".Data." in m and kept_back(m.rsplit(".", 1)[-1]) for m in mods):
+        return f"{full} can rest on a table that is still hidden, since its file imports one. Such a table is {until()}"
+    question = any(json.loads(saved(c))["challenge"] == full for c in certified())
+    f = value_file(full)
+    others = [] if module_of(f) in mods else proved_values(but=f)
+    if not question:
+        shown(*tables_in(mods))
+    try:
+        if (r := ran(["lake", "build", module, *others], timeout=600, cwd=P)).returncode:
+            return (r.stdout + r.stderr)[-3000:]
+        plan = ran(
+            ["lake", "env", "lean", "--run", str(Path(__file__).parent / "Values.lean")]
+            + [NAME, module, *others, "--", full],
+            timeout=600,
+            cwd=P,
+        )
+        if plan.returncode:
+            return (plan.stdout + plan.stderr)[-3000:]
+        plan = json.loads(plan.stdout.splitlines()[-1])
+        needs = [
+            m
+            for m in others
+            if any(value_file(u[:-3]) == P / (m.replace(".", "/") + ".lean") for u in plan["use"])
+        ]
+        opening = (
+            f"delta {' '.join(plan['unfold'])}\n  rw [{', '.join(plan['use'])}]\n  "
+            if plan["use"]
+            else ""
+        )
+        if question:
+            return (
+                "\n".join(f"import {m}" for m in [module, *needs])
+                + f"\n\nThe proof begins with\n  {opening}all_goals try unfold Question.Answered Question.tried\n  all_goals try unfold Argument.Holds\n  all_goals decide +kernel"
+                if opening
+                else "no proved value is behind this question yet. Use `value` for the definitions it rests on first"
+            )
+        with tempfile.TemporaryDirectory() as d:
+            look = Path(d) / "Look.lean"
+            look.write_text(
+                f"import {module}\n#eval IO.println (repr (_root_.{full}))\n", encoding="utf-8"
+            )
+            r = ran(["lake", "env", "lean", str(look)], timeout=600, cwd=P)
+    except subprocess.TimeoutExpired:
+        return "Lean was stopped after ten minutes. Ask for a definition further below first"
+    if r.returncode:
+        return "Lean can't show it: " + (r.stdout + r.stderr)[-2000:]
+    got = r.stdout.strip()
+    says = f"{full} = {got[:20000]}" + (
+        f"\n(the first 20000 of {len(got)} characters)" if len(got) > 20000 else ""
+    )
+    return says + "\n\n" + proved(f, full, got, [module, *needs], opening)
+
+
+def proved(f, full, got, imports, opening):
+    """Keep the value as a theorem, if Lean accepts it, and say so."""
+    use = (
+        f"Proved as {full}_is in {module_of(f)}. To use it, ask `value` for the question you answer"
+    )
+    in_a_line = re.sub(r"\n *", " ", got)
+    statement = f"theorem {full}_is : {full} = {in_a_line} := by\n"
+    was = f.read_text(encoding="utf-8") if f.exists() else None
+    if was and statement in was:
+        return use
+    f.parent.mkdir(exist_ok=True)
+    f.write_text(
+        "".join(f"import {m}\n" for m in imports)
+        + f"\n/-! Written by the software. -/\n\n/-- the value of `{full}`. -/\n{statement}  {opening}all_goals decide +kernel\n",
+        encoding="utf-8",
+        newline="\n",
+    )
+    try:
+        r = ran(["lake", "build", module_of(f)], timeout=600, cwd=P)
+        why = (r.stdout + r.stderr)[-600:] if r.returncode else ""
+    except subprocess.TimeoutExpired:
+        why = "it took more than ten minutes"
+    if not why:
+        return use
+    f.unlink() if was is None else f.write_text(was, encoding="utf-8", newline="\n")
+    return f"Not proved, so this is only what Lean's evaluation shows. If its type lacks it, add `deriving Repr, DecidableEq`. Otherwise use `value` for the parts it is made from first. {why}"
 
 
 def home_of(challenge):
@@ -2038,6 +2194,7 @@ DOORS = {
     "run": (run, {"program": "string", "name": "string", "inputs": "array", "about": "string"}),
     "quote": (quote, {"file": "string", "name": "string", "about": "string", "figures": "list"}),
     "draft": (draft, {"module": "string", "text": "string"}),
+    "value": (value, {"name": "string"}),
     "answer": (answer, {"challenge": "string", "text": "string"}),
     "finish": (finish, {"challenge": "string"}),
     "program": (
