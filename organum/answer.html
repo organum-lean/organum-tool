@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<title>{{title}}: an answer</title>
+<style>
+*{box-sizing:border-box}html{background:#f4f2ed}
+body{margin:0;color:#1d1d1b;font:16px/1.6 Inter,"Segoe UI",system-ui,sans-serif}
+main{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,30rem);gap:3rem;max-width:78rem;margin:0 auto;padding:2.5rem 2rem}
+p{margin:0 0 .9rem}h3{font-size:1.05rem;margin:1.6rem 0 .5rem}code,pre{font-family:"JetBrains Mono",Consolas,monospace;font-size:.85em}
+a{color:inherit;text-underline-offset:3px;overflow-wrap:anywhere}.wide{overflow-x:auto}
+table{border-collapse:collapse;margin:0 0 1rem;font-size:.92rem}td,th{text-align:left;padding:.45rem .9rem .45rem 0;border-bottom:1px solid #d9d5ca;vertical-align:top}th{font-weight:500;color:#66645d}
+.band{grid-column:1/-1;margin:0;padding:.8rem 1rem;border-radius:8px;background:#f6dcd6;color:#7d2214}
+.claim{cursor:pointer;text-decoration-thickness:2px;border-radius:4px}
+.claim.good{text-decoration-color:#1f7a3a}.claim.bad{text-decoration-color:#b3321f;color:#b3321f}.claim.doubt{text-decoration-color:#8a5a00}.claim.none{text-decoration-color:#66645d}
+.claim.on{background:#e3dfd3;box-shadow:0 0 0 3px #e3dfd3}
+.note{color:#66645d;font-size:.9rem;border-top:1px solid #d9d5ca;padding-top:.9rem;margin-top:1.6rem}
+.panel{background:#1f1f1f;color:#ececec;border-radius:12px;padding:1.4rem 1.5rem;font-size:.94rem;line-height:1.5;margin-bottom:1rem}
+.js .panel{display:none}.js .panel.on{display:block}
+.panel h2{margin:0 0 1rem;padding-bottom:.8rem;font-size:1rem;font-weight:600;border-bottom:1px solid #3a3a3a}
+.panel h3{font-size:.85rem;font-weight:500;color:#a3a3a3;margin:1.3rem 0 .35rem}.panel h4{font-size:.85rem;margin:.8rem 0 .2rem}.panel p{margin:0 0 .4rem;overflow-wrap:anywhere}
+.said{font-size:1.05rem}.state{font-weight:600}.state.good{color:#7fd08a}.state.bad,.red{color:#f59a8c}.state.doubt,.amber{color:#e5b454}.dim{color:#a3a3a3}
+.bars{display:grid;grid-template-columns:auto minmax(0,1fr) auto;gap:.45rem .8rem;align-items:center;margin:1rem 0 .4rem}.bar{display:contents}.who{color:#a3a3a3}
+.bar b{font-weight:500;font-variant-numeric:tabular-nums;white-space:nowrap}.track{position:relative;height:10px;border-radius:5px;background:#3a3a3a}
+.track i{position:absolute;top:0;bottom:0;border-radius:5px;background:#ececec}.off .track i{background:#7a5a55}.off b{color:#a3a3a3;text-decoration:line-through}
+.scale .track{background:none;display:flex;justify-content:space-between;height:auto}.scale s{text-decoration:none;color:#a3a3a3;font-size:.78rem}
+.tree{border-left:1px solid #555;margin-left:.3rem}.card{position:relative;margin:0 0 .9rem 1.1rem;padding:.75rem .9rem;border-radius:8px;background:#2a2a2a}
+.card::before{content:"";position:absolute;left:-1.1rem;top:1.4rem;width:1.1rem;border-top:1px solid #555}.card.bad{background:#3b2420}
+.card ul{margin:0 0 .4rem;padding-left:1.1rem}.name{font-weight:600}.card.bad .name{color:#f59a8c}.from::before{content:"from ";color:#a3a3a3}
+details{margin:.6rem 0 0}summary{cursor:pointer;color:#a3a3a3}.panel pre{white-space:pre-wrap;overflow-wrap:anywhere;background:#171717;padding:.8rem;border-radius:8px}
+.panel td,.panel th{border-color:#3a3a3a;padding:.25rem .8rem .25rem 0;font-size:.85rem}.panel th{color:#a3a3a3}.panel table{margin:.4rem 0}
+a:focus-visible,summary:focus-visible{outline:2px solid #6b8fd6;outline-offset:2px}
+@media(min-width:60rem){aside{position:sticky;top:1.5rem;max-height:calc(100vh - 3rem);overflow-y:auto;align-self:start}}
+@media(max-width:60rem){main{grid-template-columns:minmax(0,1fr);gap:1.5rem;padding:1.2rem 1rem}}
+</style></head><body><main>{{band}}
+<article>{{answer}}
+<p class="note">Underlined sentences are linked to a statement in Organum. A ✓ means Lean accepts that statement. It doesn't mean that the sentence says the same thing, so compare the two. Nothing checked the rest of the text.</p></article>
+<aside aria-live="polite">{{panels}}</aside></main>
+<script>
+document.documentElement.classList.add("js")
+const links = [...document.querySelectorAll(".claim")], panels = [...document.querySelectorAll(".panel")]
+function open(id, move) {
+  panels.forEach(s => s.classList.toggle("on", !id || s.id === id)); links.forEach(a => a.classList.toggle("on", a.dataset.to === id))
+  const s = document.getElementById(id); if (move && s && innerWidth < 960) s.scrollIntoView({ behavior: "smooth" }); else if (s) s.parentElement.scrollTop = 0
+}
+links.forEach(a => a.addEventListener("click", x => { x.preventDefault(); open(a.dataset.to, true) }))
+open((links.find(a => a.classList.contains("bad")) || links[0])?.dataset.to)
+</script></body></html>

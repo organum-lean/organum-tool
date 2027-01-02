@@ -151,6 +151,9 @@ def drawn(p, v, told, asked, claims, records, ids, after, retracted, kept, last)
     mark = lambda s: "✓" if s[2] else "✗" if s[0] == "refuted" else "!"
     says = lambda n: chal.said(p, claims[n]["says"]) if n in claims else ""
 
+    asks = {n: c["says"] for c in last["challenges"] for n in [*c["answers"], *c.get("fallen", {})]}
+    about = lambda n: asks.get(n) or claims[n]["doc"]
+
     def claim(n, s, named):
         text = f"{named}{says(n)}" if s[2] or not says(n) else f"{s[1]}: {named}{says(n)}"
         lines.append([mark(s), text, not s[2]])
@@ -167,6 +170,14 @@ def drawn(p, v, told, asked, claims, records, ids, after, retracted, kept, last)
         "says": "",
         "lean": says(v["full"]),
         "lines": lines,
+        # the same facts apart, for a program that draws more than lines
+        "full": v["full"] or "",
+        "question": v["q"]["name"] if v["q"] else "",
+        "certified": [],
+        "typed": [],
+        "uses": [],
+        "rests": [],
+        "falls": [],
     }
     if not v["full"]:
         out["words"] = told[v["own"]][1]
@@ -185,6 +196,14 @@ def drawn(p, v, told, asked, claims, records, ids, after, retracted, kept, last)
         lines += (
             [["▪", f"A definition by {v['by'][v['full']]}", False]] if v["full"] in v["by"] else []
         )
+        if v["full"] in last.get("uncertified", []):
+            out["certified"] = [
+                [
+                    "Not certified. If this is a question that somebody should answer, read it and certify it",
+                    True,
+                ]
+            ]
+            lines.append(["!", *out["certified"][0]])
         lines += [
             ["", l, False]
             for l in ["In Lean:", *("  " + l for l in out["lean"].splitlines())]
@@ -226,6 +245,7 @@ def drawn(p, v, told, asked, claims, records, ids, after, retracted, kept, last)
             ["!" if (bad := l.startswith("! ")) else "", l.removeprefix("! "), bad]
             for l in chal.of(q)
         ]
+        out["certified"] = [[t, doubt] for _, t, doubt in lines]
         if c and (x := c.get("explained")):
             lines.append(
                 [
@@ -234,14 +254,23 @@ def drawn(p, v, told, asked, claims, records, ids, after, retracted, kept, last)
                     False,
                 ]
             )
+
+    def typed(n):
+        """What an answer brought with it, and no record holds."""
+        if ts := (q or {}).get("typed", {}).get(n):
+            lines.append(["!", f"Typed into it, and in no record: {chal.some(ts)}", True])
+            out["typed"] += ts
+
     if state:
         claim(v["full"], state, "") if not state[2] else lines.append(
             ["✓", f"{state[1]}: {says(v['full'])}", False]
         )
+        typed(v["full"])
     if state and state[2] and (line := building(p, v["full"])):
         lines.append(["", line, False])
     for n, i in v.get("answers", []):
         lines.append([mark(told[i]), f"{told[i][1]}: {says(n)}", not told[i][2]])
+        typed(n)
         if told[i][2] and (line := building(p, n)):
             lines.append(["", line, False])
     if v["kind"] == "challenge" and not v["answers"]:
@@ -266,6 +295,7 @@ def drawn(p, v, told, asked, claims, records, ids, after, retracted, kept, last)
                 bad or fixed,
             ]
         )
+        out["rests"].append({"name": r, "says": lines[-1][1], "wrong": bad})
         if r in last.get("looked", {}):
             lines.append(["", last["looked"][r][0].upper() + last["looked"][r][1:], False])
         if r in last.get("gone", {}):
@@ -282,6 +312,7 @@ def drawn(p, v, told, asked, claims, records, ids, after, retracted, kept, last)
                 not seen,
             ]
         )
+        out["rests"][-1]["compared"] = lines[-1][1:]
     uses = [
         n
         for n in dict.fromkeys(
@@ -295,6 +326,12 @@ def drawn(p, v, told, asked, claims, records, ids, after, retracted, kept, last)
             ]
         )
         if n != v["full"]
+    ]
+    out["uses"] = [n for n in uses if n != out["question"]]
+    out["falls"] = [
+        f"{chal.brief(n).removeprefix(p.name + '.')}: {' '.join(about(n).split())}"
+        for n, i in v["also"]
+        if not told[i][2]
     ]
     if v["full"] in v["by"]:
         lines.append(["#", f"By {v['by'][v['full']]}", False])
@@ -330,11 +367,15 @@ def text(v):
     )
 
 
+def named(answer):
+    """The statements that an answer links to. Links inside code are left alone."""
+    return list(dict.fromkeys(n for t in CODE.split(answer)[::2] for _, n in LINK.findall(t)))
+
+
 def linked(p, answer):
     """An answer with its links checked. A statement that holds gets a check mark, one that doesn't says so, and a name that
     isn't there loses its link, so that writing a link can't make anything look proved."""
-    parts = CODE.split(answer)  # links inside code are left alone
-    names = list(dict.fromkeys(n for t in parts[::2] for _, n in LINK.findall(t)))
+    parts, names = CODE.split(answer), named(answer)
     if not names:
         return {"text": answer, "links": {}}
     seen, links = dict(zip(names, views(p, names))), {}
