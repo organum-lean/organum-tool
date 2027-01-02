@@ -82,7 +82,7 @@ jobs:
           organum check; if ($LASTEXITCODE) { exit 1 }
           (Get-Content data\counts.csv) -replace "south,3", "south,4" | Set-Content -Encoding ascii data\counts.csv      # the first use in README.md
           organum record; if ($LASTEXITCODE) { exit 1 }
-          $said = organum check | Out-String; $said
+          $said = cmd /c "organum check 2>&1" | Out-String; $said
           if (-not ($said -match "2 are false now" -and $said -match "1 still holds")) { exit 1 }
           (Get-Content data\counts.csv) -replace "south,4", "south,3" | Set-Content -Encoding ascii data\counts.csv
           [IO.File]::WriteAllText("$PWD\data\counts.csv", [IO.File]::ReadAllText("$PWD\data\counts.csv").Replace("`r`n", "`n"))
@@ -101,7 +101,7 @@ jobs:
           cp data/counts.csv ../counts.csv
           sed 's/south,3/south,4/' ../counts.csv > data/counts.csv      # the first use in README.md
           organum record
-          organum check > ../said || true
+          organum check > ../said 2>&1 || true
           cat ../said
           grep "2 are false now" ../said && grep "1 still holds" ../said
           cp ../counts.csv data/counts.csv
