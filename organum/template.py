@@ -27,9 +27,10 @@ FOR_AN_AI = """# For an AI that works here
 
 This folder is an Organum project (`organum.toml`). It keeps data as records, and Lean decides which answers count. Only a person can say what was meant.
 
-**A new wish becomes a challenge first.** When the person wants something made, found out, measured or changed that no certified challenge asks for, don't start on it. First write down what would count as done: a definition in Lean that gives a `Prop`, with plain sentences above it. Run `organum check`, and tell them what you added and what it leaves open. They certify it, and then you do the work.
+**A new wish becomes a challenge first.** When the person wants something made, found out, measured or changed that no certified challenge asks for, don't start on it. First write down what would count as done: a definition in Lean that gives a `Prop`, with plain sentences above it. Run `organum check`, and tell them in about five short lines what you added, what only they can judge, one example that it accepts and one that it refuses. They certify it, and then you do the work.
 
-* If the wish is large, say which challenges it comes down to, and write the one that the others rest on.
+* One wish, one challenge. If the wish holds several things that could be answered one without the other, say which challenges it comes down to, and write the one that the others rest on.
+* Before you show it, have it checked once, by another AI if you can start one. Three things are repaired: it accepts something wrong, it refuses something right, or it can't be carried out. What Lean can't check is written above the definition as "Lean doesn't check, and has to be trusted: ...". One round is enough if the person or their own AI will answer.
 * What Lean can't decide, such as whether a text reads well, is measured. The challenge then says what the record of the measurement has to show, before anything is measured.
 * Small talk and questions about what is here need no challenge. Nor does work on a certified one, or a repair of what the check found. If the person doesn't want one, do it without, and say that nobody certified what it should do.
 

@@ -1,7 +1,8 @@
 """The connector to Claude Code, called by the files in https://github.com/organum-lean/claude-connector. Claude Code sends one event as JSON; the answer is JSON too.
 
   UserPromptExpansion  the person typed /organum:certify. The challenge is shown to them, and once they type `yes` it is
-                       kept. The command is always stopped here, so Claude takes no part in it.
+                       kept. Until then the command is stopped here, so Claude takes no part
+                       in it. After the `yes` Claude hears that it is certified, and goes on with the answer.
                        /organum:record does the same for data that waits to become a record.
   PreToolUse           Claude wants to certify, to change a certification, or to enter data nobody saw: refused.
   SessionStart         remember the project as it is, so that only later changes are checked, and name its plug-ins.
@@ -93,29 +94,70 @@ def confirmed(p, event, command, name, text, word):
         False,
         head
         + parts[now - 1]
-        + (
-            f"\n\nTo read on, type:\n  /organum:{command} {name} next\n" if now < len(parts) else ""
-        ),
+        + (f"\n\nTo read on, type:\n  /organum:{command} next\n" if now < len(parts) else ""),
         now == len(parts),
     )
 
 
 def typed(event, command):
-    """The name the person typed after a command, `yes` or `next` if it follows, and the project."""
+    """The name the person typed after a command, `yes` or `next` if it follows, and the project. A `yes` without a name is about what was shown last."""
     from .project import Problem
 
-    words = event.get("command_args", "").split()
-    if not words or len(words) > 2 or (len(words) == 2 and words[1].lower() not in ("yes", "next")):
+    words, name = event.get("command_args", "").split(), ""
+    if words and words[0].lower() not in ("yes", "next"):
+        name = words.pop(0)
+    word = words.pop(0).lower() if words else ""
+    if words or word not in ("", "yes", "next"):
         raise Problem(f"give one name: /organum:{command} NAME")
     p = project(event["cwd"])
     if not p:
         raise Problem("no organum.toml here. Open the project's folder in Claude Code")
     if not p.submitter:
         raise Problem("organum.toml: say who you are, with `submitter`")
-    return words[0], words[1].lower() if len(words) == 2 else "", p
+    if word and not name:
+        before = noted(p).get("shown", {})
+        if (before.get("command"), before.get("session")) != (command, event.get("session_id")):
+            raise Problem(f"nothing was shown here that you could answer. Type /organum:{command}")
+        name = before["name"]
+    return name, word, p
 
 
 CHANGED = "This is not what you were last shown here, so nothing was {0}. Read it as it is now.\n"
+
+
+class Done(str):
+    """What the person is told once their `yes` was kept, and what Claude hears then, so that it goes on by itself."""
+
+    def __new__(cls, said, go_on):
+        self = super().__new__(cls, said)
+        self.go_on = go_on
+        return self
+
+
+def closed_now(p, event):
+    """Whether the project is closed in this conversation. There everything is certified first, and the person says when Claude may go on."""
+    shut = p.root / ".organum" / "closed"
+    return shut.is_file() and shut.read_text(encoding="utf-8") == event.get("session_id")
+
+
+def kept(p, event, said, go_on):
+    return said if closed_now(p, event) else Done(said, go_on)
+
+
+def only(names, command, none):
+    """The one that waits for the person, so that they needn't type its name."""
+    from .project import Problem
+
+    if not names:
+        raise Problem(
+            f"{none}. If you mean one that is here, type its name: /organum:{command} NAME"
+        )
+    if len(names) > 1:
+        raise Problem(
+            "several wait for you. Type one of these:\n"
+            + "\n".join(f"  /organum:{command} {n}" for n in names)
+        )
+    return names[0]
 
 
 def certify(event):
@@ -124,17 +166,27 @@ def certify(event):
     from .cli import to_certify
 
     name, word, p = typed(event, "certify")
-    index, ch, ids, helped = to_certify(p, name)
+    waits = lambda p, index: only(
+        [n.removeprefix(f"Organum.{p.name}.") for n in chal.waiting(p, index)],
+        "certify",
+        "No challenge waits for you",
+    )
+    index, ch, ids, helped = to_certify(p, name, waits)
     text = chal.question(p, index, ch, helped)
     name = chal.brief(ch["name"]).removeprefix(p.name + ".")
     done, show, last = confirmed(p, event, "certify", name, text, word)
     if done:
         c, f = chal.keep(p, index, ch, ids, helped=helped, through="Claude Code")
-        return f"✓ {name}: {chal.certifier(c)}\n  kept in {f.relative_to(p.root).as_posix()}; commit it with the challenge"
+        return kept(
+            p,
+            event,
+            f"✓ {name}: {chal.certifier(c)}\n  kept in {f.relative_to(p.root).as_posix()}; commit it with the challenge",
+            f"The person just certified {name}, and that is kept. Now work on an answer to it.",
+        )
     if not last:
         return show + "Nothing is certified yet."
     return (
-        f"{show}\nDoes the Lean ask for exactly what the words say? If so, type:\n  /organum:certify {name} yes\n"
+        f"{show}\nIs this what you want, and does the Lean ask for exactly that? If so, type:\n  /organum:certify yes\n"
         "If not, tell Claude what is wrong with it. Nothing is certified yet."
     )
 
@@ -148,6 +200,8 @@ def enter(event):
     from .project import Problem
 
     name, word, p = typed(event, "record")
+    if not name:
+        name = only(ent.waiting(p), "record", "No data waits for you")
     r = next(
         (r for r in p.records if r.get("name") == name), None
     )  # a record that changed since somebody looked
@@ -165,7 +219,12 @@ def enter(event):
     if done:
         with contextlib.redirect_stdout(io.StringIO()):
             (entered if new else reentered)(p, ent.seen(p, r, p.who))
-        return f"✓ {name} is a record"
+        return kept(
+            p,
+            event,
+            f"✓ {name} is a record",
+            f"The person just looked at {name} and entered it as a record. Go on with what it was for.",
+        )
     if not last:
         return show + "Nothing is entered yet."
     return (
@@ -175,7 +234,7 @@ def enter(event):
             if r.get("read_by")
             else ""
         )
-        + f"Is this right? If so, type:\n  /organum:record {name} yes\nIf not, tell Claude what to change. Nothing is entered yet."
+        + "Is this right? If so, type:\n  /organum:record yes\nIf not, tell Claude what to change. Nothing is entered yet."
     )
 
 
@@ -243,9 +302,8 @@ def checked(event):
         os.chdir(here)
     note(p, files=files_hash(p))
     text = said.getvalue().strip()
-    shut = p.root / ".organum" / "closed"
-    if (
-        failed and shut.is_file() and shut.read_text(encoding="utf-8") == event.get("session_id")
+    if failed and closed_now(
+        p, event
     ):  # what fails may show values that are still hidden from Claude
         return {"systemMessage": "`organum check` fails:\n" + text[-6000:]}
     if not failed:
@@ -315,6 +373,15 @@ def answer(event, version=1):
             text = do(event)
         except Problem as e:
             text = f"✗ {e}"
+        if isinstance(text, Done):  # it is kept, so Claude may hear of it and go on
+            return {
+                "systemMessage": str(text),
+                "hookSpecificOutput": {
+                    "hookEventName": kind,
+                    "additionalContext": f"{text.go_on} Tell them first, in one line: {text.splitlines()[0]}\n"
+                    "The hook of this command did run. What the command itself says about a hook that didn't run doesn't apply.",
+                },
+            }
         return {
             "decision": "block",
             "reason": text,

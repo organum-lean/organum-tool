@@ -1,8 +1,9 @@
 # Using organum
 
-Install it, add things, check them, publish when you want to. Everything happens on your own machine until then.
+The usual way is short: [start a project](#start-a-project), open it with your AI, write what you want, [check the page it shows you](#ask-for-something-and-check-the-answers), and get an answer. The [README](README.md) shows it in five steps.
+The rest of this guide is for when you need it. Everything happens on your own computer until you publish.
 
-Every command is a verb, and then a thing: a file, a name in your project, or somebody else's work as `owner/project`.
+Your AI types most of these commands for you. Each is a verb, and then a thing: a file, a name in your project, or somebody else's work as `owner/project`.
 
 | You want to | You type |
 | --- | --- |
@@ -61,14 +62,13 @@ them: add `--with numpy`, for example, once per package. To update, run `uv tool
 ## Start a project
 
 ```
-organum new Ponds --called "Your name"
+organum new Ponds
 cd Ponds
-organum check
 ```
 
-The project's name is one capitalised word. Your own name is what people read beside your work; the first time, the tool also makes you a
+The project's name is one capitalised word. The first time, the tool asks for your name, which people read beside your work, and makes you a
 key, whose fingerprint is your **tag**: every record you enter carries it ([why](#choose-whose-records-count)). The first run downloads Organum and compiles the platform's program, so it
-is slower than later ones.
+is slower than later ones. If you have Claude Code, it offers to add Organum to it. Then type `claude` and write what you want, or look around yourself with `organum check`.
 
 | File | What it is |
 | --- | --- |
@@ -362,6 +362,8 @@ organum ask "a pond where at least 4 frogs were heard at every visit"
 You see the words, the Lean, and what the AI decided that you didn't say. It is a draft in `Ponds/Asked/`: change it, delete it, or certify it. The AI gets your
 wish and your project's Lean, without the rows of your data. You can also write it yourself, or have Claude Code do it.
 
+Keep a challenge small: one wish each. Before you certify it, ask three things. Does it accept something wrong? Does it refuse something right? Can it be carried out at all? What Lean can't check should stand above it in plain words, as what has to be trusted. In Claude Code, a second Claude looks for such faults once before you see the challenge. If others are going to answer it, say so, and the check is more thorough.
+
 A **challenge** says exactly what you want, in Lean, with plain words above it. It names the records it is about:
 
 ```lean
@@ -377,7 +379,7 @@ def LivelyPond (pond : String) : Prop :=
 organum certify LivelyPond
 ```
 
-The tool shows the words, the Lean, every word of yours it is made of, the records, and the figures typed into it, then asks you. A limit you chose, such as the 4 above, is fine
+The tool shows the Lean, every word of yours it is made of, the records, and the figures typed into it. Below that stands the page to check: the words, and in a few lines what to watch out for. Then it asks you. A limit you chose, such as the 4 above, is fine
 there. A figure that was measured or read somewhere belongs in a record: typed into a challenge, it would never show on the certificate.
 
 **To rule out figures without a record,** enter the data first, look at it, and write a challenge that names those records and leaves nothing to
@@ -590,7 +592,7 @@ A public source counts only if this tool or Organum fetched the record from ther
 
 Your key is a file on your computer, and `organum show me` says where. With it you sign what you publish, so whoever has the file can sign as you. Never put it in a project or send it to anybody.
 
-Beside it is a **spare key**. Move that file somewhere else now, such as a USB stick: if you lose your computer, it is the only way to keep your tag.
+Beside it is a **spare key**. Move that file somewhere else before you publish, such as to a USB stick: if you lose your computer, it is the only way to keep your tag.
 
 | What happened | What you type |
 | --- | --- |
@@ -994,10 +996,10 @@ If the tool and the connector no longer fit together, Claude Code says which of 
 | You type | What happens |
 | --- | --- |
 | `/organum:ask find me a pond where frogs are always heard` | Claude writes the challenge in Lean, and says what it added |
-| `/organum:certify LivelyPond` | you read the words, the Lean and the records |
-| `/organum:certify LivelyPond yes` | you certify exactly what you were shown |
-| `/organum:record spring` | you see data Claude brought in: its rows, its source, and whether an AI read it |
-| `/organum:record spring yes` | exactly what you were shown becomes a record |
+| `/organum:certify` | you read the page: the words, what to watch out for, and above them the Lean. If several challenges wait, add the name of one |
+| `/organum:certify yes` | you certify exactly what you were shown, and Claude goes on with the answer |
+| `/organum:record` | you see data Claude brought in: its rows, its source, and whether an AI read it |
+| `/organum:record yes` | exactly what you were shown becomes a record, and Claude goes on |
 | `/organum:check` | Claude runs the check and says in plain words what holds |
 
 `/certify` works too, unless something else has a command of that name. You can also just talk: Claude knows how the project works. When it finishes
@@ -1194,3 +1196,47 @@ Add `.organum/` to `.gitignore`. Records you already wrote in Lean are found wit
 | changed since version 1 was frozen | Change the claim back, or freeze it again with `--note` |
 | the paper does not say | The sentence and the paper differ, often in a number |
 | cannot make inputs of type ... | Link a definition over plain data instead |
+
+## The platform is Lean
+
+This repository holds only what is not in [Organum](https://github.com/organum-lean/Organum). The rest is used
+from there, at the commit named in `organum/core/lakefile.toml`:
+
+* `Organum/Platform.lean` says what a user can do, when it is allowed, and what it makes public. The program
+  every command asks is compiled from it and the five files below. All are [proposed as entries](https://github.com/organum-lean/Organum/pull/5).
+* `Organum/PlatformShown.lean` says what a reader is told about a statement and when it may have a check mark.
+* `Organum/PlatformEntry.lean` says what must be known before data becomes a record, and what the record says about how it came in.
+  Proved: what is entered has a source, somebody was asked to look, and the original is kept of what was fetched or read by an AI; a record an AI read names it.
+* `Organum/PlatformTrust.lean` says when an answer is refused because of whose records it rests on.
+  Proved: an accepted answer rests only on records of the people, and from the sources, that the challenge allows.
+* `Organum/PlatformDecide.lean` makes the last decision about an answer, for `organum answer` and again for every `organum check`.
+  Proved: for an answer it accepts, the challenge is certified as it is now, Lean accepts a proof of exactly that, and whatever the proof leads to, in any number of steps,
+  an axiom is one of Lean's three and a record is listed, isn't marked as wrong and is one that the challenge allows. A search that missed something gives no answer at all.
+* `Organum/PlatformShared.lean` says what may be published, what may be used, who may take what back, and what then still stands.
+  Proved: what is used is the very file that Organum's own check passed, from somebody you allowed; nothing has a check mark while a record it rests on is wrong, withdrawn or gone;
+  an owner's deletion never takes away what somebody else's work rests on, in a shared library.
+* `scripts/Entries.lean` reads what your files declare, and which records each claim rests on.
+* `scripts/check.py` has Organum's rules for the text of an answer.
+
+Proved in the platform's rules:
+
+* an action adds one step to the log and changes no earlier one;
+* no step of the log becomes public unless its author publishes it, and no later step hides it again;
+* what is published is exactly the files last checked, and that check passed;
+* a published record that its author retracted has its retraction public too;
+* a retraction reaches every standing claim that rests on the record.
+
+Certifying challenges and comparing records with their sources are not among these rules yet. They are kept as files in the project.
+For answers, Lean's kernel says whether the proof is one (`organum/Judge.lean`), and then checks it independently, written out as text and from nothing (`reread` in `organum/challenges.py`), and `organum/Proof.lean` reads from the compiled files what is behind it.
+
+Not proved, and so trusted: the short Lean scripts that read the compiled files; the Python around it, which reads files, hashes them, keeps the log in
+`.organum/log.jsonl`, runs Lean and Git, and prints; Lean's compiler; and your disk, since you can edit
+your own log before you publish.
+
+The log is yours. It stays on your machine and out of Git. `organum publish` publishes your files and nothing from
+the log. If you marked a record as wrong, readers are told.
+
+## Working on the code
+
+The Python files have one layout, which GitHub checks: `pipx run ruff==0.17.8 format .` makes it, and `pipx run ruff==0.17.8 check .` finds common mistakes.
+`python test.py` tries the commands on small projects, `python large.py` on large made-up ones, and `python cases/run.py python -m organum.case` the cases that every program following the rules must answer.

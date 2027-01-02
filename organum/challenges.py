@@ -302,8 +302,9 @@ def others_words(p, index, ch):
     )
 
 
-def question(p, index, ch, helped=(), explained=None):
-    """What a person reads before certifying: the words, the Lean, what it is made of, and its records. `helped` are lines to read before answering."""
+def question(p, index, ch, helped=(), explained=None, page=False):
+    """What a person reads before certifying: the words with what matters most, and the Lean with what it is made of and its records. `helped` are lines
+    to read before answering. A terminal shows the end of a text and a page its beginning, and the words stand there."""
     unfinished = [
         e["name"] for e in index if e["name"] in ch["meaning"] and "sorryAx" in e["axioms"]
     ]
@@ -311,10 +312,19 @@ def question(p, index, ch, helped=(), explained=None):
         raise Problem(f"{ch['name']} is not finished: {', '.join(unfinished)} uses `sorry`")
     own, there = lean_text(p, index, ch), trust.entered(p, index, ch["name"], ch["limits"])
     show = lambda t: "\n".join("  " + l for l in t.splitlines())
+    typed, open_, others = typed_in(own), leaves_open(own), others_words(p, index, ch)
     if explained:
         explained = f"\nWhat {explained[1]} says that the Lean asks for (an explanation by a program, which can be wrong; it didn't see the words above):\n{show(explained[0])}\n"
-    return (
-        f"\nIn words:\n{show(ch['says'])}\n\nIn Lean:\n{show(own[0])}\n"
+    brief = (
+        f"\nIn words:\n{show(ch['says'])}\n"
+        + (explained or "")
+        + "\nIn short:\n"
+        + show("\n".join(in_short(ch, there, typed, open_, others)))
+        + "\n"
+        + ("\nBefore you answer:\n" + show("\n".join(helped)) + "\n" if helped else "")
+    )
+    details = (
+        f"\nIn Lean:\n{show(own[0])}\n"
         + (
             "\nmade of these words:\n" + "\n\n".join(show(t) for t in own[1:]) + "\n"
             if own[1:]
@@ -322,10 +332,9 @@ def question(p, index, ch, helped=(), explained=None):
         )
         + (
             f"\nTyped into it, so no record says where it comes from: {', '.join(typed)}\n  A limit that you chose is fine. What was measured or read somewhere belongs in a record.\n"
-            if (typed := typed_in(own))
+            if typed
             else ""
         )
-        + (explained or "")
         + (
             "\nIt uses words of Organum's own library:\n"
             + "\n\n".join(show(t) for _, t in sorted(ch["borrowed"].items()))
@@ -333,7 +342,7 @@ def question(p, index, ch, helped=(), explained=None):
             if ch.get("borrowed")
             else ""
         )
-        + others_words(p, index, ch)
+        + others
         + "\nWho wrote these definitions:\n"
         + "\n".join(
             "  " + l
@@ -351,12 +360,35 @@ def question(p, index, ch, helped=(), explained=None):
         + (
             "\n! It leaves something for the answer to choose, so an answer may bring figures of its own that no record holds. The tool shows them, and can't refuse them.\n"
             "  To rule that out, name the records and leave nothing open.\n"
-            if ch["records"] and leaves_open(own)
+            if ch["records"] and open_
             else ""
         )
         + whose_count(p, ch, there)
-        + ("\nBefore you answer:\n" + "\n".join("  " + l for l in helped) + "\n" if helped else "")
     )
+    return brief + LINE + details if page else details + LINE + brief
+
+
+LINE = "\n" + "-" * 60 + "\n"
+
+
+def in_short(ch, there, typed, open_, others):
+    """What a person should know before they certify, one line each. Every warning among the details has a line here."""
+    names = [n.rsplit(".", 1)[-1] for n in ch["records"]]
+    return [
+        f"It is about the records: {', '.join(names)}"
+        if names
+        else "! It names no record, so nothing here says where its data comes from",
+        *(
+            ["! An answer may bring figures that no record holds. You will see them"]
+            if names and open_
+            else []
+        ),
+        *([f"Typed into it, not from a record: {', '.join(typed)}"] if typed else []),
+        *(["It uses definitions that other people wrote"] if others else []),
+        "! An answer may rest on anybody's records. You will see whose"
+        if trust.open_to_all(ch["limits"])
+        else "It limits whose records an answer may rest on",
+    ]
 
 
 def whose_count(p, ch, there):
@@ -992,6 +1024,26 @@ def uncertified(p, index, passed):
         if len(re.findall(word, everything)) == len(re.findall(word, lean)):
             out.append(e["name"])
     return out
+
+
+def waiting(p, index):
+    """The challenges that wait for a person, by full name: those that changed after they were certified, and then those that nobody certified."""
+    from . import claims  # which is above this file
+
+    kept = {n: l for n, l in certifications(p).items() if any(e["name"] == n for e in index)}
+    changed = []
+    if kept:
+        told_, limits, data = (
+            claims.tell(p, set(kept)),
+            trust.limits(p, index, [*kept]),
+            prints.project(p),
+        )
+        changed = [
+            n
+            for n, l in kept.items()
+            if not any(same(c, about(told_, n, limits.get(n), data)) for c, _ in l)
+        ]
+    return changed + uncertified(p, index, set(kept))
 
 
 def wrapped(p, text, stem, module, title, ai=None):

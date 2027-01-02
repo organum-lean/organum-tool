@@ -52,7 +52,7 @@ def text_of(name):
 
     p = Project(closed.P)
     index, ch, ids, helped = to_certify(p, name)
-    return chal.question(p, index, ch, helped), (p, index, ch, ids, helped)
+    return chal.question(p, index, ch, helped, page=True), (p, index, ch, ids, helped)
 
 
 def wanted():
