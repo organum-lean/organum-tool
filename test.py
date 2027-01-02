@@ -1411,10 +1411,10 @@ end Organum.Ponds""",
         ),
     )
     expect(
-        "an app that speaks MCP gets seven tools",
+        "an app that speaks MCP gets eight tools",
         (0, str([t["name"] for t in json.loads(offers)["tools"]])),
         0,
-        "['find', 'show', 'verdict', 'check', 'record', 'answer', 'prove']",
+        "['find', 'show', 'verdict', 'check', 'record', 'answer', 'prove', 'show_answer']",
     )
     expect("it reads a challenge", (0, seen), 0, "at least 4 frogs")
     expect("it can't slip in an option", (0, option), 0, "isn't a name or a word")
