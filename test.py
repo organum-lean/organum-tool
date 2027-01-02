@@ -1853,7 +1853,8 @@ theorem three : two = 3 := by decide +kernel
     )  # a copy of organum-lean/claude-connector
     if here and (
         claude := shutil.which("claude")
-    ):  # the real one; no account is needed, since nothing reaches the model
+    ):  # the real one; no account is needed: Claude hears of it only once it is certified
+        kept.unlink(missing_ok=True)
         chat = subprocess.run(
             [
                 claude,
@@ -1882,9 +1883,10 @@ theorem three : two = 3 := by decide +kernel
             (len(results), "\n".join(str(r.get("result")) for r in results) + chat.stderr),
             2,
             "def LivelyPond",
-            "certified by tester",
+            "certify yes",
         )
-        expect("without Claude", (sum(r["num_turns"] for r in results), ""), 0)
+        expect("without Claude", (results[0]["num_turns"], ""), 0)
+        expect("and the yes counts", (int(kept.is_file()), ""), 1)
 
 with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as d:
     # a closed project: Claude has only Organum's own tools, and each use is written down. claude-connector tries it in the real Claude Code
