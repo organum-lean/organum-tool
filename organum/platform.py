@@ -1,6 +1,14 @@
 """The thin layer around the platform's Lean program (Organum's `Organum.Platform`, compiled with core/Main.lean). It keeps the log on disk,
 fingerprints files, and asks the program before every action. It decides nothing itself."""
-import datetime, functools, hashlib, json, os, re, shutil, sys
+
+import datetime
+import functools
+import hashlib
+import json
+import os
+import re
+import shutil
+import sys
 from pathlib import Path
 
 from . import plugins, records
@@ -14,12 +22,20 @@ def program():
     """The compiled Lean program; built on first use, once per version of its source. Others that start meanwhile wait for it."""
     version = hashlib.sha256(b"".join((CORE / f).read_bytes() for f in FILES)).hexdigest()[:12]
     home = Path.home() / ".organum" / f"platform-{version}"
-    exe = home / ".lake" / "build" / "bin" / ("organum-platform.exe" if os.name == "nt" else "organum-platform")
-    if exe.is_file() and (home / "built").is_file(): return str(exe)
+    exe = (
+        home
+        / ".lake"
+        / "build"
+        / "bin"
+        / ("organum-platform.exe" if os.name == "nt" else "organum-platform")
+    )
+    if exe.is_file() and (home / "built").is_file():
+        return str(exe)
     home.mkdir(parents=True, exist_ok=True)
     with alone(home):
         if not (exe.is_file() and (home / "built").is_file()):
-            if not exe.is_file(): print("Building the platform (first use only) ...", file=sys.stderr, flush=True)
+            if not exe.is_file():
+                print("Building the platform (first use only) ...", file=sys.stderr, flush=True)
             for f in FILES:
                 shutil.copy(CORE / f, home / f)
             build(home)
@@ -53,14 +69,19 @@ def says(question):
     """What the platform says about something that no log is needed for."""
     out = run([program()], HERE, input='{"log": [], ' + question + "}")
     answer = json.loads(out.stdout or '{"error": "no answer"}')
-    if "error" in answer: raise Problem(f"the platform program failed: {answer['error']} {out.stderr.strip()}")
+    if "error" in answer:
+        raise Problem(f"the platform program failed: {answer['error']} {out.stderr.strip()}")
     return answer
 
 
 class Log:
     def __init__(self, p):
         self.p, self.path = p, p.root / ".organum" / "log.jsonl"
-        self.steps = [json.loads(l) for l in self.path.read_text(encoding="utf-8").splitlines() if l.strip()] if self.path.is_file() else []
+        self.steps = (
+            [json.loads(l) for l in self.path.read_text(encoding="utf-8").splitlines() if l.strip()]
+            if self.path.is_file()
+            else []
+        )
 
     def ask(self, action=None):
         """What the platform says about the log, with `action` done if one is given."""
@@ -78,10 +99,18 @@ class Log:
 
     def told(self, found, certified=(), fallen=()):
         """What a reader is told about these statements, and about who certified these challenges: [name, words, whether it holds] each."""
-        out = run([program()], self.p.root, input=json.dumps({"log": self.steps, "shown": found, "asked": certified, "fallen": list(fallen)}))
+        out = run(
+            [program()],
+            self.p.root,
+            input=json.dumps(
+                {"log": self.steps, "shown": found, "asked": certified, "fallen": list(fallen)}
+            ),
+        )
         answer = json.loads(out.stdout or '{"error": "no answer"}')
-        if "error" in answer: raise Problem(f"the platform program failed: {answer['error']} {out.stderr.strip()}")
-        if len(answer["shown"]) != len(found) or len(answer["asked"]) != len(certified): raise Problem("the platform program did not understand the question")
+        if "error" in answer:
+            raise Problem(f"the platform program failed: {answer['error']} {out.stderr.strip()}")
+        if len(answer["shown"]) != len(found) or len(answer["asked"]) != len(certified):
+            raise Problem("the platform program did not understand the question")
         return answer["shown"], answer["asked"]
 
     def step(self, action):
@@ -108,17 +137,41 @@ def fingerprint(text):
 
 def files_hash(p):
     """One hash of everything a check depends on in the project."""
-    fs = {*p.modules().values(), *(p.root / r["file"] for r in p.records), *(p.root / f for f in p.software), *plugins.files(p),
-          *(f for r in p.records for f in records.originals(p, r)), *p.root.glob("claims/*.json"), *(f for d in ("challenges", "challenges/more", "compared", "retractions") for f in p.root.glob(f"{d}/*.json")), *p.paper_files(), *p.root.glob("used/*"), *p.root.glob("Used/*.lean"),
-          *(p.root / f for f in ("organum.toml", "lakefile.toml", "lakefile.lean", "lean-toolchain"))}
-    lines = [f"{f.relative_to(p.root).as_posix()} {hashlib.sha256(f.read_bytes()).hexdigest()}\n" for f in fs if f.is_file()]
+    fs = {
+        *p.modules().values(),
+        *(p.root / r["file"] for r in p.records),
+        *(p.root / f for f in p.software),
+        *plugins.files(p),
+        *(f for r in p.records for f in records.originals(p, r)),
+        *p.root.glob("claims/*.json"),
+        *(
+            f
+            for d in ("challenges", "challenges/more", "compared", "retractions")
+            for f in p.root.glob(f"{d}/*.json")
+        ),
+        *p.paper_files(),
+        *p.root.glob("used/*"),
+        *p.root.glob("Used/*.lean"),
+        *(p.root / f for f in ("organum.toml", "lakefile.toml", "lakefile.lean", "lean-toolchain")),
+    }
+    lines = [
+        f"{f.relative_to(p.root).as_posix()} {hashlib.sha256(f.read_bytes()).hexdigest()}\n"
+        for f in fs
+        if f.is_file()
+    ]
     return hashlib.sha256("".join(sorted(lines)).encode()).hexdigest()[:16]
 
 
 def describe(s):
     """One step in words."""
-    (kind, a), = s["did"].items()
-    if kind == "record": return f"recorded {a['id']}, from {a['origin']}"
-    if kind == "retract": return f"retracted {a['id']}: {a['reason']}"
-    if kind == "check": return f"checked {a['files'][:8]}: " + (f"passed, {len(a['claims'])} claims" if a["passed"] else "failed")
-    if kind == "publish": return f"published {a['files'][:8]}"
+    ((kind, a),) = s["did"].items()
+    if kind == "record":
+        return f"recorded {a['id']}, from {a['origin']}"
+    if kind == "retract":
+        return f"retracted {a['id']}: {a['reason']}"
+    if kind == "check":
+        return f"checked {a['files'][:8]}: " + (
+            f"passed, {len(a['claims'])} claims" if a["passed"] else "failed"
+        )
+    if kind == "publish":
+        return f"published {a['files'][:8]}"

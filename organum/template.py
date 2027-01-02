@@ -1,6 +1,8 @@
 """The files of a new project: a small example, entered by hand, that already checks."""
 
-import importlib.metadata, json, re
+import importlib.metadata
+import json
+import re
 
 from . import records as rec
 from .project import Problem, write
@@ -8,8 +10,16 @@ from .project import Problem, write
 
 def tool():
     """Where to install the tool from: the very version that is running, if pip got it from Git."""
-    try: commit = json.loads(importlib.metadata.distribution("organum").read_text("direct_url.json") or "{}").get("vcs_info", {}).get("commit_id")
-    except importlib.metadata.PackageNotFoundError: commit = None
+    try:
+        commit = (
+            json.loads(
+                importlib.metadata.distribution("organum").read_text("direct_url.json") or "{}"
+            )
+            .get("vcs_info", {})
+            .get("commit_id")
+        )
+    except importlib.metadata.PackageNotFoundError:
+        commit = None
     return f"git+https://github.com/organum-lean/organum-tool@{commit or 'main'}"
 
 
@@ -115,28 +125,64 @@ jobs:
 def example(p):
     """The example's record, if the project still has it with the example's own data."""
     data = p.root / "data" / "counts.csv"
-    same = data.is_file() and data.read_bytes() == template(p.name, "", "")["data/counts.csv"].encode()
-    return next((r for r in p.records if same and r.get("name") == "counts" and "(made-up example)" in r.get("detail", "")), None)
+    same = (
+        data.is_file() and data.read_bytes() == template(p.name, "", "")["data/counts.csv"].encode()
+    )
+    return next(
+        (
+            r
+            for r in p.records
+            if same and r.get("name") == "counts" and "(made-up example)" in r.get("detail", "")
+        ),
+        None,
+    )
 
 
 def without_example(p):
     """Take the example out and leave everything the person wrote, also in the example's own files. Says what went."""
-    if not example(p): raise Problem("the example isn't here any more, or you made it your own")
+    if not example(p):
+        raise Problem("the example isn't here any more, or you made it your own")
     new = template(p.name, "", "")
-    claims, code, toml = p.root / p.name / "Claims.lean", p.root / "analysis.py", p.root / "organum.toml"
-    taken = [f"import {p.name}.Data.Counts\n", *re.findall(r"(?ms)^/-- .*?(?=\n\n)\n\n", new[f"{p.name}/Claims.lean"])]
+    claims, code, toml = (
+        p.root / p.name / "Claims.lean",
+        p.root / "analysis.py",
+        p.root / "organum.toml",
+    )
+    taken = [
+        f"import {p.name}.Data.Counts\n",
+        *re.findall(r"(?ms)^/-- .*?(?=\n\n)\n\n", new[f"{p.name}/Claims.lean"]),
+    ]
     text = claims.read_text(encoding="utf-8") if claims.is_file() else ""
     left = text
-    for t in taken: left = left.replace(t, "", 1)
-    if "import " not in left: left = "import Organum.Core\n" + left
+    for t in taken:
+        left = left.replace(t, "", 1)
+    if "import " not in left:
+        left = "import Organum.Core\n" + left
     mod = re.escape(f"{p.name}.Data.Counts")
-    users = [f.relative_to(p.root).as_posix() for f in p.modules().values() if f != claims and re.search(rf"(?m)^import {mod}\s*$", f.read_text(encoding="utf-8"))]
-    if re.search(r"\bcounts\b", left): users.append(claims.relative_to(p.root).as_posix())
-    if users: raise Problem(f"the example's record `counts` is still used in {', '.join(users)}. Take out what needs it there first")
-    if text: write(claims, left)
+    users = [
+        f.relative_to(p.root).as_posix()
+        for f in p.modules().values()
+        if f != claims and re.search(rf"(?m)^import {mod}\s*$", f.read_text(encoding="utf-8"))
+    ]
+    if re.search(r"\bcounts\b", left):
+        users.append(claims.relative_to(p.root).as_posix())
+    if users:
+        raise Problem(
+            f"the example's record `counts` is still used in {', '.join(users)}. Take out what needs it there first"
+        )
+    if text:
+        write(claims, left)
     gone = ["the claims about frogs", rec.remove(p, "counts")]
     (p.root / "data" / "counts.csv").unlink()
     if code.is_file() and code.read_text(encoding="utf-8") == new["analysis.py"]:
-        code.unlink(); gone.append("analysis.py")
-        write(toml, re.sub(r'(?m)^(software = \[)"analysis\.py"(?:, )?', r"\1", toml.read_text(encoding="utf-8")))
+        code.unlink()
+        gone.append("analysis.py")
+        write(
+            toml,
+            re.sub(
+                r'(?m)^(software = \[)"analysis\.py"(?:, )?',
+                r"\1",
+                toml.read_text(encoding="utf-8"),
+            ),
+        )
     return gone

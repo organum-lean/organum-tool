@@ -3,7 +3,11 @@ Each of its tools is one `organum` command in that one project, so the rules are
 
 What it can't do is left out on purpose: certify a challenge, say that a person looked at data, let in somebody else's work, sign, or
 publish. Those are the person's, in a terminal of their own. It needs one more package, which `organum[mcp]` brings. The guide says how to install that."""
-import hashlib, subprocess, sys, tempfile
+
+import hashlib
+import subprocess
+import sys
+import tempfile
 from pathlib import Path
 
 from .project import Problem, Project
@@ -18,12 +22,20 @@ NOT_A_WORD = "✗ that isn't a name or a word"
 def server(root):
     from mcp.server.mcpserver import MCPServer
     from mcp.types import ToolAnnotations
+
     s, looks = MCPServer("organum", instructions=ABOUT), ToolAnnotations(readOnlyHint=True)
 
     def organum(*args):
         """One command, with nobody at the terminal, so that nothing a person must say can be said here. That is an empty
         pipe, since Windows takes its empty device for a terminal."""
-        out = subprocess.run([sys.executable, "-c", "from organum.cli import main; main()", *args], cwd=root, input="", capture_output=True, text=True, encoding="utf-8")
+        out = subprocess.run(
+            [sys.executable, "-c", "from organum.cli import main; main()", *args],
+            cwd=root,
+            input="",
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+        )
         return (out.stdout + out.stderr).strip() or "done"
 
     def word(*xs):
@@ -40,7 +52,8 @@ def server(root):
     @s.tool(annotations=looks)
     def find(words: str, only_here: bool = False) -> str:
         """Search claims, challenges, records and definitions: in this project, then in what others published."""
-        if not word(*words.split()): return NOT_A_WORD
+        if not word(*words.split()):
+            return NOT_A_WORD
         return organum("find", *(["--here"] if only_here else []), *words.split())
 
     @s.tool(annotations=looks)
@@ -60,17 +73,36 @@ def server(root):
         return organum("check")
 
     @s.tool()
-    def record(name: str, source: str, about: str, came_from: str, detail: str, ai: str = "", original: str = "", made_from: str = "") -> str:
+    def record(
+        name: str,
+        source: str,
+        about: str,
+        came_from: str,
+        detail: str,
+        ai: str = "",
+        original: str = "",
+        made_from: str = "",
+    ) -> str:
         """Bring in data. `source` is a table as CSV text with a header, or an https address. `about` says what one row is, `came_from` is program, instrument, person, paper or
         other, and `detail` says which one and how. If you read the table yourself from a paper or a picture, `ai` is your model's name and `original` is
         that file, which must be in the project's folder.
         `made_from` names the records or results that this table was made from, with commas. If they turn out wrong, this one is shown to rest on them. Nothing is entered until the person has looked."""
-        if not name.isidentifier(): return "✗ the name must be one word"
-        if bool(ai) != bool(original): return "✗ if you read the table yourself, give both: your model's name as `ai`, and the file you read as `original`"
+        if not name.isidentifier():
+            return "✗ the name must be one word"
+        if bool(ai) != bool(original):
+            return "✗ if you read the table yourself, give both: your model's name as `ai`, and the file you read as `original`"
         f = (root / original).resolve()
-        if original and not (f.is_relative_to(root) and f.is_file()): return f"✗ {original} isn't a file in the project's folder. Ask the person to put it there"
-        rest = [f"--name={name}", f"--about={about}", f"--from={came_from}", f"--detail={detail}"] + ([f"--ai={ai}", f"--originals={f.relative_to(root).as_posix()}"] if ai else []) + ([f"--made-from={made_from}"] if made_from else [])
-        if source.startswith("https://") and "\n" not in source: return organum("record", source, *rest)
+        if original and not (f.is_relative_to(root) and f.is_file()):
+            return (
+                f"✗ {original} isn't a file in the project's folder. Ask the person to put it there"
+            )
+        rest = (
+            [f"--name={name}", f"--about={about}", f"--from={came_from}", f"--detail={detail}"]
+            + ([f"--ai={ai}", f"--originals={f.relative_to(root).as_posix()}"] if ai else [])
+            + ([f"--made-from={made_from}"] if made_from else [])
+        )
+        if source.startswith("https://") and "\n" not in source:
+            return organum("record", source, *rest)
         return given(f"{name}.csv", source, lambda f: organum("record", f, *rest))
 
     @s.tool()
@@ -78,15 +110,29 @@ def server(root):
         """Hand in an answer to a certified challenge: Lean text with `theorem answer : CHALLENGE ... := by ...`. The challenge is imported for you. Lean accepts it or
         says what isn't proved. `ai` is your model's name, which readers see. `name` is one word, for others to find it by. The reply says how something else builds on it.
         Several can hand in at the same time: each waits for its turn, which can take minutes."""
-        if not word(challenge, ai) or name and not name.isidentifier(): return NOT_A_WORD
-        return given("answer.lean", lean, lambda f: organum("answer", challenge, f, f"--name={name or 'By' + hashlib.sha256(lean.encode()).hexdigest()[:8]}", f"--ai={ai}"))
+        if not word(challenge, ai) or name and not name.isidentifier():
+            return NOT_A_WORD
+        return given(
+            "answer.lean",
+            lean,
+            lambda f: organum(
+                "answer",
+                challenge,
+                f,
+                f"--name={name or 'By' + hashlib.sha256(lean.encode()).hexdigest()[:8]}",
+                f"--ai={ai}",
+            ),
+        )
 
     @s.tool()
     def prove(name: str, lean: str, ai: str) -> str:
         """Hand in a result that answers no certified challenge, such as a step that others can build on: Lean text with one theorem or more, with words above each. The project's
         records and definitions are imported for you. Mark helpers `private`. If Lean accepts it, it is kept as `name`, one word, and may be called "proved from its records", never "accepted"."""
-        if not name.isidentifier() or not word(ai): return NOT_A_WORD
-        return given("result.lean", lean, lambda f: organum("prove", f, f"--name={name}", f"--ai={ai}"))
+        if not name.isidentifier() or not word(ai):
+            return NOT_A_WORD
+        return given(
+            "result.lean", lean, lambda f: organum("prove", f, f"--name={name}", f"--ai={ai}")
+        )
 
     return s
 
@@ -94,12 +140,20 @@ def server(root):
 def main():
     if sys.argv[1:2] == ["--closed"]:
         from .closed import main as closed
+
         return closed(*sys.argv[2:])
-    try: p = Project(Path(sys.argv[1]).resolve() if sys.argv[1:] else None)
-    except Problem as e: sys.exit(f"✗ {e}\nSay which project: organum-mcp FOLDER")
-    try: s = server(p.root)
-    except ImportError: sys.exit('✗ This needs one more package. Install it with: uv tool install --force --python 3.13 "organum[mcp] @ git+https://github.com/organum-lean/organum-tool"')
+    try:
+        p = Project(Path(sys.argv[1]).resolve() if sys.argv[1:] else None)
+    except Problem as e:
+        sys.exit(f"✗ {e}\nSay which project: organum-mcp FOLDER")
+    try:
+        s = server(p.root)
+    except ImportError:
+        sys.exit(
+            '✗ This needs one more package. Install it with: uv tool install --force --python 3.13 "organum[mcp] @ git+https://github.com/organum-lean/organum-tool"'
+        )
     s.run()
 
 
-if __name__ == "__main__": main()
+if __name__ == "__main__":
+    main()
