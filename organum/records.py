@@ -330,7 +330,7 @@ namespace Organum.{p.name}
 
 {rows_as}
 
-{"set_option maxRecDepth 1000000 in" + chr(10) if the_log(r) and len(rows) > 800 else ""}/-- {comment(r['about'])} ({len(rows)} rows). {came(p, r)}.{by}{kept_from(p, r)}{checkup.told(r)} -/
+{"set_option maxRecDepth 1000000 in" + chr(10) + "set_option maxHeartbeats 0 in" + chr(10) if the_log(r) and len(rows) > 800 else ""}/-- {comment(r['about'])} ({len(rows)} rows). {came(p, r)}.{by}{kept_from(p, r)}{checkup.told(r)} -/
 def {r['name']} : Record (List {shape or row}) :=
   {{ value :=
    {value},

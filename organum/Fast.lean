@@ -66,7 +66,36 @@ theorem kept_valuesAfterCertifying : ∀ b s, valuesAfterCertifying (b.filter (k
   have inner : ∀ a : String, (b.filter (kinds ["opens", "certified"])).any (fun c => c.did == "certified" && c.what == a) = b.any fun c => c.did == "certified" && c.what == a := by
     intro a; rw [any_kept]; intro e he; simp at he; simp [kinds, he]
   simp only [inner]; rw [any_kept]; intro e he; simp at he; simp [kinds, he]
-instance (priority := high) (log : List Step) : Decidable (Always valuesAfterCertifying log) := always_dec kept_valuesAfterCertifying
+/-- the same with the newest step first. A long row of additions at the end goes too deep for Lean's kernel once there are some thousand of them. -/
+def keptBack (keep : Step → Bool) (rule : Rule) : List Step → List Step → Bool
+  | _, [] => true
+  | seen, s :: rest => rule seen s && match keep s with
+    | true => keptBack keep rule (s :: seen) rest
+    | false => keptBack keep rule seen rest
+
+theorem keptBack_eq {keep : Step → Bool} {rule : Rule} (turned : ∀ b s, rule b.reverse s = rule b s) : ∀ rest seen : List Step, keptBack keep rule seen.reverse rest = keptFrom keep rule seen rest
+  | [], _ => rfl
+  | s :: rest, seen => by
+    have one := keptBack_eq (keep := keep) turned rest seen
+    have two := keptBack_eq (keep := keep) turned rest (seen ++ [s])
+    rw [List.reverse_append] at two
+    simp only [keptBack, keptFrom, turned]
+    cases h : keep s
+    · simp [one]
+    · simpa using congrArg (rule seen s && ·) two
+
+/-- for a rule that doesn't ask in which order the steps before came. -/
+def always_back {keep : Step → Bool} {rule : Rule} (same : ∀ b s, rule (b.filter keep) s = rule b s) (turned : ∀ b s, rule b.reverse s = rule b s) {log : List Step} : Decidable (Always rule log) :=
+  have e : keptBack keep rule [] log = keptFrom keep rule [] log := keptBack_eq turned log []
+  decidable_of_iff (keptBack keep rule [] log = true) (by
+    rw [e]; refine ⟨always_of same, fun h => ?_⟩
+    have f := keptFrom_eq same log log 0 rfl
+    simp only [List.take_zero, List.filter_nil] at f
+    rw [f]; exact (alwaysFrom_iff rule log log 0 rfl).mpr fun i hi _ => h i hi)
+
+theorem turned_valuesAfterCertifying : ∀ b s, valuesAfterCertifying b.reverse s = valuesAfterCertifying b s := by
+  intro b s; unfold valuesAfterCertifying; simp only [List.any_reverse]
+instance (priority := high) (log : List Step) : Decidable (Always valuesAfterCertifying log) := always_back kept_valuesAfterCertifying turned_valuesAfterCertifying
 
 theorem all_kept {k q : Step → Bool} (b : List Step) (h : ∀ e, q e = false → k e = true) : (b.filter k).all q = b.all q := by
   rw [List.all_filter]; congr 1; funext e; cases hq : q e <;> simp [h e, hq]
