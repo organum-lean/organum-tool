@@ -10,6 +10,7 @@ import subprocess
 import sys
 import tempfile
 from pathlib import Path
+from unittest.mock import patch
 
 fails = 0
 ANN, BEN, CAT, DAN, EVE, FAY = (
@@ -1170,7 +1171,7 @@ end Organum.Ponds""",
     expect("the check lists it", tool("check", cwd=P), 0, "answered by Ponds.Answers.North.answer")
 
     # the independent check of a proof, from its text: a changed text and one that lacks the proof are both refused
-    def reread(change, name="answer"):
+    def reread(change, name="answer", lean="theorem answer : 2 + 2 = 4 := rfl\n", before=None):
         from organum import challenges as chal
         from organum.project import Project, find_lean, watched
 
@@ -1193,11 +1194,11 @@ end Organum.Ponds""",
                     (w / "text").write_bytes(change((w / "text").read_bytes()))
                 return out
 
-            (w / f"{chal.STEM}.lean").write_text(
-                "theorem answer : 2 + 2 = 4 := rfl\n", encoding="utf-8"
-            )
+            (w / f"{chal.STEM}.lean").write_text(lean, encoding="utf-8")
             program("lean", f"{chal.STEM}.lean", "-o", f"{chal.STEM}.olean")
-            return 0, chal.reread(program, w / "text", [chal.STEM], [name]) or "accepted"
+            said = chal.reread(program, w / "text", [chal.STEM], [name], before) or "accepted"
+            left = (w / "rest.txt").read_text(encoding="utf-8") if before else ""
+            return 0, f"{said}, {left.count(chr(34) + 'thm' + chr(34))} checked"
 
     expect("a proof read again from its text", reread(lambda b: b), 0, "accepted")
     expect(
@@ -1213,6 +1214,70 @@ end Organum.Ponds""",
         "is missing from the proof as it was written out",
     )
     expect("or never was", reread(lambda b: b, "another"), 0, "another is missing")
+
+    # what was checked before is granted, as long as it is the same word for word; the answer itself never is
+    with tempfile.TemporaryDirectory() as seen:
+        seen = Path(seen) / "checked"
+        two = "theorem lower : 2 + 2 = 4 := rfl\ntheorem answer : 2 + 2 = 4 := lower\n"
+        again = lambda change=lambda b: b, lean=two: reread(change, lean=lean, before=seen)
+        wrong = lambda b: b.replace(b'"natVal":"4"', b'"natVal":"5"')
+        refused_ = "does not accept the proof when it checks it independently"
+        expect("nothing is granted before it was checked", again(wrong), 0, refused_)
+        expect("and what is refused isn't kept", (0, str(seen.exists())), 0, "False")
+        expect("both proofs are checked at first", again(), 0, "accepted, 2 checked")
+        expect("then only the answer", again(), 0, "accepted, 1 checked")
+        # Lean writes a term once, with the variable's name of whoever came first
+        named = "theorem first : (fun y : Nat => y) = fun y => y := rfl\n"
+        named += "theorem lower : (fun x : Nat => x) = fun x => x := rfl\n"
+        use = lambda f: f"theorem answer : True := (fun _ => trivial) {f}\n"
+        expect("a proof that stands alone", again(lean=named + use("lower")), 0, "3 checked")
+        both = again(lean=named + use("(And.intro first lower)"))
+        expect("is granted beside another one", both, 0, "accepted, 2 checked")
+        other = two.replace("2 + 2 = 4 := rfl", "2 + 2 = 4 := by decide")
+        expect("another proof below it is checked", again(lean=other), 0, "accepted, ")
+        expect("a changed text below it is refused", again(wrong), 0, refused_)
+        kept = seen.read_text(encoding="utf-8")
+        seen.write_text(kept + "\n" + "0" * 64, encoding="utf-8")
+        expect("a changed list counts for nothing", again(), 0, "accepted, 2 checked")
+        seen.unlink()
+        expect("nor does a missing one", again(), 0, "accepted, 2 checked")
+
+    # fingerprints from what was read before are the same as those from nothing, also after a file changed
+    def same_prints():
+        from organum import prints
+        from organum.project import Project, build
+
+        build(P)
+        new, old = prints.project(Project(P)), prints.project(Project(P), quick=True)
+        pairs = [(new, old), (new.library, old.library)]
+        return 0, str(all((a.decls, a.home) == (b.decls, b.home) for a, b in pairs))
+
+    expect("fingerprints at first", same_prints(), 0, "True")
+    with patch("organum.prints.exported", side_effect=AssertionError):
+        from organum import prints
+        from organum.project import Project
+
+        expect(
+            "nothing is read twice",
+            (0, str(len(prints.project(Project(P), quick=True).decls) > 0)),
+            0,
+            "True",
+        )
+    claims = P / "Ponds" / "Claims.lean"
+    was = claims.read_text(encoding="utf-8")
+    claims.write_text(
+        was.replace(
+            "end Organum.Ponds", "/-- made up. -/\ndef extra : Nat := 1\n\nend Organum.Ponds"
+        ),
+        encoding="utf-8",
+    )
+    expect("and after a file changed", same_prints(), 0, "True")
+    claims.write_text(was, encoding="utf-8")
+    expect("and changed back", same_prints(), 0, "True")
+    for f in (Path.home() / ".organum" / "prints").glob("*"):
+        f.write_text(f.read_text(encoding="utf-8").replace("Ponds", "Pools"), encoding="utf-8")
+    expect("a changed note of them counts for nothing", same_prints(), 0, "True")
+
     refusing = "from organum import challenges; challenges.reread = lambda *a: 'not from its text'; from organum.cli import main; main()"
 
     def refused(*args):
@@ -1411,10 +1476,10 @@ end Organum.Ponds""",
         ),
     )
     expect(
-        "an app that speaks MCP gets seven tools",
+        "an app that speaks MCP gets eight tools",
         (0, str([t["name"] for t in json.loads(offers)["tools"]])),
         0,
-        "['find', 'show', 'verdict', 'check', 'record', 'answer', 'prove']",
+        "['find', 'show', 'verdict', 'check', 'record', 'answer', 'prove', 'show_answer']",
     )
     expect("it reads a challenge", (0, seen), 0, "at least 4 frogs")
     expect("it can't slip in an option", (0, option), 0, "isn't a name or a word")
@@ -1775,6 +1840,30 @@ theorem three : two = 3 := by decide +kernel
         "and toads sing (✗ no such statement here: `toads`)",
         "`[x](organum:mean_frogs)`",
         '"sentence": "the mean is right"',
+    )
+    os.environ["ORGANUM_VIEW"] = "closed"  # draw the page, and open no browser
+    (P.parent / "said.md").write_text(said, encoding="utf-8")
+    expect(
+        "the answer as a page",
+        tool("show", "--in", str(P), "--answer", "said.md", cwd=P.parent),
+        0,
+        "Ponds.mean_frogs: Proved",
+        "no link: (✗ no such statement here: `toads`)",
+    )
+    expect(
+        "which shows the record and where it came from",
+        (0, (P / ".organum" / "answer.html").read_text(encoding="utf-8")),
+        0,
+        'class="claim good"',
+        "▪ counts",
+        "Not yet compared with its source",
+    )
+    expect(
+        "a statement as a card",
+        tool("show", "mean_frogs", "--card", cwd=P),
+        0,
+        '<p class="success">✓ Proved: ',
+        "▪ counts",
     )
     before = data.read_text(encoding="utf-8")
     edit(data, "north,5,0", "north,3,0")
@@ -3227,9 +3316,16 @@ theorem answer : WholeText tree [⟨"no immigration", "No frogs came from other 
         (
             "one AI",
             ("Workflow", "Gate", "AloneGate"),
-            ("kept", "rules_kept", "yes_iff_added", "no_values_without_rules"),
+            (
+                "kept",
+                "rules_kept",
+                "yes_iff_added",
+                "no_values_without_rules",
+                "Held.logAfter_eq",
+                "Held.answerTo_eq",
+            ),
         ),
-        ("a team", ("Workflow", "Team", "Gate", "TeamGate"), ("team_kept",)),
+        ("a team", ("Workflow", "Team", "Gate", "TeamGate"), ("team_kept", "teamRules_narrow")),
     ):
         lean = re.sub(
             r"(?m)^import .*\n",

@@ -27,5 +27,5 @@ packages = ["organum", "organum.core"]
 include-package-data = false
 
 [tool.setuptools.package-data]
-organum = ["*.lean"]
+organum = ["*.lean", "answer.html"]
 "organum.core" = ["*.lean", "lakefile.toml", "lean-toolchain"]

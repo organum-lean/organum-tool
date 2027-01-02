@@ -2,9 +2,12 @@
 own scripts/fingerprint.py; this finds what it needs in a project or in a published file."""
 
 import functools
+import hashlib
 import importlib.util
+import json
 import re
 
+from . import checked
 from .platform import organum
 from .project import Problem, run
 
@@ -46,9 +49,12 @@ def of(texts, project, tag):
     return rules().Data(texts, {project, *([m[1]] if (m := LONG.fullmatch(project)) else [])}, tag)
 
 
-def project(p):
+def project(p, quick=False):
     """The same for a project on this computer, with what it uses of other people. `library` is that together with Organum's own words, as this
-    project has them. A shared fingerprint has those by name only, so this is what tells that the meaning of one changed."""
+    project has them. A shared fingerprint has those by name only, so this is what tells that the meaning of one changed.
+    If `quick`, what was read before from a file that is still the same isn't read again. `organum check` and what is published never use that."""
+    if quick:
+        return again(p)
     texts = [
         exported(p),
         *(f.read_text(encoding="utf-8") for f in sorted((p.root / "used").glob("*.data"))),
@@ -57,6 +63,83 @@ def project(p):
     data = of(texts, p.name, tag)
     data.library = of([*texts, exported(p, there)], p.name, tag) if there else data
     return data
+
+
+def again(p):
+    """`project`, from what was read before where no file changed. That is kept beside the tool and never in a project."""
+    own, tag, there = {p.name}, p.opened or p.submitter, [*library(p)]
+    out, data = of([], p.name, tag), of([], p.name, tag)
+    organum_ = organum() / "scripts"
+    f = checked.place(
+        [
+            organum_ / "Export.lean",
+            organum_ / "fingerprint.py",
+            __file__,
+            p.root / "lean-toolchain",
+        ],
+        [str(p.root), sorted(own), tag],
+        "prints",
+    )
+    now = {m: compiled(p, m) for m in [*p.modules(), *there]}
+    for u in sorted((p.root / "used").glob("*.data")):
+        now[u.name] = hashlib.sha256(u.read_bytes()).hexdigest()
+    try:
+        kept = json.loads(checked.whole(f) or "[]")
+    except ValueError:
+        kept = []
+    parts = [x for x in kept if all(now.get(m) == h for m, h in x["of"].items())]
+    done = {m for x in parts for m in x["of"]}
+    for some in ([*p.modules()], there, *([u] for u in now if u.endswith(".data"))):
+        if not (left := [m for m in some if m not in done]):
+            continue
+        text = (
+            (p.root / "used" / left[0]).read_text(encoding="utf-8")
+            if left[0].endswith(".data")
+            else exported(p, left)
+        )
+        parts.append({"of": {m: now[m] for m in left}, **packed(of([text], p.name, tag))})
+    if len(parts) != len(kept) or parts != kept:
+        checked.write_whole(
+            f, json.dumps([x for x in parts if None not in x["of"].values()], ensure_ascii=False)
+        )
+    for x in parts:
+        unpacked(x, out)
+        if not {*x["of"]} & {*there}:
+            unpacked(x, data)
+    data.library = out if there else data
+    return data
+
+
+def compiled(p, module):
+    """The fingerprint of a compiled module of the project or of Organum's library, or None if it isn't there."""
+    for home in (p.root, p.root / ".lake" / "packages" / "organum"):
+        f = home / ".lake" / "build" / "lib" / "lean" / (module.replace(".", "/") + ".olean")
+        if f.is_file():
+            files = sorted(f.parent.glob(f"{f.stem}.olean*"))
+            return hashlib.sha256(
+                b"".join(hashlib.sha256(x.read_bytes()).digest() for x in files)
+            ).hexdigest()
+
+
+def packed(data):
+    """Declarations as JSON, with each name written once."""
+    names = {}
+    n = lambda x: names.setdefault(x, len(names))
+    decls = [
+        [n(k), d["record"], d["said"], *([n(x) for x in d[w]] if w in d else None for w in ("uses", "type"))]
+        for k, d in data.decls.items()
+    ]  # fmt: skip
+    home = [[n(k), n(v)] for k, v in data.home.items()]
+    return {"decls": decls, "home": home, "names": [*names]}
+
+
+def unpacked(x, data):
+    """Put such declarations back."""
+    names = [tuple(n) for n in x["names"]]
+    for k, record, said, uses, type_ in x["decls"]:
+        d = {"record": record, "said": said, "uses": {names[i] for i in uses}}
+        data.decls[names[k]] = d if type_ is None else {**d, "type": {names[i] for i in type_}}
+    data.home.update((names[k], names[v]) for k, v in x["home"])
 
 
 def library(p):

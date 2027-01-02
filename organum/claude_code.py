@@ -13,7 +13,6 @@ This keeps an AI from certifying by mistake or by habit. It is no lock: a progra
 import contextlib
 import io
 import json
-import os
 import re
 import sys
 import time
@@ -22,6 +21,8 @@ from pathlib import Path
 SPEAKS = (
     1,
     2,
+    3,
+    4,
 )  # the versions of what the connector sends that this tool understands; raise it there too when it changes
 LONGEST = 9000  # characters: Claude Code may cut a longer message, and a person must see all they certify. A longer one is shown in parts
 LATE = 3600  # seconds after which a challenge is shown again before it is certified
@@ -39,14 +40,10 @@ HOOKS = re.compile(
 
 def project(cwd):
     """The project the person is in, or the only one directly inside this folder. None if there is none."""
-    from .project import Project
+    from .project import Project, nearest
 
-    here = Path(cwd)
-    for d in [here, *here.parents]:
-        if (d / "organum.toml").is_file():
-            return Project(d)
-    inside = [f.parent for f in here.glob("*/organum.toml")]
-    return Project(inside[0]) if len(inside) == 1 else None
+    root = nearest(cwd)
+    return Project(root) if root else None
 
 
 def notes(p):
@@ -279,9 +276,8 @@ def refused(event):
 
 def checked(event):
     """Check a project that changed. What to tell Claude if it fails, or the person if it holds."""
-    from . import cli
+    from .answers import check_again
     from .platform import files_hash
-    from .project import Problem
 
     p = project(event["cwd"])
     if not p:
@@ -289,19 +285,8 @@ def checked(event):
     now = files_hash(p)
     if now == noted(p).get("files"):
         return {}
-    said, here = io.StringIO(), os.getcwd()
-    os.chdir(p.root)
-    try:
-        with contextlib.redirect_stdout(said):
-            try:
-                failed = cli.check(type("Args", (), {"claims": False}))
-            except Problem as e:
-                failed = True
-                print(f"✗ {e}")
-    finally:
-        os.chdir(here)
+    failed, text = check_again(p)
     note(p, files=files_hash(p))
-    text = said.getvalue().strip()
     if failed and closed_now(
         p, event
     ):  # what fails may show values that are still hidden from Claude
