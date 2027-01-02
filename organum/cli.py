@@ -1392,7 +1392,7 @@ def to_certify(p, name):
     with ThreadPoolExecutor(
         1
     ) as beside:  # each of these starts Lean, so they run side by side: a person is waiting
-        data = beside.submit(prints.project, p)
+        data = beside.submit(prints.project, p, True)
         index = p.index(organum() / "scripts" / "Entries.lean")
         full = chal.find(index, name)["name"]
         kept = [n for n in chal.saved(p) if any(e["name"] == n for e in index)] if p.before else []
@@ -1885,7 +1885,7 @@ def put(p, a, file, stem, place):
         trust.limits(
             p, [{"name": n} for n in others[full]["beside"]] if their else index, [full]
         ).get(full),
-        None if their else prints.project(p),
+        None if their else prints.project(p, quick=True),
     )
     if not their and chal.old_form(kept[full][0]):
         raise Problem(
