@@ -2893,9 +2893,12 @@ theorem answer : WholeText tree [⟨"no immigration", "No frogs came from other 
             hand('"no immigration", [("text", 4)]', '"no immigration", []'),
             hand("def tree", "def other : Question := inAll\ndef tree"),
             hand("nth words 5", '⟨"text", 5, "We thank Bob."⟩'),
+            hand(', says := "83 frogs', ',\nsays := "83 frogs'),  # a line that begins too early
         ),
         0,
         "is false",
+        "error(s), the first ones:\nline ",
+        "unexpected identifier; expected '}'",
         "a question can't be made in the answer",
         never=("✓ accepted",),
     )
