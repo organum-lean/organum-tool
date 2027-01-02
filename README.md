@@ -27,16 +27,45 @@ cd Ponds
 organum check
 ```
 
-The new project holds a small example: frogs counted by ear (`data/counts.csv`), one claim about them
+The new project holds a small example: frogs counted by ear (`data/counts.csv`), three claims about them
 (`Ponds/Claims.lean`), and a Python function that follows a Lean definition (`analysis.py`).
 
 ```
 ✓ data      1 record matches its file
-✓ proofs    1 claim holds
+✓ proofs    3 claims hold
 ✓ software  analysis.py: mean and mean agree on 1 recorded and 200 made-up inputs
 
 Claims, and the records each rests on:
+  Ponds.twenty_visits: counts
   Ponds.mean_frogs: counts
+  Ponds.more_in_rain: counts
+```
+
+**Now correct a number.** Say that 4 frogs were heard on the south pond's dry visit, and not 3: in `data/counts.csv`, change `south,3,0` to `south,4,0`. Then:
+
+```
+organum record
+organum check
+```
+
+You see what no longer holds, and what still does:
+
+```
+✓ data      1 record matches its file
+✗ counts was corrected. Of the 3 claims resting on it:
+  ✓ 1 still holds: Ponds.more_in_rain
+        in words: more frogs were heard on the rainy visits than on the dry ones.
+  ✗ 2 are false now:
+    Ponds.mean_frogs (Ponds/Claims.lean, line 14) says:
+        in words: five frogs were heard per visit on average.
+        mean frogs = 5
+      but
+        mean frogs is 21/4
+    Ponds.twenty_visits (Ponds/Claims.lean, line 16) says:
+        in words: twenty visits like these would bring a hundred frogs.
+        20 * mean frogs = 100
+      but
+        20 * mean frogs is 105
 ```
 
 **[The guide](GUIDE.md)** covers the rest: starting a paper from its claims, adding data and claims, certifying challenges, checking their answers and putting them to use, linking software, correcting mistakes, publishing, using what others published,
