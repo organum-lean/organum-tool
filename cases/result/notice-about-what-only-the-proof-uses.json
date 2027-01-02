@@ -1,0 +1,25 @@
+{
+ "about": "a definition that the statement doesn't use",
+ "kind": "result",
+ "given": {
+  "library": "import Organum.Core\n\nnamespace Organum.Ponds\n\n/-- frogs heard on three evenings. -/\ndef counts : Record (List Nat) :=\n  { value := [3, 5, 8], intake := { source := \"none\", entered := \"2026-12-29\", route := \"manual\", submitter := \"11111111111111111111111111111111\" } }\n\n/-- frogs heard at another pond. -/\ndef other : Record (List Nat) :=\n  { value := [2, 9], intake := { source := \"none\", entered := \"2026-12-29\", route := \"manual\", submitter := \"11111111111111111111111111111111\" } }\n\n/-- frogs that a program made up. -/\ndef simulated : Record (List Nat) :=\n  { value := [4, 6], intake := { source := \"none\", entered := \"2026-12-29\", route := \"run: python frogs.py\", submitter := \"11111111111111111111111111111111\" } }\n\n/-- find a number above five. -/\ndef More (n : Nat) : Prop := 5 < n\n\n/-- find a number of frogs that was heard on one of the evenings. -/\ndef Heard (n : Nat) : Prop := n ∈ counts.value\n\n/-- find a number of frogs that the program made up. -/\ndef MadeUp (n : Nat) : Prop := n ∈ simulated.value\n\n/-- the least number that counts as many. -/\ndef many : Nat := 7\n\n/-- whether a number is large. -/\ndef Large (n : Nat) : Prop := many < n\n\n/-- a definition that nothing uses. -/\ndef few : Nat := 2\n\n/-- find a large number. -/\ndef Find (n : Nat) : Prop := Large n\n\n/-- an answer. -/\ntheorem eight : Find 8 := by unfold Find Large; decide\n\n/-- six is above five. -/\ntheorem six : 5 < 6 := by\n  have h : 5 < many := by decide\n  decide\n\nend Organum.Ponds\n",
+  "name": "Organum.Ponds.six",
+  "certified": [],
+  "said": [
+   {
+    "why": "it was looked at again",
+    "day": "2026-12-30",
+    "who": "22222222222222222222222222222222",
+    "says": "fails",
+    "about": [
+     "definition",
+     "Organum.Ponds.many"
+    ]
+   }
+  ]
+ },
+ "expect": {
+  "verdict": "proved from its records",
+  "notices": []
+ }
+}

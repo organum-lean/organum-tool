@@ -3,7 +3,7 @@ in `cases/`. It asks the same functions that the commands use, and decides nothi
 import base64, json, os, re, sys, tempfile
 from pathlib import Path
 
-from . import cli, keys, prints, records as rec, share, trust
+from . import cli, keys, prints, records as rec, share, signatures as sig, trust, verdicts
 from .platform import organum, shared
 from .project import Problem, Project, build, find_lean, write
 from .template import template, without_example
@@ -84,6 +84,58 @@ def answer(g):
         finally: os.chdir(home)
 
 
+def result(g):
+    """What may be said of a theorem in the library, with its certifications and with what people say of its records, definitions and certifications.
+    Whoever isn't the maker of the library signs with a key made for this case, and is named again by the tag that the case gives them."""
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as d:
+        p, home = started(Path(d).resolve() / "Ponds", g["library"]), os.getcwd()
+        os.chdir(p.root)
+        try:
+            people, given = {}, []
+            def key(who): return people.setdefault(who, keys.own(keys.start()))
+            def signs(who, *a, day=None, **more):
+                sig.keep(p, item := sig.sign(key(who), "somebody", *a, when=None if day is None else day and day + "T12:00:00Z", **more))
+                return sig.read(item)
+            for c in g["certified"]:
+                write(p.root / "Ponds" / "Claims.lean", c["library"])
+                index, ch, ids, _ = cli.to_certify(p, c["challenge"])
+                if c["by"] == p.submitter: f = cli.chal.keep(p, index, ch, ids, c["ai"] or None)[1]
+                elif c["signed"]: f = cli.chal.write_down(p, index, cli.chal.signed_by([signs(c["by"], [ch["fingerprint"]], "certified", ai=c["ai"])], ch["name"], ch["fingerprint"])[0], ch, ids)
+                else: f = cli.chal.write_down(p, index, {"who": key(c["by"])["tag"], "by": c["ai"] or "somebody", "ai": bool(c["ai"]), "when": keys.now()}, ch, ids)
+                given.append((c, json.loads(f.read_text(encoding="utf-8"))))
+            write(p.root / "Ponds" / "Claims.lean", g["library"])
+            build(p.root)
+            index = p.index(organum() / "scripts" / "Entries.lean")
+            ids, data, about = cli.record_ids(p, index)[0], prints.project(p), {}
+            for s in g["said"]:
+                what, name, *by = s["about"]
+                own = {"reason": s["why"], "who": p.submitter, "by": "tester", "when": s["day"] and s["day"] + "T12:00:00Z"}
+                if what == "certification":
+                    x = next(x for c, x in given if (c["challenge"], c["by"]) == (name, *by))
+                    if s["who"] == p.submitter == by[0]:
+                        f = next(f for c, f in cli.chal.certifications(p)[name] if cli.chal.name_of(c) == cli.chal.name_of(x))
+                        write(f, json.dumps({**x, "wrong": own})); continue
+                    which = cli.chal.name_of(x)
+                elif what == "record":
+                    if s["who"] == p.submitter: rec.note(p, "retractions", ids[name], {"record": ids[name], **own}); continue
+                    which = data.record(name, next(e["doc"] for e in index if e["name"] == name))
+                else: which = cli.chal.noted(p, {name: what == "statement"}, data)[name]
+                about[which] = s["about"]
+                signs(s["who"], [which], s["says"], why=s["why"], day=s["day"])
+            v, = verdicts.of(p, [g["name"]])
+        finally: os.chdir(home)
+    called = {k["tag"]: who for who, k in people.items()} | {p.submitter: p.submitter}
+    records, certified = [*v["relies_on"]["records"], *v["proof_only"]["records"]], (v["challenge"] or {"certifications": []})["certifications"]
+    said = lambda what, x: {"who": called[x["who"]], "about": what, "why": x["why"], "day": x["day"]}
+    stand = [c for c in certified if c["signed"] and not c["wrong"] and v["words_certified"]]
+    return {"verdict": v["verdict"], "why": v.get("why_refused") or v.get("why_not_accepted"),
+            "uses": sorted(r["name"] for r in v["relies_on"]["records"]), "proof_only": sorted(r["name"] for r in v["proof_only"]["records"]), "typed": sorted(v["relies_on"]["typed"]),
+            "made_from": {r["name"]: r["made_from"] for r in records}, "words_certified": v["words_certified"],
+            "certified_by": sorted(called[c["who"]] for c in stand), "certified_by_ai": sorted(c["called"] for c in stand if c["ai"]),
+            "objections": [said(["record", r["name"]], o) for r in records for o in r["objections"]] + [said(about[c["id"]], o) for c in certified for o in c["objections"]],
+            "notices": [said(next(a for a in about.values() if a[1] == n["about"]), n) for n in v["notices"]]}
+
+
 def quiet(f):
     import contextlib, io
     out = io.StringIO()
@@ -91,7 +143,7 @@ def quiet(f):
     return r, " ".join(out.getvalue().split())[:400]
 
 
-KINDS = {f.__name__: f for f in (tag, signed, key, intake, run, mark, file, fingerprint, answer)}
+KINDS = {f.__name__: f for f in (tag, signed, key, intake, run, mark, file, fingerprint, answer, result)}
 
 
 def main():

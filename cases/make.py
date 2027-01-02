@@ -81,6 +81,104 @@ def answers():
     a("another-wrong-record", "a wrong record that the answer doesn't rest on", "Heard", five, {**OK, "records": [counts]}, wrong=[other])
 
 
+# ---------------------------------------------------------------- results
+
+TWO, THREE = "2" * 32, "3" * 32
+PROVED, ACCEPTED, NEITHER = ({"verdict": v} for v in ("proved from its records", "accepted", "not proved from its records"))
+
+
+def made(name, about, values, *of):
+    """A record that says what it was made from."""
+    return record(name, about, values).replace(":=\n", ":=\n" + "".join(f"  let _madeFrom := @{x}\n" for x in of), 1)
+
+
+def results():
+    """Expected by the rules for records, results, challenges and corrections (1, 2 and 4 to 8), and written down before the tool was run on them."""
+    P = "Organum.Ponds."
+    counts, other, half, third = (P + n for n in ("counts", "other", "half", "third"))
+    def with_(*more, **changed): return library(**changed).replace("end Organum.Ponds", "\n".join(more) + "\nend Organum.Ponds")
+    def r(name, about, lib, theorem, expect, certified=(), said=()):
+        case("result", name, about, {"library": lib, "name": P + theorem, "certified": [{"ai": "", "signed": True, "library": lib, **c} for c in certified], "said": [{"why": "it was looked at again", "day": "2026-12-30", **s} for s in said]}, expect)
+    def by(who, challenge="Heard", **more): return {"challenge": P + challenge, "by": who, **more}
+    def wrong(who, *about, **more): return {"who": who, "says": "wrong", "about": [*about], **more}
+    def fails(who, *about, **more): return {"who": who, "says": "fails", "about": [*about], **more}
+    def shown(s): return [{k: v or "unknown" for k, v in {"why": "it was looked at again", "day": "2026-12-30", **s}.items() if k != "says"}]
+    on, cert = lambda n: ("record", n), lambda who, c="Heard": ("certification", P + c, who)
+
+    # the two verdicts, and what each says that it rests on
+    plain = with_("/-- five frogs were heard on one of the evenings. -/\ntheorem five : 5 ∈ counts.value := by decide\n")
+    r("nobody-asked", "a proof about a record, which no challenge asks for: proved, and not accepted", plain, "five", {**PROVED, "uses": [counts], "proof_only": [], "typed": ["5"], "words_certified": False})
+    r("no-record", "a proof that no record is behind", with_("/-- two and two. -/\ntheorem four : 2 + 2 = 4 := by decide\n"), "four", {**PROVED, "uses": [], "proof_only": [], "typed": ["2", "4"], "words_certified": False})
+    r("record-only-in-the-proof", "a record that only the proof uses is kept apart from those that the statement uses",
+      with_("/-- nine is above five. -/\ntheorem nine : 5 < 9 := by\n  have h : 9 ∈ other.value := by decide\n  have k : ∀ x ∈ other.value, x = 9 → 5 < x := by decide\n  exact k 9 h rfl\n"), "nine", {**PROVED, "uses": [], "proof_only": [other]})
+    most = with_("/-- the most frogs on one evening. -/\ndef most : Nat := counts.value.foldl max 0\n", "/-- it was eight. -/\ntheorem most_is_eight : most = 8 := by decide\n")
+    r("record-through-a-definition", "the statement uses a record through a definition", most, "most_is_eight", {**PROVED, "uses": [counts], "proof_only": []})
+    r("figure-in-a-definition", "a figure typed into a definition that the statement uses is named too",
+      with_("/-- the least number that counts as many. -/\ndef many : Nat := 7\n", "/-- eight is many. -/\ntheorem eight : many < 8 := by decide\n"), "eight", {**PROVED, "typed": ["7", "8"]})
+    r("unfinished", "a proof with a gap", with_("/-- four frogs were heard. -/\ntheorem four : 4 ∈ counts.value := by sorry\n"), "four", NEITHER)
+    r("own-assumption", "a proof that assumes what it should show", with_("axiom mine : 4 ∈ counts.value\n", "/-- four frogs were heard. -/\ntheorem four : 4 ∈ counts.value := mine\n"), "four", NEITHER)
+
+    # an answer, and who certified the challenge
+    L = with_("/-- an answer. -/\ntheorem five : Heard 5 := by unfold Heard; decide\n")
+    r("nobody-certified", "an answer to a challenge that nobody certified", L, "five", {**PROVED, "uses": [counts], "words_certified": False})
+    r("certified", "an answer to a certified challenge", L, "five", {**ACCEPTED, "uses": [counts], "proof_only": [], "words_certified": True, "certified_by": [ONE], "objections": [], "notices": []}, [by(ONE)])
+    r("certified-by-an-ai", "an AI may certify, and is named", L, "five", {**ACCEPTED, "words_certified": True, "certified_by": [ONE], "certified_by_ai": ["Robot"]}, [by(ONE, ai="Robot")])
+    r("certified-by-somebody-else", "somebody else certified it, and signed that", L, "five", {**ACCEPTED, "words_certified": True, "certified_by": [TWO]}, [by(TWO)])
+    r("somebody-else-did-not-sign", "its maker says that somebody else certified it, who didn't sign that", L, "five", {**PROVED, "words_certified": False, "certified_by": []}, [by(TWO, signed=False)])
+    r("certified-before-it-changed", "the words above the challenge changed after it was certified", L, "five", {**PROVED, "words_certified": False}, [by(ONE, library=L.replace("heard on one of the evenings", "heard on the first evening"))])
+    r("another-challenge-certified", "a certification of another challenge", L, "five", {**PROVED, "words_certified": False}, [by(ONE, "More")])
+    r("record-corrected-since", "the record was corrected after the challenge was certified", L, "five", {**ACCEPTED, "words_certified": True}, [by(ONE, library=L.replace("[3, 5, 8]", "[3, 5, 9]"))])
+    limited = with_(f'/-- whose records count. -/\ndef More_people : List String := ["{TWO}"]\n', "/-- an answer. -/\ntheorem nine : More 9 := by\n  have h : 9 ∈ other.value := by decide\n  have k : ∀ x ∈ other.value, x = 9 → 5 < x := by decide\n  exact k 9 h rfl\n")
+    r("outside-the-limits", "the challenge allows the records of one person, and the proof uses another's: proved, and not accepted", limited, "nine", {**PROVED, "proof_only": [other]}, [by(ONE, "More")])
+
+    # marks on certifications
+    r("certification-marked-by-its-giver", "whoever certified the challenge says that this was wrong: still proved, and no longer accepted", L, "five", {**PROVED, "words_certified": False, "certified_by": []}, [by(ONE)], [wrong(ONE, *cert(ONE))])
+    r("certification-marked-without-a-reason", "the same without a reason or a day", L, "five", {**PROVED, "words_certified": False}, [by(ONE)], [wrong(ONE, *cert(ONE), why="", day="")])
+    r("signed-certification-marked-by-its-giver", "the same by somebody else, who certified it", L, "five", {**PROVED, "words_certified": False, "certified_by": []}, [by(TWO)], [wrong(TWO, *cert(TWO))])
+    r("one-of-two-certifications-marked", "two people certified it and one of them says that this was wrong", L, "five", {**ACCEPTED, "words_certified": True, "certified_by": [TWO]}, [by(ONE), by(TWO)], [wrong(ONE, *cert(ONE))])
+    o = wrong(THREE, *cert(ONE))
+    r("objection-to-a-certification", "somebody else says that a certification is wrong: shown, and it ends nothing", L, "five", {**ACCEPTED, "words_certified": True, "certified_by": [ONE], "objections": shown(o)}, [by(ONE)], [o])
+    o = wrong(ONE, *cert(TWO))
+    r("maker-objects-to-a-certification", "the maker of a challenge isn't the maker of somebody else's certification of it", L, "five", {**ACCEPTED, "certified_by": [TWO], "objections": shown(o)}, [by(TWO)], [o])
+
+    # marks on records
+    r("record-marked-by-its-maker", "the maker of the record says that it is wrong", plain, "five", NEITHER, said=[wrong(ONE, *on(counts))])
+    r("record-marked-without-a-reason", "the same without a reason or a day", plain, "five", NEITHER, said=[wrong(ONE, *on(counts), why="", day="")])
+    r("record-of-the-challenge-marked", "the record that a challenge names is marked: its certification stands, and the answer doesn't", L, "five", {**NEITHER, "words_certified": True}, [by(ONE)], [wrong(ONE, *on(counts))])
+    r("another-record-marked", "a mark on a record that the proof doesn't use", plain, "five", {**PROVED, "uses": [counts]}, said=[wrong(ONE, *on(other))])
+    o = wrong(TWO, *on(counts))
+    r("objection-to-a-record", "somebody else says that a record is wrong: shown, and it ends nothing", plain, "five", {**PROVED, "objections": shown(o)}, said=[o])
+    o = wrong(TWO, *on(counts), why="", day="")
+    r("objection-without-a-reason", "what an objection leaves out is shown as unknown", plain, "five", {**PROVED, "objections": shown(o)}, said=[o])
+
+    # records made from others
+    chain = with_(made("half", "half of each count", "[1, 2, 4]", "counts"), made("third", "the halves without the first", "[2, 4]", "half"), "/-- it has a four. -/\ntheorem four : 4 ∈ third.value := by decide\n", "/-- five frogs were heard. -/\ntheorem five : 5 ∈ counts.value := by decide\n")
+    r("made-from-records", "a record made from another, which was made from a third: all are named", chain, "four", {**PROVED, "uses": [counts, half, third], "proof_only": [], "made_from": {counts: [], half: [counts], third: [half]}})
+    sums = with_(record("doubled", "each count twice, worked out in Lean", "counts.value.map (2 * ·)"), "/-- it has a ten. -/\ntheorem ten : 10 ∈ doubled.value := by decide\n")
+    r("worked-out-from-a-record", "a record whose value Lean works out from another: the statement uses both", sums, "ten", {**PROVED, "uses": [counts, P + "doubled"], "proof_only": []})
+    r("worked-out-from-a-marked-record", "a mark reaches what Lean works out from the record", sums, "ten", NEITHER, said=[wrong(ONE, *on(counts))])
+    r("made-from-a-marked-record", "a mark reaches what was made from the record, through any number of steps", chain, "four", NEITHER, said=[wrong(ONE, *on(counts))])
+    r("mark-on-what-was-made", "a mark on what was made from a record doesn't reach back to it", chain, "five", {**PROVED, "uses": [counts]}, said=[wrong(ONE, *on(half))])
+    o = wrong(TWO, *on(counts))
+    r("objection-to-what-it-was-made-from", "an objection to the first record is shown with what was made from it", chain, "four", {**PROVED, "objections": shown(o)}, said=[o])
+    through = with_("/-- nine were heard at the other pond. -/\ntheorem nine : 9 ∈ other.value := by decide\n", made("noted", "what somebody wrote down from that result", "[9]", "nine"), "/-- it has a nine. -/\ntheorem noted_nine : 9 ∈ noted.value := by decide\n")
+    r("made-from-a-result", "a record made from a proved result", through, "noted_nine", {**PROVED, "uses": [P + "noted", other], "proof_only": [], "made_from": {other: [], P + "noted": [P + "nine"]}})
+    r("made-from-a-result-on-a-marked-record", "a mark reaches a record through a result that it was made from", through, "noted_nine", NEITHER, said=[wrong(ONE, *on(other))])
+
+    # notices
+    words = with_("/-- the least number that counts as many. -/\ndef many : Nat := 7\n", "/-- whether a number is large. -/\ndef Large (n : Nat) : Prop := many < n\n", "/-- a definition that nothing uses. -/\ndef few : Nat := 2\n",
+                  "/-- find a large number. -/\ndef Find (n : Nat) : Prop := Large n\n", "/-- an answer. -/\ntheorem eight : Find 8 := by unfold Find Large; decide\n",
+                  "/-- six is above five. -/\ntheorem six : 5 < 6 := by\n  have h : 5 < many := by decide\n  decide\n")
+    n = fails(TWO, "definition", P + "many")
+    r("notice-about-a-definition", "somebody says that a definition is faulty: shown wherever a statement uses it, also through another one, and it ends nothing", words, "eight", {**ACCEPTED, "notices": shown(n), "objections": []}, [by(ONE, "Find")], [n])
+    r("notice-about-what-only-the-proof-uses", "a definition that the statement doesn't use", words, "six", {**PROVED, "notices": []}, said=[n])
+    r("notice-about-another-definition", "a notice about a definition that the result doesn't use", words, "eight", {**PROVED, "notices": []}, said=[fails(TWO, "definition", P + "few")])
+    n = fails(TWO, "statement", P + "five", why="the ear was not calibrated")
+    r("notice-about-a-statement", "somebody says that a condition in a statement doesn't hold: shown, and it ends nothing", plain, "five", {**PROVED, "notices": shown(n)}, said=[n])
+    n = fails(TWO, "definition", P + "many", why="", day="")
+    r("notice-without-a-reason", "what a notice leaves out is shown as unknown", words, "eight", {**PROVED, "notices": shown(n)}, said=[n])
+
+
 def fingerprints():
     P = "Organum.Ponds."
     def f(name, about, what, lib):
@@ -215,4 +313,4 @@ if __name__ == "__main__":
     for old in HERE.glob("*/*.json"): old.unlink()
     with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as d:
         os.environ["ORGANUM_ME"] = str(Path(d) / "me.toml")
-        facts(); the_keys(); answers(); fingerprints(); files()
+        facts(); the_keys(); answers(); results(); fingerprints(); files()
