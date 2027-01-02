@@ -92,7 +92,7 @@ Proved in the platform's rules:
 * a retraction reaches every standing claim that rests on the record.
 
 Certifying challenges and comparing records with their sources are not among these rules yet. They are kept as files in the project.
-For answers, Lean's kernel says whether the proof is one (`organum/Judge.lean`), and `organum/Proof.lean` reads from the compiled files what is behind it.
+For answers, Lean's kernel says whether the proof is one (`organum/Judge.lean`), and then checks it independently, written out as text and from nothing (`reread` in `organum/challenges.py`), and `organum/Proof.lean` reads from the compiled files what is behind it.
 
 Not proved, and so trusted: the short Lean scripts that read the compiled files; the Python around it, which reads files, hashes them, keeps the log in
 `.organum/log.jsonl`, runs Lean and Git, and prints; Lean's compiler; and your disk, since you can edit
@@ -100,3 +100,8 @@ your own log before you publish.
 
 The log is yours. It stays on your machine and out of Git. `organum publish` publishes your files and nothing from
 the log. If you marked a record as wrong, readers are told.
+
+## Working on the code
+
+The Python files have one layout, which GitHub checks: `pipx run ruff==0.17.8 format .` makes it, and `pipx run ruff==0.17.8 check .` finds common mistakes.
+`python test.py` tries the commands on small projects, `python large.py` on large made-up ones, and `python cases/run.py python -m organum.case` the cases that every program following the rules must answer.

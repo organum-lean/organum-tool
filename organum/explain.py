@@ -3,6 +3,7 @@ it, or a program of the project's own: `[explain] run = "..."` in organum.toml, 
 
 Whoever explains sees the Lean and not the words above it, so that it says what the Lean asks for and not what somebody hoped. It
 decides nothing: the Lean stays in view, and the text is shown as an AI's."""
+
 import re
 
 from . import ai, plugins
@@ -24,30 +25,66 @@ def bare(lean):
     """Lean without its comments, which say what somebody meant, or try to talk to the reader. Texts in quotes stay whole."""
     out, i, deep = [], 0, 0
     while i < len(lean):
-        two = lean[i:i + 2]
-        if two == "/-": deep += 1; i += 2
-        elif deep and two == "-/": deep -= 1; i += 2
-        elif deep: i += 1
+        two = lean[i : i + 2]
+        if two == "/-":
+            deep += 1
+            i += 2
+        elif deep and two == "-/":
+            deep -= 1
+            i += 2
+        elif deep:
+            i += 1
         elif two == "--":
             i = lean.find("\n", i)
-            if i < 0: break
+            if i < 0:
+                break
         elif lean[i] == '"':
             m = re.compile(r'"(?:[^"\\]|\\.)*"?', re.S).match(lean, i)
-            out.append(m[0]); i = m.end()
-        else: out.append(lean[i]); i += 1
+            out.append(m[0])
+            i = m.end()
+        else:
+            out.append(lean[i])
+            i += 1
     return re.sub(r"\n\s*\n+", "\n", "".join(out)).strip()
 
 
 def explain(p, ch, own):
     """(the explanation, who wrote it). `own` is the Lean of the challenge and of the project's words it is made of."""
-    seen = {n for t in own for n in re.findall(r"(?m)^\s*(?:def|structure|inductive|abbrev|theorem)\s+([\w.]+)", t)}
-    unseen = sorted(n for n in ch["meaning"] - set(ch["records"]) - {ch["name"]} if n.rsplit(".", 1)[-1] not in seen and re.search(r"_[0-9a-f]{32}\.", n))
-    question = (ASK + "The requirement:\n\n" + bare(own[0]) + ("\n\nThe definitions it uses:\n\n" + "\n\n".join(map(bare, own[1:])) if own[1:] else "")
-                + (f"\n\nThe data it is about, which you can't see: {', '.join(short(n) for n in ch['records'])}" if ch["records"] else "\n\nIt names no data.")
-                + (f"\n\nDefinitions of other people that it uses, which you can't see: {', '.join(unseen)}" if unseen else "") + "\n")
+    seen = {
+        n
+        for t in own
+        for n in re.findall(r"(?m)^\s*(?:def|structure|inductive|abbrev|theorem)\s+([\w.]+)", t)
+    }
+    unseen = sorted(
+        n
+        for n in ch["meaning"] - set(ch["records"]) - {ch["name"]}
+        if n.rsplit(".", 1)[-1] not in seen and re.search(r"_[0-9a-f]{32}\.", n)
+    )
+    question = (
+        ASK
+        + "The requirement:\n\n"
+        + bare(own[0])
+        + ("\n\nThe definitions it uses:\n\n" + "\n\n".join(map(bare, own[1:])) if own[1:] else "")
+        + (
+            f"\n\nThe data it is about, which you can't see: {', '.join(short(n) for n in ch['records'])}"
+            if ch["records"]
+            else "\n\nIt names no data."
+        )
+        + (
+            f"\n\nDefinitions of other people that it uses, which you can't see: {', '.join(unseen)}"
+            if unseen
+            else ""
+        )
+        + "\n"
+    )
     line = p.explain.get("run")
-    if line: said, who = plugins.output(p, line, input=question), f"`{line}`"
-    else: said, who = ai.ask(ai.chosen(), question)
-    said = "\n".join("".join(c for c in l if c.isprintable()) for l in said.strip().splitlines())[:4000]
-    if not said: raise Problem(f"{who} gave no explanation")
+    if line:
+        said, who = plugins.output(p, line, input=question), f"`{line}`"
+    else:
+        said, who = ai.ask(ai.chosen(), question)
+    said = "\n".join("".join(c for c in l if c.isprintable()) for l in said.strip().splitlines())[
+        :4000
+    ]
+    if not said:
+        raise Problem(f"{who} gave no explanation")
     return said, who

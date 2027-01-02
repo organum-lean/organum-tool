@@ -1,7 +1,14 @@
 """Asks the gate of a closed project (Gate.lean) before each step. Lean decides there, with rules that it proved no session can break; here its answer is only passed on.
 If the gate can't be asked, or gives anything but its two answers, nothing happens."""
-import contextlib, os, re, subprocess, tempfile, time
+
+import contextlib
+import os
+import re
+import subprocess
+import tempfile
+import time
 from pathlib import Path
+
 from .project import find_lean
 
 HERE = Path(__file__).parent
@@ -37,38 +44,73 @@ class Down(Exception):
 
 def line_of(e):
     """One entry of the trace as Lean sees it, here and in the table that `finish` enters."""
-    return [e["n"], e.get("who", "AI"), e["door"], " ".join(e["asked"].split())[:200].strip() or "-", e.get("about") or "-", e["before"][:16], e["mark"][:16]]
+    return [
+        e["n"],
+        e.get("who", "AI"),
+        e["door"],
+        " ".join(e["asked"].split())[:200].strip() or "-",
+        e.get("about") or "-",
+        e["before"][:16],
+        e["mark"][:16],
+    ]
 
 
 class Gate:
     def __init__(self, folder, team):
-        self.team, self.n, self.last = team, 0, None      # how much of the log it holds
-        text = "\n".join((HERE / f"{f}.lean").read_text(encoding="utf-8") for f in (("Workflow", "Team", "Gate", "TeamGate") if team else ("Workflow", "Gate", "AloneGate")))
+        self.team, self.n, self.last = team, 0, None  # how much of the log it holds
+        text = "\n".join(
+            (HERE / f"{f}.lean").read_text(encoding="utf-8")
+            for f in (
+                ("Workflow", "Team", "Gate", "TeamGate")
+                if team
+                else ("Workflow", "Gate", "AloneGate")
+            )
+        )
         text = re.sub(r"(?m)^import .*\n", "", text).replace("PROJECT", "Gate")
         find_lean()
         with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as d:
             f = Path(d) / "Gate.lean"
             f.write_text(text, encoding="utf-8", newline="\n")
-            try: self.it = subprocess.Popen(["lean", "--run", str(f)], cwd=folder, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
-            except OSError as e: raise Down(f"the gate can't start, so nothing can be done here: {e}")
-            self.ask("ask", {"n": 1, "door": "read", "asked": "", "before": "start", "mark": ""})      # it answers only once Lean has checked its proofs
+            try:
+                self.it = subprocess.Popen(
+                    ["lean", "--run", str(f)],
+                    cwd=folder,
+                    stdin=subprocess.PIPE,
+                    stdout=subprocess.PIPE,
+                    stderr=subprocess.DEVNULL,
+                )
+            except OSError as e:
+                raise Down(f"the gate can't start, so nothing can be done here: {e}")
+            self.ask(
+                "ask", {"n": 1, "door": "read", "asked": "", "before": "start", "mark": ""}
+            )  # it answers only once Lean has checked its proofs
 
     def ask(self, how, e):
         """The name of the rule that forbids this step, or None."""
         try:
-            self.it.stdin.write(("\t".join([how, *map(str, line_of(e))]) + "\n").encode("utf-8", "replace")); self.it.stdin.flush()
+            self.it.stdin.write(
+                ("\t".join([how, *map(str, line_of(e))]) + "\n").encode("utf-8", "replace")
+            )
+            self.it.stdin.flush()
             said = self.it.stdout.readline().decode("utf-8", "replace").strip()
-        except OSError as x: said = repr(x)
-        if said == "yes": return None
+        except OSError as x:
+            said = repr(x)
+        if said == "yes":
+            return None
         if m := re.fullmatch(r"no (\w+)", said):
-            if m[1] in WHY: return m[1]
+            if m[1] in WHY:
+                return m[1]
         self.close()
-        raise Down(f"the gate gives no answer, so nothing can be done here: {said[:300] or 'it stopped'}")
+        raise Down(
+            f"the gate gives no answer, so nothing can be done here: {said[:300] or 'it stopped'}"
+        )
 
     def close(self):
-        self.it.kill(); self.it.wait()
+        self.it.kill()
+        self.it.wait()
         for f in (self.it.stdin, self.it.stdout):
-            with contextlib.suppress(OSError): f.close()
+            with contextlib.suppress(OSError):
+                f.close()
 
 
 GATE = None
@@ -76,20 +118,32 @@ GATE = None
 
 def forget():
     global GATE
-    if GATE: GATE.close()
+    if GATE:
+        GATE.close()
     GATE = None
 
 
 def current(folder, steps, unfit, team=False):
     """The gate, holding exactly these steps. Other programs write to the log too, such as the hook, so it may have to catch up."""
     global GATE
-    if GATE and (GATE.team != team or GATE.it.poll() is not None or GATE.n > len(steps) or GATE.n and steps[GATE.n - 1]["mark"] != GATE.last): forget()
+    if GATE and (
+        GATE.team != team
+        or GATE.it.poll() is not None
+        or GATE.n > len(steps)
+        or GATE.n
+        and steps[GATE.n - 1]["mark"] != GATE.last
+    ):
+        forget()
     if not GATE:
-        if why := unfit(): raise Down(f"{why}, so nothing more can be done in this project")
+        if why := unfit():
+            raise Down(f"{why}, so nothing more can be done in this project")
         GATE = Gate(folder, team)
-    for e in steps[GATE.n:]:
+    for e in steps[GATE.n :]:
         if no := GATE.ask("add", e):
-            forget(); raise Down(f"step {e['n']} of the log broke a rule: {WHY[no]}. So nothing more can be done in this project. If an older version of organum began it, go on with that version, or begin a new project")
+            forget()
+            raise Down(
+                f"step {e['n']} of the log broke a rule: {WHY[no]}. So nothing more can be done in this project. If an older version of organum began it, go on with that version, or begin a new project"
+            )
         GATE.n, GATE.last = e["n"], e["mark"]
     return GATE
 
@@ -102,13 +156,21 @@ def alone(folder):
     with f.open("a+b") as h:
         if os.name == "nt":
             import msvcrt
+
             h.seek(0)
             while True:
-                try: msvcrt.locking(h.fileno(), msvcrt.LK_NBLCK, 1); break
-                except OSError: time.sleep(0.05)
+                try:
+                    msvcrt.locking(h.fileno(), msvcrt.LK_NBLCK, 1)
+                    break
+                except OSError:
+                    time.sleep(0.05)
         else:
             import fcntl
+
             fcntl.flock(h, fcntl.LOCK_EX)
-        try: yield
+        try:
+            yield
         finally:
-            if os.name == "nt": h.seek(0); msvcrt.locking(h.fileno(), msvcrt.LK_UNLCK, 1)
+            if os.name == "nt":
+                h.seek(0)
+                msvcrt.locking(h.fileno(), msvcrt.LK_UNLCK, 1)

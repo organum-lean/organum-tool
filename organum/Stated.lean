@@ -1,18 +1,20 @@
 /-! Follows `Behind.lean`. What some theorems say, as Lean's kernel has it. Usage: `lake env lean --run Stated.lean Mod.A ... -- Theorem.a ...`. Prints one JSON line per
 theorem: `says`, its whole statement; `states`, the definition it applies, such as a challenge; `definitions`, everything that the statement is made of, down to what comes
 with Lean and to Organum's `Core`, each with its `name` and its `lean`; and `others`, the names that it uses from libraries that don't build on Organum, such as Mathlib.
-What a record holds is left out: a record is only named. -/
+What a record holds is left out: a record is only named. `records` are all records that the statement uses, also those that another
+record was worked out or made from. -/
 
-/-- the names that a statement is made of: through definitions, but not into what a record holds, into proofs, or into other libraries. -/
-partial def madeOf (env : Environment) (inside : Name → Bool) (e : Expr) : StateM (Array Name) Unit := do
+/-- the names that a statement is made of: through definitions, but not into what a record holds, into proofs, or into other libraries.
+`holds` says to go into what a record holds too. -/
+partial def madeOf (env : Environment) (inside : Name → Bool) (holds : Bool) (e : Expr) : StateM (Array Name) Unit := do
   for n in e.getUsedConstants do
     if (← get).contains n then continue
     modify (·.push n)
     let some ci := env.find? n | continue
     if !inside n then continue
-    madeOf env inside ci.type
-    unless isRecord env ci || ci matches .thmInfo _ do (ci.value?.forM (madeOf env inside))
-    if let .inductInfo i := ci then for c in i.ctors do (env.find? c).forM fun k => madeOf env inside k.type
+    madeOf env inside holds ci.type
+    unless !holds && isRecord env ci || ci matches .thmInfo _ do (ci.value?.forM (madeOf env inside holds))
+    if let .inductInfo i := ci then for c in i.ctors do (env.find? c).forM fun k => madeOf env inside holds k.type
 
 unsafe def main (args : List String) : IO Unit := do
   initSearchPath (← findSysroot)
@@ -31,7 +33,8 @@ unsafe def main (args : List String) : IO Unit := do
   let act : MetaM Unit := do
     for s in names.drop 1 do
       let some ci := env.find? s.toName | continue
-      let ((), used) := (madeOf env inside ci.type).run #[]
+      let ((), used) := (madeOf env inside false ci.type).run #[]
+      let ((), all) := (madeOf env inside true ci.type).run #[]
       let mut defs := #[]
       for n in used do
         let some d := env.find? n | continue
@@ -48,5 +51,5 @@ unsafe def main (args : List String) : IO Unit := do
         defs := defs.push <| Json.mkObj [("name", n.toString), ("lean", shown), ("record", isRecord env d), ("module", (home n).toString)]
       let others := used.filter fun n => !there.getD (home n) true && ![`Init, `Std, `Lean].contains (home n).getRoot
       IO.println (Json.mkObj [("name", toJson s), ("says", toJson (toString (← ppExpr ci.type))), ("states", toJson ((ci.type.consumeMData.getAppFn.constName?.map toString).getD "")),
-        ("definitions", Json.arr defs), ("others", toJson (others.map toString))]).compress
+        ("definitions", Json.arr defs), ("records", toJson ((all.filter fun n => (env.find? n).any (isRecord env)).map toString)), ("others", toJson (others.map toString))]).compress
   discard <| (act.run' {} {}).toIO ctx {env}
