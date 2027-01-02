@@ -116,7 +116,10 @@ GROW = """
 import sys
 from organum import closed
 closed.at(sys.argv[1])
-for i in range(int(sys.argv[2])):
+steps = int(sys.argv[2])
+for i in range(steps // 2):  # every question opens tables: one rule keeps all of these in mind
+    closed.note("opens", f"table {i}", b"", "person", "Total")
+for i in range(steps - steps // 2):
     closed.CALL = f"read: made up {i}"
     closed.note("read", f"made up {i}", b"x")
 print(len(closed.steps()), "steps")
