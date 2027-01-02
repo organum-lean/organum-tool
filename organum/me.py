@@ -50,9 +50,7 @@ def draw(called, was=None):
             file=sys.stderr,
         )
     print(
-        f"Your tag in Organum is {tag}. Every record you enter carries it, and what you publish is signed with the key behind it.\n"
-        f"! Move your spare key somewhere else now, such as a USB stick: {keys.path(tag, spare=True)}\n"
-        "  If this computer is lost or the key is stolen, only the spare can say so in your name. Nobody can make you another.",
+        "You have a key of your own now, which marks what you enter as yours. It matters to others once you publish. `organum show me` says more.",
         file=sys.stderr,
     )
     return keep(tag, called, was)

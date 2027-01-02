@@ -1,25 +1,29 @@
 """organum: work on Organum entries on your own machine.
 
+The usual way: start a project, open it with an AI, write what you want, certify the page it shows you, and get an answer.
+
   organum new NAME           start a project in a new folder, with a small example
-  organum open OWNER/PROJECT make a copy of a published project, to try it and change it
+  organum certify NAME       say that a challenge's Lean asks for what its words say; with --explain, your AI puts the Lean in plain words first
+  organum check              check everything again: data, proofs, challenges, software and the paper's sentences
+  organum show NAME          one statement: whether it holds, who certified what it answers, and the records it rests on. With --verdict, for programs.
+                             Also: show claims, show page, show log, show me
+  organum publish            publish the project in your own repository on GitHub, where Organum's check runs and GitHub signs that it passed
+
+Your AI types these for you. You can too:
+  organum find [WORDS]       what is known in your project, and then what others published; with --here, only your project
   organum record WHAT        enter data after you saw it: a file, an https address, --typed for rows you type, or a name that waits for you.
                              With --run "python dice.py", it runs a program and enters what that gives, with the details of the run.
                              With --ask "what to look for", your AI reads it from a paper or a picture.
                              Without WHAT: enter again every file that changed
-  organum ask "WISH"         your AI turns what you want into a challenge in Lean, and says what it decided for you
-  organum certify NAME       say that a challenge's Lean asks for what its words say; with --explain, your AI puts the Lean in plain words first
   organum answer NAME FILE   check an answer to a challenge, and keep it if it is right; without FILE, your AI tries
   organum prove FILE         check any result in Lean, and keep it if it is proved from the project's records. Nobody has to certify anything for that
-  organum find [WORDS]       what is known in your project, and then what others published; with --here, only your project
-  organum show NAME          one statement: whether it holds, who certified what it answers, and the records it rests on. With --verdict, for programs.
-                             Also: show claims, show page, show log, show me
-  organum check              check everything again: data, proofs, challenges, software and the paper's sentences
-  organum publish            publish the project in your own repository on GitHub, where Organum's check runs and GitHub signs that it passed
+
+When you need them:
+  organum ask "WISH"         your AI turns what you want into a challenge in Lean, and says what it decided for you
   organum use OWNER/PROJECT  build on what somebody published; without a name, see whether anything in use changed; with --stop, end it
   organum withdraw NAME      take a record of yours out; with --wrong "why", it stays and is marked as wrong. That also works for your certification
                              of a challenge, and for what somebody else made it is an objection, which readers see
-
-Rarely needed:
+  organum open OWNER/PROJECT make a copy of a published project, to try it and change it
   organum set                your name, your key, or the AI you connect: set name, set key, set ai
   organum freeze CLAIM       save a paper's claim as it is, just before its test runs
 
@@ -38,6 +42,7 @@ import json
 import os
 import re
 import shlex
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -108,9 +113,50 @@ def new(a):
     rec.refresh(p)
     enter(p, Log(p))
     print(
-        f"Started {a.name}. It holds a small example that already checks:\n  cd {a.name}\n  organum check\n"
-        "An AI that works there reads AGENTS.md first. In Claude Code, type this once:\n  /plugin install organum --marketplace organum-lean/claude-connector"
+        f"✓ Started {a.name}, with a small example in it. Next:\n  cd {a.name}\n"
+        + (
+            "  claude\nThen write what you want, in your own words."
+            if in_claude_code()
+            else "  organum check\nOr open it with an AI, which reads AGENTS.md first, and write what you want in your own words."
+        )
     )
+
+
+CONNECTOR = ["organum", "--marketplace", "organum-lean/claude-connector"]
+
+
+def in_claude_code():
+    """Whether Claude Code has the connector, for all projects of this person. If not, and somebody is at the terminal, offers to add it."""
+    if not (claude := shutil.which("claude")):
+        return False
+    by_hand = f"To use it in Claude Code, type there once:\n  /plugin install {' '.join(CONNECTOR)}"
+    if not sys.stdin.isatty():
+        print(by_hand)
+        return False
+    does = lambda *args: subprocess.run(
+        [claude, "plugin", *args],
+        cwd=Path.home(),  # the connector of a single project is no use in this one
+        stdin=subprocess.DEVNULL,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        timeout=120,
+    )
+    try:
+        if "organum@organum" in does("list").stdout:
+            return True
+        if not person_says("You have Claude Code. Add Organum to it, for all your projects"):
+            print(by_hand)
+            return False
+        if (out := does("install", *CONNECTOR)).returncode:
+            print(f"! That didn't work: {(out.stderr or out.stdout).strip()[-300:]}\n{by_hand}")
+            return False
+    except (OSError, subprocess.TimeoutExpired) as e:
+        print(f"! Claude Code didn't answer ({type(e).__name__}). {by_hand}")
+        return False
+    print("✓ Claude Code has Organum now")
+    return True
 
 
 def reason(e):
@@ -1195,6 +1241,11 @@ def publish(a):
         raise Problem(
             "the frog example of a new project is still here, and it isn't your work. Take it out with `organum withdraw --example`, then `organum check`"
         )
+    if (spare := keys.path(p.submitter, spare=True)).is_file():
+        print(
+            f"! Move your spare key somewhere else, such as a USB stick: {spare}\n"
+            "  If this computer is lost or the key is stolen, only the spare can say so in your name. Nobody can make you another.\n"
+        )
     share.publish(
         p, lambda q, old: input(q + (f" [{old}]" if old else "") + ": ").strip() or old, person_says
     )
@@ -1407,8 +1458,8 @@ def freeze(a):
     )
 
 
-def to_certify(p, name):
-    """A challenge as it is now, and what to read before certifying it."""
+def to_certify(p, name, pick=None):
+    """A challenge as it is now, and what to read before certifying it. Without a name, `pick` chooses among those that nobody certified."""
     if p.mathlib:
         base.ready(p.root)
     build(p.root, why.explain)
@@ -1417,7 +1468,7 @@ def to_certify(p, name):
     ) as beside:  # each of these starts Lean, so they run side by side: a person is waiting
         data = beside.submit(prints.project, p, True)
         index = p.index(organum() / "scripts" / "Entries.lean")
-        full = chal.find(index, name)["name"]
+        full = chal.find(index, name or pick(p, index))["name"]
         kept = [n for n in chal.saved(p) if any(e["name"] == n for e in index)] if p.before else []
         told = cl.tell(p, {full, *kept})
         data = data.result()

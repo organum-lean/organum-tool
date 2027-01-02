@@ -349,7 +349,7 @@ with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as d:
         tool("new", "Ponds", "--submitter", ANN, "--called", "tester", cwd=d),
         0,
         "Started",
-        "/plugin install organum",
+        "write what you want",
     )
     P = Path(d) / "Ponds"
     data, claims, code, toml = (
@@ -1740,6 +1740,20 @@ theorem three : two = 3 := by decide +kernel
         '"ai": false',
         '"through": "Claude Code"',
     )
+    expect("then none waits", types(""), 0, "No challenge waits for you")
+    edit(claims, "4 or more frogs", "at least 4 frogs")
+    expect("one that changed since needs no name", types(""), 0, "at least 4 frogs", "certify yes")
+    expect("not in another conversation", types("yes", "two"), 0, "nothing was shown here")
+    expect(
+        "after the yes Claude goes on with it",
+        types("yes"),
+        0,
+        "certified by tester",
+        "The person just certified LivelyPond",
+    )
+    edit(claims, "at least 4 frogs", "4 or more frogs")
+    types("")
+    types("yes")
     expect("no such challenge", types("Lively"), 0, "no definition named Lively")
     for label, text, said in [
         (
@@ -1928,7 +1942,8 @@ theorem three : two = 3 := by decide +kernel
     )  # a copy of organum-lean/claude-connector
     if here and (
         claude := shutil.which("claude")
-    ):  # the real one; no account is needed, since nothing reaches the model
+    ):  # the real one; no account is needed: Claude hears of it only once it is certified
+        kept.unlink(missing_ok=True)
         chat = subprocess.run(
             [
                 claude,
@@ -1957,9 +1972,10 @@ theorem three : two = 3 := by decide +kernel
             (len(results), "\n".join(str(r.get("result")) for r in results) + chat.stderr),
             2,
             "def LivelyPond",
-            "certified by tester",
+            "certify yes",
         )
-        expect("without Claude", (sum(r["num_turns"] for r in results), ""), 0)
+        expect("without Claude", (results[0]["num_turns"], ""), 0)
+        expect("and the yes counts", (int(kept.is_file()), ""), 1)
 
 with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as d:
     # a closed project: Claude has only Organum's own tools, and each use is written down. claude-connector tries it in the real Claude Code
@@ -2773,15 +2789,15 @@ theorem answer : WholeText tree [⟨"no immigration", "No frogs came from other 
         shown_in_parts(P, "WholeText"),
         0,
         "PART 1 OF 2",
-        "WholeText next",
-        never=("WholeText yes",),
+        "certify next",
+        never=("certify yes",),
     )
     expect(
         "and isn't certified before the last one",
         shown_in_parts(P, "WholeText yes"),
         0,
         "PART 2 OF 2",
-        "WholeText yes",
+        "certify yes",
         never=("certified by",),
     )
     expect("but then it is", shown_in_parts(P, "WholeText yes"), 0, "certified by tester")
@@ -4627,8 +4643,7 @@ with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as d:
         "a first project makes a key",
         tool("new", "Ponds", "--called", 'Ann "A" Lee', cwd=d),
         0,
-        "Your tag in Organum is",
-        "Move your spare key",
+        "You have a key of your own now",
         "Started Ponds",
     )
     mine = re.search(
