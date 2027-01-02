@@ -3210,9 +3210,16 @@ theorem answer : WholeText tree [⟨"no immigration", "No frogs came from other 
         (
             "one AI",
             ("Workflow", "Gate", "AloneGate"),
-            ("kept", "rules_kept", "yes_iff_added", "no_values_without_rules"),
+            (
+                "kept",
+                "rules_kept",
+                "yes_iff_added",
+                "no_values_without_rules",
+                "Held.logAfter_eq",
+                "Held.answerTo_eq",
+            ),
         ),
-        ("a team", ("Workflow", "Team", "Gate", "TeamGate"), ("team_kept",)),
+        ("a team", ("Workflow", "Team", "Gate", "TeamGate"), ("team_kept", "teamRules_narrow")),
     ):
         lean = re.sub(
             r"(?m)^import .*\n",
