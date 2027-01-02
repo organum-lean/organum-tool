@@ -3,9 +3,9 @@
 Say what you want in plain words, check one page, and get an answer that Lean checked, with the records it rests on. If a record turns out to be
 wrong, you see which results no longer hold. Everything stays on your computer until you publish it.
 
-## Start
+## Install
 
-**1. Install it.** On Windows, in PowerShell:
+On Windows, in PowerShell:
 
 ```
 powershell -ExecutionPolicy ByPass -c "irm https://raw.githubusercontent.com/organum-lean/organum-tool/main/install.ps1 | iex"
@@ -20,20 +20,64 @@ curl -LsSf https://raw.githubusercontent.com/organum-lean/organum-tool/main/inst
 This also installs [Lean](https://lean-lang.org/install/) and [uv](https://docs.astral.sh/uv/) if you don't have them ([other ways](GUIDE.md#install)).
 Then open a new terminal. The first command also compiles the platform's Lean program, once.
 
-**2. Start a project,** and open it in [Claude Code](https://code.claude.com/docs). The first command offers to add Organum to Claude Code.
+## Try it first: correct a number
 
 ```
-organum new Ponds
+organum new Ponds --called "Your name"
 cd Ponds
-claude
+organum check
 ```
 
-**3. Write what you want,** such as "Name a pond where at least 4 frogs were heard at every visit". The new project holds a small table of frogs, so you can try it right away.
-Claude writes your wish in Lean, and says what it added.
+If you have Claude Code, the first command offers to add Organum to it. The new project holds a small example: frogs counted by ear (`data/counts.csv`), three claims about them
+(`Ponds/Claims.lean`), and a Python function that follows a Lean definition (`analysis.py`).
 
-**4. Check one page.** Type `/organum:certify`. You see your wish as it will be checked, the records it is about, and what to watch out for. If that is what you want, type `/organum:certify yes`.
+```
+✓ data      1 record matches its file
+✓ proofs    3 claims hold
+✓ software  analysis.py: mean and mean agree on 1 recorded and 200 made-up inputs
 
-**5. Get the answer.** Claude works on it, and Lean decides whether it counts:
+Claims, and the records each rests on:
+  Ponds.twenty_visits: counts
+  Ponds.mean_frogs: counts
+  Ponds.more_in_rain: counts
+```
+
+**Now correct a number.** Say that 4 frogs were heard on the south pond's dry visit, and not 3: in `data/counts.csv`, change `south,3,0` to `south,4,0`. Then:
+
+```
+organum record
+organum check
+```
+
+You see what no longer holds, and what still does:
+
+```
+✓ data      1 record matches its file
+✗ counts was corrected. Of the 3 claims resting on it:
+  ✓ 1 still holds: Ponds.more_in_rain
+        in words: more frogs were heard on the rainy visits than on the dry ones.
+  ✗ 2 are false now:
+    Ponds.mean_frogs (Ponds/Claims.lean, line 14) says:
+        in words: five frogs were heard per visit on average.
+        mean frogs = 5
+      but
+        mean frogs is 21/4
+    Ponds.twenty_visits (Ponds/Claims.lean, line 16) says:
+        in words: twenty visits like these would bring a hundred frogs.
+        20 * mean frogs = 100
+      but
+        20 * mean frogs is 105
+```
+
+## Ask for something
+
+In the same folder, start [Claude Code](https://code.claude.com/docs) by typing `claude`. Then:
+
+**1. Write what you want,** such as "Name a pond where at least 4 frogs were heard at every visit". Claude writes your wish in Lean, and says what it added.
+
+**2. Check one page.** Type `/organum:certify`. You see your wish as it will be checked, the records it is about, and what to watch out for. If that is what you want, type `/organum:certify yes`.
+
+**3. Get the answer.** Claude works on it, and Lean decides whether it counts:
 
 ```
 ✓ accepted: LivelyPond "north"

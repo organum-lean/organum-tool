@@ -1512,10 +1512,11 @@ end Organum.Ponds""",
         "every claim after a correction",
         tool("check", cwd=P),
         1,
-        "counts was corrected. Of the 6 claims resting on it",
+        "counts was corrected. Of the 8 claims resting on it",
         "3 still hold: ",
         "Ponds.Answers.North.answer",
-        "2 are false now",
+        "4 are false now",
+        "in words: five frogs were heard per visit on average.",
         "mean frogs is 6",
         "1 needs a new proof",
         "not_four (Ponds/Claims.lean",
@@ -4799,7 +4800,7 @@ with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as d:
     )
     expect("it can be repeated", tool("record", "dice", "--again", cwd=P), 0, "gave the same again")
     (P / "seed.txt").write_text("9", encoding="utf-8")
-    expect("a check doesn't run it again", tool("check", cwd=P), 0, "3 claims hold")
+    expect("a check doesn't run it again", tool("check", cwd=P), 0, "5 claims hold")
     (P / "genes").mkdir()
     (P / "genes/a.txt").write_text("4", encoding="utf-8")
     (P / "reads.py").write_text(
@@ -6491,7 +6492,7 @@ with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as d:
         there("check", cwd=P),
         0,
         "Getting Mathlib",
-        "2 claims hold",
+        "4 claims hold",
         base.told(),
     )
     expect("and it's fetched once", (int("Getting" in there("check", cwd=P)[1]), ""), 0)

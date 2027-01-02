@@ -76,6 +76,16 @@ def frogs : List Rat := counts.value.map (fun r => (r.frogs : Rat))
 /-- five frogs were heard per visit on average. -/
 theorem mean_frogs : mean frogs = 5 := by decide +kernel
 
+/-- twenty visits like these would bring a hundred frogs. -/
+theorem twenty_visits : 20 * mean frogs = 100 := by rw [mean_frogs]; decide +kernel
+
+/-- the frogs heard at each visit in the rain, and at each dry one. -/
+def inRain (rain : Bool) : List Nat :=
+  (counts.value.filter (fun r => decide (0 < r.rain_mm) == rain)).map (·.frogs)
+
+/-- more frogs were heard on the rainy visits than on the dry ones. -/
+theorem more_in_rain : (inRain false).sum < (inRain true).sum := by decide +kernel
+
 end Organum.{name}
 """,
         "analysis.py": """from organum import follows

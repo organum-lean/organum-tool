@@ -257,11 +257,15 @@ def report(p, output, entries, ids, found_out=None):
     )
     name = lambda n: n.removeprefix("Organum.")
 
+    # the sentence above it is its author's, and nobody need read Lean to see what fell
+    in_words = lambda n: f"        in words: {short(d)}\n" if (d := claims[n]["doc"]) else ""
+
     def false(n):
         w = why[n]
         sides = "".join(f"\n        {short(a)} is {short(b)}" for a, b in w["sides"])
-        return f"    {name(n)} ({place(claims[n])}) says:\n        {short(w['says'])}" + (
-            f"\n      but{sides}" if sides else ""
+        return (
+            f"    {name(n)} ({place(claims[n])}) says:\n{in_words(n)}        {short(w['says'])}"
+            + (f"\n      but{sides}" if sides else "")
         )
 
     def unproved(n):
@@ -296,6 +300,7 @@ def report(p, output, entries, ids, found_out=None):
         )
 
     on = [n for n in claims if rests[n] & set(fixed)]
+    on.sort(key=lambda n: (claims[n]["module"], claims[n]["lines"] or [0]))  # as they stand
     yes, no, new = group(on)
     text = [
         f"{names(short_names(fixed))} {'was' if len(fixed) == 1 else 'were'} corrected. "
@@ -303,6 +308,8 @@ def report(p, output, entries, ids, found_out=None):
     ]
     if yes:
         text.append(f"  ✓ {count(len(yes), 'still holds', 'still hold')}: {names(yes)}")
+        if len(yes) <= 3:
+            text += [in_words(n).rstrip("\n") for n in yes if claims[n]["doc"]]
     text += said(no, new)
     _, no, new = group([n for n in claims if n not in on])
     if no or new:
